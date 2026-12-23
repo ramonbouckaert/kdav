@@ -37,11 +37,11 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 - [x] DELETE
 - [x] MKCOL
 - [x] PROPFIND: `prop`, `allprop`, `propname`, `include`; Depth 0, 1, infinity
-- [ ] PROPPATCH, atomic, with dead properties
+- [x] PROPPATCH, atomic, with dead properties
 - [ ] COPY and MOVE, with `Destination`, `Overwrite`, `Depth`
-- [ ] Live properties (all but `displayname`, which needs PROPPATCH): `creationdate`, `displayname`, `getcontentlanguage`, `getcontentlength`,
+- [x] Live properties: `creationdate`, `displayname`, `getcontentlanguage`, `getcontentlength`,
       `getcontenttype`, `getetag`, `getlastmodified`, `resourcetype`
-- [ ] 207 Multi-Status (done for PROPFIND and DELETE) and precondition/postcondition error bodies
+- [ ] 207 Multi-Status (done for PROPFIND, PROPPATCH and DELETE) and precondition/postcondition error bodies
 - [x] XML parsing hardened against external entities and entity expansion
 - [ ] `If` header
 - [ ] LOCK and UNLOCK: exclusive, shared, Depth infinity, refresh, `Timeout`, unmapped URLs

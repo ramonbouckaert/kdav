@@ -9,31 +9,37 @@ import io.ktor.util.date.GMTDate
 import org.w3c.dom.Element
 import java.time.temporal.ChronoUnit
 import javax.xml.namespace.QName
-import javax.xml.stream.XMLStreamWriter
 
 internal class NamedResource(val name: String, val resource: Resource)
+
+internal val CONTENT_LANGUAGE = dav("getcontentlanguage")
 
 /** The media type sent by GET, which `getcontenttype` must agree with. */
 internal val NamedResource.contentType: ContentType
     get() = resource.contentType?.let { runCatching { ContentType.parse(it) }.getOrNull() }
         ?: ContentType.defaultForFilePath(name)
 
+internal val Resource.contentLanguage: String? get() = properties[CONTENT_LANGUAGE]?.textContent?.trim()
+
 internal val Resource.lastModified: String get() = GMTDate(modified.toEpochMilli()).toHttpDate()
 
-private typealias PropertyValue = XMLStreamWriter.() -> Unit
+private typealias Write = XmlWriter.() -> Unit
 
-/** Returns null where the property is not defined on the resource. */
-private val liveProperties: Map<QName, (NamedResource) -> PropertyValue?> = mapOf(
+/** Properties whose content the server works out. The result is null where one is not defined on the resource. */
+private val computedProperties: Map<QName, (NamedResource) -> Write?> = mapOf(
     dav("resourcetype") to { { if (it.resource.isCollection) element(dav("collection")) } },
-    dav("creationdate") to { text(it.resource.created.truncatedTo(ChronoUnit.SECONDS).toString()) },
-    dav("getlastmodified") to { text(it.resource.lastModified) },
-    dav("getetag") to { text(it.resource.etag) },
-    dav("getcontentlength") to { text(if (it.resource.isCollection) null else it.resource.length.toString()) },
-    dav("getcontenttype") to { text(if (it.resource.isCollection) null else it.contentType.toString()) },
-    dav("getcontentlanguage") to { text(it.resource.contentLanguage) },
+    dav("creationdate") to { content(it.resource.created.truncatedTo(ChronoUnit.SECONDS).toString()) },
+    dav("getlastmodified") to { content(it.resource.lastModified) },
+    dav("getetag") to { content(it.resource.etag) },
+    dav("getcontentlength") to { content(if (it.resource.isCollection) null else it.resource.length.toString()) },
+    dav("getcontenttype") to { content(if (it.resource.isCollection) null else it.contentType.toString()) },
 )
 
-private fun text(value: String?): PropertyValue? = value?.let { { writeCharacters(it) } }
+/** Properties that clients cannot change. RFC 4918 protects the lock properties even where locking is unsupported. */
+internal val protectedProperties: Set<QName> =
+    computedProperties.keys + setOf(dav("lockdiscovery"), dav("supportedlock"))
+
+private fun content(value: String?): Write? = value?.let { { text(it) } }
 
 /** What a PROPFIND asks for. */
 internal sealed interface PropertyRequest {
@@ -67,22 +73,25 @@ internal fun parsePropfind(body: ByteArray): PropertyRequest {
 private fun Element.propertyNames(): Set<QName> = childElements.mapTo(LinkedHashSet()) { it.qName }
 
 /** Writes the `DAV:propstat` elements answering [request] for one resource. */
-internal fun XMLStreamWriter.properties(request: PropertyRequest, target: NamedResource) {
-    val wanted = if (request is PropertyRequest.Only) request.named else liveProperties.keys + request.named
-    val values = wanted.associateWith { name -> liveProperties[name]?.invoke(target) }
-    val found = values.filterValues { it != null }
-    val missing = values.keys.filter { values[it] == null && it in request.named }
+internal fun XmlWriter.properties(request: PropertyRequest, target: NamedResource) {
+    val wanted = when (request) {
+        is PropertyRequest.Only -> request.named
+        else -> computedProperties.keys + target.resource.properties.keys + request.named
+    }
+    val found = wanted.mapNotNull { name -> property(name, target)?.let { name to it } }.toMap()
+    val missing = request.named - found.keys
 
     if (found.isNotEmpty() || missing.isEmpty()) {
         propstat(HttpStatusCode.OK) {
-            for ((name, value) in found) element(name) { if (request != PropertyRequest.Names) value!!() }
+            for ((name, write) in found) if (request == PropertyRequest.Names) element(name) else write()
         }
     }
     if (missing.isNotEmpty()) propstat(HttpStatusCode.NotFound) { missing.forEach { element(it) } }
 }
 
-private inline fun XMLStreamWriter.propstat(status: HttpStatusCode, properties: XMLStreamWriter.() -> Unit) =
-    element(dav("propstat")) {
-        element(dav("prop")) { properties() }
-        status(status)
-    }
+/** Writes the whole property element, or is null if the property is not defined. */
+private fun property(name: QName, target: NamedResource): Write? {
+    val computed = computedProperties[name]
+    if (computed != null) return computed(target)?.let { content -> { element(name) { content() } } }
+    return target.resource.properties[name]?.let { { copy(it) } }
+}

@@ -33,6 +33,8 @@ these requirements carry `@Ignore` with the ID (see [Testing](#testing)).
 | D-3253-3 | 3253 §3.15 | MOVE must preserve versioning properties | A moved file loses its link to earlier versions, because snapshots are looked up by path | Snapshot history |
 | D-3253-4 | 3253 §3.2.1 | `DAV:checked-in` identifies a version with the same content as the resource | Not true after an edit made outside kdav, until the next snapshot | Snapshot history |
 | D-3744-1 | 3744 §5.7 | `DAV:inherited-acl-set` lists other resources that control access | Always empty, although POSIX also requires search permission on every parent directory | POSIX ACLs |
+| D-4918-1 | 4918 §9.2 | PROPPATCH makes all of its changes or none | Holds for every failure except a crash or power cut, which can separate a change to `getcontentlanguage` from the others. No test: it cannot be provoked over HTTP | The language has its own attribute, `user.xdg.language` |
+| D-4918-2 | 4918 §14.26 | `xml:lang` in scope is stored with a property | Dropped from `getcontentlanguage`, whose value is a language tag, not text in a language | The attribute is plain text |
 | D-6578-1 | 6578 §3.5.2 | A member added and then removed between two sync requests must be reported as removed | Not reported: it is in neither snapshot, so `zfs diff` cannot see it | Snapshot sync |
 
 ### Optional features left out
@@ -61,7 +63,11 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 
 - **Sync tokens expire after 7 days.** RFC 6578 §3.2 says to invalidate tokens "only when absolutely
   necessary", and gives limited change storage as an acceptable reason.
-- **A property value over 64K is refused with 507.** This is the Linux limit on extended attributes.
+- **A resource's dead properties can total 32K; more is refused with 507.** This is the most that ZFS
+  can replace atomically. Above it, a crash or a full disk could lose every property. See
+  [docs/ZFS.md](docs/ZFS.md#dead-properties).
+- **`getcontenttype` and `creationdate` are protected.** RFC 4918 §15.1 and §15.5 allow this. PUT sets
+  the content type.
 - **GET on a collection returns 405.** RFC 4918 §9.4 leaves the response open.
 - **Symlinks and special files are not served**, so nothing outside the served directory is reachable.
 - **The names `.zfs` and `.kdav-upload-*` are reserved** at every level, for snapshots and unfinished

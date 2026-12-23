@@ -1,5 +1,12 @@
 package io.bouckaert.kdav.storage.zfs
 
+import io.bouckaert.kdav.CONTENT_LANGUAGE
+import io.bouckaert.kdav.XmlWriter
+import io.bouckaert.kdav.childElements
+import io.bouckaert.kdav.davElement
+import io.bouckaert.kdav.isContentLanguage
+import io.bouckaert.kdav.parseDocument
+import io.bouckaert.kdav.qName
 import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.DeleteFailure
 import io.bouckaert.kdav.storage.Member
@@ -12,6 +19,8 @@ import io.bouckaert.kdav.storage.StoreException.Reason
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.w3c.dom.Element
+import org.xml.sax.SAXException
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
@@ -31,6 +40,7 @@ import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.UserDefinedFileAttributeView
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
+import javax.xml.namespace.QName
 import kotlin.concurrent.withLock
 
 /**
@@ -76,7 +86,7 @@ public class ZfsStore(
     override suspend fun put(
         path: ResourcePath,
         contentType: String?,
-        contentLanguage: String?,
+        properties: Map<QName, Element>,
         check: (Resource?) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ): PutResult = io {
@@ -85,14 +95,14 @@ public class ZfsStore(
         val upload = target.resolveSibling(UPLOAD_PREFIX + UUID.randomUUID())
         try {
             FileChannel.open(upload, CREATE_NEW, WRITE).use { write(it) }
-            commit(Upload(upload, contentType, contentLanguage), target, check)
+            commit(Upload(upload, contentType, properties), target, check)
         } finally {
             Files.deleteIfExists(upload)
         }
     }
 
     /** A finished upload and the metadata to record with it. */
-    private class Upload(val path: Path, val contentType: String?, val contentLanguage: String?)
+    private class Upload(val path: Path, val contentType: String?, val properties: Map<QName, Element>)
 
     private fun commit(upload: Upload, target: Path, check: (Resource?) -> Unit): PutResult {
         while (true) {
@@ -124,8 +134,8 @@ public class ZfsStore(
                 null
             } else {
                 check(resource(current))
-                replaceContent(upload.path, current)
                 writeAttributes(current.path, upload)
+                replaceContent(upload.path, current)
                 PutResult(false, resource(statExisting(current.path)))
             }
         }
@@ -152,6 +162,16 @@ public class ZfsStore(
             } catch (_: FileSystemException) {
                 // Only the file's owner may do this. The content is already written, so carry on.
             }
+        }
+    }
+
+    override suspend fun updateProperties(path: ResourcePath, update: (Resource) -> Map<QName, Element>): Unit = io {
+        val entry = resolve(path) ?: throw StoreException(Reason.NotFound)
+        lock(entry) {
+            val current = statExisting(entry.path)
+            if (!current.isSameFile(entry)) throw StoreException(Reason.NotFound)
+            properties(readAttributes(current.path)) // fails if they are damaged, rather than overwriting them
+            writeProperties(current.path, update(resource(current)))
         }
     }
 
@@ -262,7 +282,11 @@ public class ZfsStore(
     }
 
     private fun resource(entry: Entry): Resource {
-        val attributes = if (entry.isDirectory) emptyMap() else readAttributes(entry.path)
+        val attributes = try {
+            readAttributes(entry.path)
+        } catch (_: FileSystemException) {
+            emptyMap() // unreadable, or just deleted: the resource itself can still be listed
+        }
         val modified = entry.modified.toInstant()
         return Resource(
             isCollection = entry.isDirectory,
@@ -271,29 +295,77 @@ public class ZfsStore(
             length = if (entry.isDirectory) 0 else entry.size,
             etag = if (entry.isDirectory) null else
                 "\"%x-%x-%x.%x\"".format(entry.inode, entry.size, modified.epochSecond, modified.nano),
-            contentType = attributes[CONTENT_TYPE],
-            contentLanguage = attributes[CONTENT_LANGUAGE],
+            contentType = attributes[CONTENT_TYPE]?.decodeToString(),
+            // One damaged attribute must not make a whole collection unlistable.
+            properties = lazy { runCatching { properties(attributes) }.getOrDefault(emptyMap()) },
         )
     }
 
     private fun attributeView(path: Path) =
         Files.getFileAttributeView(path, UserDefinedFileAttributeView::class.java, NOFOLLOW_LINKS)
 
-    private fun readAttributes(path: Path): Map<String, String> = try {
+    private fun UserDefinedFileAttributeView.readBytes(name: String): ByteArray {
+        val buffer = ByteBuffer.allocate(size(name))
+        read(name, buffer)
+        return buffer.array().copyOf(buffer.position())
+    }
+
+    private fun UserDefinedFileAttributeView.replace(name: String, value: ByteArray?) {
+        if (value != null) write(name, ByteBuffer.wrap(value)) else if (name in list()) delete(name)
+    }
+
+    private fun readAttributes(path: Path): Map<String, ByteArray> {
         val view = attributeView(path)
-        view.list().filter { it == CONTENT_TYPE || it == CONTENT_LANGUAGE }.associateWith { name ->
-            val buffer = ByteBuffer.allocate(view.size(name))
-            view.read(name, buffer)
-            Charsets.UTF_8.decode(buffer.flip()).toString()
-        }
-    } catch (_: FileSystemException) {
-        emptyMap() // unreadable, or just deleted: the resource itself can still be listed
+        return view.list().filter { it in ATTRIBUTES_READ }.associateWith { view.readBytes(it) }
     }
 
     private fun writeAttributes(path: Path, upload: Upload) {
+        upload.contentType?.let { attributeView(path).replace(CONTENT_TYPE, it.toByteArray()) }
+        if (upload.properties.isNotEmpty()) {
+            writeProperties(path, properties(readAttributes(path)) + upload.properties)
+        }
+    }
+
+    /** The properties held in [attributes]. Fails if they are damaged. */
+    private fun properties(attributes: Map<String, ByteArray>): Map<QName, Element> {
+        val document = try {
+            attributes[PROPERTIES]?.let { parseDocument(it) }
+        } catch (e: SAXException) {
+            throw IllegalStateException("The properties stored in user.$PROPERTIES are damaged", e)
+        }
+        val language = language(attributes)?.let { davElement(CONTENT_LANGUAGE, it) }
+        return (document?.childElements.orEmpty() + listOfNotNull(language)).associateBy { it.qName }
+    }
+
+    /** Null if another program has stored something that cannot be a Content-Language header. */
+    private fun language(attributes: Map<String, ByteArray>): String? =
+        attributes[LANGUAGE]?.decodeToString()?.trim()?.takeIf { isContentLanguage(it) }
+
+    /**
+     * Most properties share one attribute, because replacing a single small attribute is atomic. The
+     * language has a standard attribute of its own, so a crash can separate it from the rest. A failure cannot.
+     */
+    private fun writeProperties(path: Path, properties: Map<QName, Element>) {
         val view = attributeView(path)
-        upload.contentType?.let { view.write(CONTENT_TYPE, Charsets.UTF_8.encode(it)) }
-        upload.contentLanguage?.let { view.write(CONTENT_LANGUAGE, Charsets.UTF_8.encode(it)) }
+        val previous = readAttributes(path)
+        view.replace(PROPERTIES, document(properties - CONTENT_LANGUAGE))
+        val language = properties[CONTENT_LANGUAGE]?.textContent?.trim()
+        if (language == language(previous)) return
+        try {
+            view.replace(LANGUAGE, language?.toByteArray())
+        } catch (e: IOException) {
+            view.replace(PROPERTIES, previous[PROPERTIES])
+            throw e
+        }
+    }
+
+    private fun document(properties: Map<QName, Element>): ByteArray? {
+        if (properties.isEmpty()) return null
+        val document = buildString {
+            XmlWriter(this).document("prop") { properties.values.forEach { copy(it) } }
+        }.toByteArray()
+        if (document.size > MAX_ATOMIC_ATTRIBUTE_SIZE) throw StoreException(Reason.InsufficientStorage)
+        return document
     }
 
     private inline fun <T> lock(entry: Entry, block: () -> T): T =
@@ -319,6 +391,7 @@ public class ZfsStore(
             e is FileAlreadyExistsException -> Reason.AlreadyExists
             e is AccessDeniedException -> Reason.Forbidden
             "No space left" in message || "quota exceeded" in message -> Reason.InsufficientStorage
+            "Argument list too long" in message -> Reason.InsufficientStorage // an attribute over 64K
             "name too long" in message -> Reason.NameTooLong
             else -> Reason.Forbidden
         }
@@ -329,9 +402,14 @@ public class ZfsStore(
         const val SNAPSHOT_DIRECTORY = ".zfs"
         const val ATTRIBUTES = "unix:isDirectory,isRegularFile,dev,ino,size,lastModifiedTime,creationTime"
 
-        // Extended attributes, in Linux's "user." namespace. mime_type is the freedesktop.org convention.
+        // Extended attributes, in Linux's "user." namespace. The first two are freedesktop.org conventions.
         const val CONTENT_TYPE = "mime_type"
-        const val CONTENT_LANGUAGE = "kdav.content_language"
+        const val LANGUAGE = "xdg.language"
+        const val PROPERTIES = "kdav.properties"
+        val ATTRIBUTES_READ = setOf(CONTENT_TYPE, LANGUAGE, PROPERTIES)
+
+        /** ZFS stores a bigger attribute as a hidden file, which it empties and then rewrites. */
+        const val MAX_ATOMIC_ATTRIBUTE_SIZE = 32 * 1024
 
         fun isReserved(name: String) = name == SNAPSHOT_DIRECTORY || name.startsWith(UPLOAD_PREFIX)
     }

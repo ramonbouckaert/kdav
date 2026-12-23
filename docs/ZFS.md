@@ -3,14 +3,16 @@
 kdav assumes it serves a directory on a ZFS dataset and keeps state in ZFS itself, not a side
 database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.md).
 
-Implemented so far: collections and files, content type, and replacing file contents.
+Implemented so far: collections and files, content type, dead properties, and replacing file contents.
 
 ## Mapping
 
 | WebDAV | ZFS | Notes |
 |---|---|---|
 | Collection, resource | Directory, file | Real names, browsable outside kdav |
-| Dead properties, content type | Extended attributes, `xattr=sa` | Linux caps one value at 64K; larger values are refused with 507 |
+| Content type | Extended attribute `user.mime_type` | The freedesktop.org convention, so other programs can read it |
+| Content language | Extended attribute `user.xdg.language` | Also a freedesktop.org convention, though only a proposed one |
+| Dead properties, `displayname` | One extended attribute, `user.kdav.properties`, with `xattr=sa` | 32K in total per resource; more is refused with 507. [Why](#dead-properties) |
 | Locks | Extended attribute on the locked resource | Survive restarts; the expiry time is stored with the lock |
 | `resource-id` | Undecided | See the open questions in [PLAN.md](../PLAN.md#open-questions) |
 | Bindings (RFC 5842) | Hard links | Files only: directories cannot be hard linked, so collections refuse with `DAV:binding-allowed` |
@@ -21,6 +23,21 @@ Implemented so far: collections and files, content type, and replacing file cont
 | COPY | Block cloning through `copy_file_range(2)` | Needs the `block_cloning` pool feature, otherwise a normal copy |
 | Collection order (RFC 3648) | Extended attribute on the directory | The 64K cap limits very large ordered collections |
 | Redirect references (RFC 4437) | Empty file with the target in an extended attribute | Not a symlink: Linux forbids user attributes on those, and targets can be any URL |
+
+### Dead properties
+
+PROPPATCH must make all of its changes or none. ZFS has no way to change several extended attributes
+at once, so a resource's properties are kept as one XML document in a single attribute.
+
+A property gets an attribute of its own only if there is a convention for it that other programs can
+use, and plain text can hold its value. That is just the content language: `displayname` can carry
+`xml:lang`, which must be kept. If either attribute cannot be written, both are put back, but a crash
+between the two writes can leave only one changed (D-4918-1 in [PLAN.md](../PLAN.md)).
+
+With `xattr=sa`, replacing an attribute of up to 32K is a single ZFS transaction. ZFS stores a bigger
+one as a hidden file, which it empties and then rewrites, so a crash or a full disk in between would
+lose every property. The same happens at any size without `xattr=sa`, or if a file's attributes,
+including any set by other programs, pass 64K in total.
 
 ### Replacing file contents
 

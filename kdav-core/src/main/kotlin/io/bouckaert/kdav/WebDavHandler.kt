@@ -25,12 +25,13 @@ import io.ktor.server.response.respondOutputStream
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readBuffer
 import kotlinx.io.readByteArray
-import java.io.ByteArrayOutputStream
-import javax.xml.stream.XMLStreamWriter
+import javax.xml.namespace.QName
 
 private val PROPFIND = HttpMethod("PROPFIND")
+private val PROPPATCH = HttpMethod("PROPPATCH")
 private val MKCOL = HttpMethod("MKCOL")
 private val xmlContentType = ContentType.Application.Xml.withCharset(Charsets.UTF_8)
+private val collectionMethods = listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH)
 private const val MAX_XML_BODY = 1024 * 1024L
 
 /** A request's target. [prefix] is the encoded URL path of the store's root, without a trailing slash. */
@@ -57,6 +58,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         HttpMethod.Delete to ::delete,
         MKCOL to ::mkcol,
         PROPFIND to ::propfind,
+        PROPPATCH to ::proppatch,
     )
 
     suspend fun handle(call: ApplicationCall) {
@@ -122,6 +124,10 @@ internal class WebDavHandler(private val store: ResourceStore) {
         if (contentType != null && runCatching { ContentType.parse(contentType) }.isFailure) {
             throw DavException(HttpStatusCode.BadRequest)
         }
+        val contentLanguage = call.request.headers[HttpHeaders.ContentLanguage]
+        if (contentLanguage != null && !isContentLanguage(contentLanguage)) {
+            throw DavException(HttpStatusCode.BadRequest)
+        }
         val existing = store.find(target.path)
         if (existing?.isCollection == true) return call.methodNotAllowed(existing)
         if (target.hasTrailingSlash) throw DavException(HttpStatusCode.Conflict)
@@ -132,7 +138,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         val result = store.put(
             target.path,
             contentType,
-            call.request.headers[HttpHeaders.ContentLanguage],
+            listOfNotNull(contentLanguage).associate { CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, it) },
             check,
         ) { sink ->
             val received = call.receiveChannel().copyTo(sink)
@@ -153,11 +159,9 @@ internal class WebDavHandler(private val store: ResourceStore) {
         when {
             failures.isEmpty() -> call.respond(HttpStatusCode.NoContent)
             own != null -> throw StoreException(own.reason)
-            else -> call.respondOutputStream(xmlContentType, HttpStatusCode.MultiStatus) {
-                writeXml(this, "multistatus") {
-                    for (failure in failures) {
-                        response(target.href(failure.path, false)) { status(failure.reason.status) }
-                    }
+            else -> call.respondMultiStatus {
+                for (failure in failures) {
+                    response(target.href(failure.path, false)) { status(failure.reason.status) }
                 }
             }
         }
@@ -178,21 +182,45 @@ internal class WebDavHandler(private val store: ResourceStore) {
         val resource = find(target)
         // Listed before the response starts, so that a failure can still set the status.
         val members = if (resource.isCollection && depth > 0) store.members(target.path) else emptyList()
-        if (resource.isCollection && !target.hasTrailingSlash) {
-            call.response.header(HttpHeaders.ContentLocation, target.href(target.path, true))
-        }
+        call.contentLocation(target, resource)
 
-        call.respondOutputStream(xmlContentType, HttpStatusCode.MultiStatus) {
-            writeXml(this, "multistatus") {
-                fun write(path: ResourcePath, named: NamedResource) =
-                    response(target.href(path, named.resource.isCollection)) { properties(request, named) }
+        call.respondMultiStatus {
+            fun write(path: ResourcePath, named: NamedResource) =
+                response(target.href(path, named.resource.isCollection)) { properties(request, named) }
 
-                write(target.path, NamedResource(target.name, resource))
-                walk(target.path, members, recurse = depth > 1) { path, member ->
-                    write(path, NamedResource(member.name, member.resource))
-                }
+            write(target.path, NamedResource(target.name, resource))
+            walk(target.path, members, recurse = depth > 1) { path, member ->
+                write(path, NamedResource(member.name, member.resource))
             }
         }
+    }
+
+    private suspend fun proppatch(call: ApplicationCall, target: Target) {
+        val changes = parseProppatch(call.receiveXml())
+        val resource = find(target)
+        checkPreconditions(call.request.headers, resource)
+        val refusals = changes.mapNotNull { change -> change.refusal()?.let { change.name to it } }.toMap()
+            .ifEmpty { update(call, target, changes) }
+        call.contentLocation(target, resource)
+        call.respondMultiStatus {
+            response(target.href(target.path, resource.isCollection)) { outcome(changes, refusals) }
+        }
+    }
+
+    /** Makes all of [changes] or none of them, returning why if they could not be stored. */
+    private suspend fun update(
+        call: ApplicationCall,
+        target: Target,
+        changes: List<PropertyChange>,
+    ): Map<QName, Refusal> = try {
+        store.updateProperties(target.path) { current ->
+            checkPreconditions(call.request.headers, current)
+            current.properties.after(changes)
+        }
+        emptyMap()
+    } catch (e: StoreException) {
+        if (e.reason == Reason.NotFound) throw e
+        changes.associate { it.name to Refusal(e.reason.status) }
     }
 
     /** Visits [members] of [parent], and with [recurse] everything beneath them, parents first. */
@@ -240,8 +268,8 @@ private val Reason.status: HttpStatusCode
 private fun ApplicationCall.allow(resource: Resource?) {
     val methods = when {
         resource == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL)
-        resource.isCollection -> listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND)
-        else -> listOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, HttpMethod.Put, HttpMethod.Delete, PROPFIND)
+        resource.isCollection -> collectionMethods
+        else -> collectionMethods + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put)
     }
     response.header(HttpHeaders.Allow, methods.joinToString { it.value })
 }
@@ -253,9 +281,22 @@ private suspend fun ApplicationCall.methodNotAllowed(resource: Resource) {
 
 private suspend fun ApplicationCall.respondError(status: HttpStatusCode, condition: String? = null) {
     if (condition == null) return respond(status)
-    val body = ByteArrayOutputStream()
-    writeXml(body, "error") { element(dav(condition)) }
+    val body = buildString { XmlWriter(this).document("error") { element(dav(condition)) } }
     respondBytes(body.toByteArray(), xmlContentType, status)
+}
+
+private suspend fun ApplicationCall.respondMultiStatus(content: suspend XmlWriter.() -> Unit) =
+    respondOutputStream(xmlContentType, HttpStatusCode.MultiStatus) {
+        val writer = bufferedWriter()
+        XmlWriter(writer).document("multistatus") { content() }
+        writer.flush()
+    }
+
+/** Gives the proper URL of a collection that was addressed without its trailing slash. */
+private fun ApplicationCall.contentLocation(target: Target, resource: Resource) {
+    if (resource.isCollection && !target.hasTrailingSlash) {
+        response.header(HttpHeaders.ContentLocation, target.href(target.path, true))
+    }
 }
 
 private suspend fun ApplicationCall.receiveXml(): ByteArray {
@@ -263,9 +304,3 @@ private suspend fun ApplicationCall.receiveXml(): ByteArray {
     if (body.size > MAX_XML_BODY) throw DavException(HttpStatusCode.PayloadTooLarge)
     return body
 }
-
-private inline fun XMLStreamWriter.response(href: String, content: XMLStreamWriter.() -> Unit) =
-    element(dav("response")) {
-        element(dav("href"), href)
-        content()
-    }

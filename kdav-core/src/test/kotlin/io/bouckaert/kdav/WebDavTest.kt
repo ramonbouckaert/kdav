@@ -17,8 +17,8 @@ class WebDavTest {
     fun `OPTIONS advertises only what works on the resource`() = webDavTest {
         send("PUT", "/a", "x")
         val expected = mapOf(
-            "/" to "OPTIONS, DELETE, PROPFIND",
-            "/a" to "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND",
+            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH",
+            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, GET, HEAD, PUT",
             "/missing" to "OPTIONS, PUT, MKCOL",
         )
         for ((path, allow) in expected) {
@@ -144,5 +144,23 @@ class WebDavTest {
         assertEquals(412, status("PUT", "/a", "If-Match", etag))
         assertEquals(412, status("DELETE", "/a", "If-Match", etag))
         assertEquals("two", send("GET", "/a").bodyAsText())
+    }
+
+    @Test
+    fun `conditional property changes`() = webDavTest {
+        val etag = send("PUT", "/a", "x").headers["ETag"]!!
+        val set = "<set><prop><displayname>n</displayname></prop></set>"
+        val body = "<propertyupdate xmlns='DAV:'>$set</propertyupdate>"
+        assertEquals(412, send("PROPPATCH", "/a", body) { headers["If-Match"] = "\"other\"" }.status.value)
+        assertNull(propfind("/a").value("/a", "displayname"))
+        assertEquals(207, send("PROPPATCH", "/a", body) { headers["If-Match"] = etag }.status.value)
+        assertEquals("n", propfind("/a").value("/a", "displayname"))
+    }
+
+    @Test
+    fun `PUT refuses an invalid Content-Language`() = webDavTest {
+        val response = send("PUT", "/a", "x") { headers["Content-Language"] = "not a language" }
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertEquals(HttpStatusCode.NotFound, send("GET", "/a").status)
     }
 }

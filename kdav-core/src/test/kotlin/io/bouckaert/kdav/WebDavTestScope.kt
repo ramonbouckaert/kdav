@@ -35,6 +35,12 @@ class WebDavTestScope(val client: HttpClient, val directory: Path) {
         assertEquals(HttpStatusCode.MultiStatus, response.status)
         return MultiStatus(parseXml(response.bodyAsBytes()))
     }
+
+    suspend fun proppatch(path: String, body: String): MultiStatus {
+        val response = send("PROPPATCH", path, body)
+        assertEquals(HttpStatusCode.MultiStatus, response.status)
+        return MultiStatus(parseXml(response.bodyAsBytes()))
+    }
 }
 
 class MultiStatus(root: Element) {
@@ -51,10 +57,17 @@ class MultiStatus(root: Element) {
     /** The status of a response that has no properties. */
     fun status(href: String): String? = response(href).child(dav("status"))?.textContent
 
-    /** Property elements reported with [status]. */
-    fun properties(href: String, status: Int = 200): Map<QName, Element> =
+    private fun propstats(href: String, status: Int) =
         response(href).childElements.filter { it.qName == dav("propstat") }
             .filter { it.child(dav("status"))!!.textContent.startsWith("HTTP/1.1 $status ") }
+
+    /** The precondition code reported for properties with [status]. */
+    fun condition(href: String, status: Int): QName? =
+        propstats(href, status).single().child(dav("error"))?.childElements?.single()?.qName
+
+    /** Property elements reported with [status]. */
+    fun properties(href: String, status: Int = 200): Map<QName, Element> =
+        propstats(href, status)
             .flatMap { it.child(dav("prop"))!!.childElements }
             .also { all -> assertEquals(all.size, all.distinctBy { it.qName }.size, "a property is repeated") }
             .associateBy { it.qName }
