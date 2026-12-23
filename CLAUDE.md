@@ -1,0 +1,48 @@
+# CLAUDE.md
+
+kdav is a Kotlin/JVM WebDAV server and library backed by ZFS. Read [PLAN.md](PLAN.md) before
+starting work: it holds the decisions, RFC deviations, open questions and order of work.
+
+## Commands
+
+```
+./gradlew build                                      # compile and run all tests
+./gradlew :kdav-core:test --tests '*standards.rfc4918*'   # one RFC
+KDAV_ROOT=/kdavtest ./gradlew :kdav-server:run       # http://127.0.0.1:8080
+```
+
+The build uses Java 27. If `java` is not on the PATH, set `JAVA_HOME` to a JDK that Gradle supports
+(IntelliJ keeps them in `~/.jdks`).
+
+Java, Kotlin and Gradle versions depend on each other. Before changing one, check the
+[Gradle](https://docs.gradle.org/current/userguide/compatibility.html) and
+[Kotlin](https://kotlinlang.org/docs/gradle-configure-project.html) compatibility tables.
+
+## Layout
+
+- `kdav-core`: protocol library, with explicit API mode on
+- `kdav-server`: runnable server; keep protocol logic out of it
+- `docs/STANDARDS.md`: per-RFC checklist
+- `docs/ZFS.md`: WebDAV to ZFS mapping
+- `gradle/libs.versions.toml`: all dependency versions
+
+## Rules
+
+- **Check the RFC text**, not memory, when implementing or testing a requirement:
+  `https://www.rfc-editor.org/rfc/rfcNNNN.txt`
+- **Deviations:** never depart from an RFC silently. Ask the user, then record it in PLAN.md with a
+  new `D-<rfc>-<n>` ID.
+- **Storage:** use idiomatic ZFS features and no side database. If there is no idiomatic ZFS way, ask
+  the user before choosing an alternative.
+- **Advertise only what works:** add a method to `Allow`, or a token to the `DAV` header, only once it
+  is implemented and tested.
+- **Progress:** tick items in `docs/STANDARDS.md` in the same change that implements and tests them.
+
+## Tests
+
+- RFC conformance tests go in `kdav-core/src/test/kotlin/io/bouckaert/kdav/standards/rfcNNNN/`. They
+  assert what the RFC says and name the section.
+- All other tests go outside `standards/`.
+- Storage tests need a writable directory on ZFS: `/kdavtest`, or set `KDAV_TEST_ROOT`.
+- In `standards/`, use `@Ignore("D-...: reason")` only for deviations recorded in PLAN.md, never for
+  unfinished or failing work.

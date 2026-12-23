@@ -1,0 +1,160 @@
+# Standards progress
+
+Tick an item only when it is implemented and covered by a test. Deviations (`D-...`) are listed in
+[PLAN.md](../PLAN.md#deviations-from-the-rfcs). Add a token to the `DAV` response
+header only when every mandatory item for that standard is ticked.
+
+Status: ⬜ not started · 🟡 in progress · ✅ complete
+
+| Order | Standard | Track | Status |
+|---|---|---|---|
+| 1 | [RFC 4918](#rfc-4918-webdav) WebDAV (base) | Standards | 🟡 |
+| 2 | [RFC 4331](#rfc-4331-quota) Quota | Standards | ⬜ |
+| 3 | [RFC 5689](#rfc-5689-extended-mkcol) Extended MKCOL | Standards | ⬜ |
+| 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | ⬜ |
+| 5 | [RFC 5995](#rfc-5995-post-to-add-members) POST to add members | Standards | ⬜ |
+| 6 | [RFC 5397](#rfc-5397-current-user-principal) Current user principal | Standards | ⬜ |
+| 7 | [RFC 5842](#rfc-5842-bindings) Bindings | Experimental | ⬜ |
+| 8 | [RFC 4437](#rfc-4437-redirect-references) Redirect references | Experimental | ⬜ |
+| 9 | [RFC 4709](#rfc-4709-mounting) Mounting | Informational | ⬜ |
+| 10 | [RFC 4316](#rfc-4316-property-datatypes) Property datatypes | Experimental | ⬜ |
+| 11 | [RFC 3648](#rfc-3648-ordered-collections) Ordered collections | Standards | ⬜ |
+| 12 | [RFC 6578](#rfc-6578-collection-sync) Collection sync | Standards | ⬜ |
+| 13 | [RFC 3744](#rfc-3744-access-control) Access control | Standards | ⬜ |
+| 14 | [RFC 3253](#rfc-3253-deltav) DeltaV versioning | Standards | ⬜ |
+| 15 | [RFC 5323](#rfc-5323-search) SEARCH | Standards | ⬜ |
+
+`REPORT` and `DAV:supported-report-set` are defined by RFC 3253 but needed by RFC 6578 and
+RFC 3744, so they arrive with whichever of those comes first.
+
+## RFC 4918: WebDAV
+
+Every other standard here extends this one. `DAV: 1, 2, 3`
+
+- [ ] OPTIONS (responds, but the `DAV` header waits for class 1)
+- [x] GET and HEAD, with ETags and conditional requests
+- [x] PUT
+- [x] DELETE
+- [x] MKCOL
+- [x] PROPFIND: `prop`, `allprop`, `propname`, `include`; Depth 0, 1, infinity
+- [ ] PROPPATCH, atomic, with dead properties
+- [ ] COPY and MOVE, with `Destination`, `Overwrite`, `Depth`
+- [ ] Live properties (all but `displayname`, which needs PROPPATCH): `creationdate`, `displayname`, `getcontentlanguage`, `getcontentlength`,
+      `getcontenttype`, `getetag`, `getlastmodified`, `resourcetype`
+- [ ] 207 Multi-Status (done for PROPFIND and DELETE) and precondition/postcondition error bodies
+- [x] XML parsing hardened against external entities and entity expansion
+- [ ] `If` header
+- [ ] LOCK and UNLOCK: exclusive, shared, Depth infinity, refresh, `Timeout`, unmapped URLs
+- [ ] `lockdiscovery` and `supportedlock`
+
+## RFC 4331: Quota
+
+- [ ] `quota-available-bytes` and `quota-used-bytes`
+- [ ] 507 with `quota-not-exceeded` or `sufficient-disk-space`
+
+## RFC 5689: Extended MKCOL
+
+`DAV: extended-mkcol`
+
+- [ ] MKCOL with an XML body, atomic
+- [ ] `mkcol-response` and `valid-resourcetype` errors
+
+## RFC 8144: Prefer
+
+- [ ] `return=minimal`
+- [ ] `return=representation`
+- [ ] `depth-noroot`
+- [ ] `Preference-Applied` and `Vary`
+
+## RFC 5995: POST to add members
+
+- [ ] `DAV:add-member` property
+- [ ] POST creates a member with a server-chosen name and returns `Location`
+
+## RFC 5397: Current user principal
+
+Needs authentication and principal resources first.
+
+- [ ] `DAV:current-user-principal`, including `DAV:unauthenticated`
+
+## RFC 5842: Bindings
+
+`DAV: bind`
+
+- [ ] `DAV:resource-id` and `DAV:parent-set`
+- [ ] BIND, UNBIND, REBIND for non-collections
+- [ ] Refuse bindings to collections (D-5842-1) and across datasets (D-5842-2)
+- [ ] Locks and properties shared by all bindings of a resource
+
+## RFC 4437: Redirect references
+
+`DAV: redirectrefs`
+
+- [ ] MKREDIRECTREF and UPDATEREDIRECTREF
+- [ ] 301 and 302 responses with `Redirect-Ref`
+- [ ] `Apply-To-Redirect-Ref` header
+- [ ] `DAV:reftarget` and `DAV:redirect-lifetime`
+
+## RFC 4709: Mounting
+
+- [ ] `application/davmount+xml` documents
+
+## RFC 4316: Property datatypes
+
+- [ ] `xsi:type` kept on PROPPATCH and returned by PROPFIND
+- [ ] Values validated against supported types
+
+## RFC 3648: Ordered collections
+
+`DAV: ordered-collections`
+
+- [ ] `DAV:ordering-type` property and `Ordering-Type` header on MKCOL
+- [ ] `Position` header on methods that add members
+- [ ] ORDERPATCH
+- [ ] PROPFIND returns members in order
+
+## RFC 6578: Collection sync
+
+- [ ] `sync-collection` REPORT, with `sync-level` 1 and infinite
+- [ ] `DAV:sync-token` property, and tokens in the `If` header
+- [ ] `valid-sync-token` error for expired tokens
+- [ ] Removed members reported as 404 (except D-6578-1)
+- [ ] Truncated results and `limit`
+
+## RFC 3744: Access control
+
+`DAV: access-control`
+
+Built on POSIX ACLs. Needs authentication first. Deviations: D-3744-1 to D-3744-5.
+
+- [ ] Principal resources: `principal-URL`, `alternate-URI-set`, `group-member-set`, `group-membership`
+- [ ] `owner`, `group`, `acl`, `acl-restrictions`, `inherited-acl-set`, `principal-collection-set`
+- [ ] `supported-privilege-set` and `current-user-privilege-set`
+- [ ] ACL method
+- [ ] Privileges enforced on every method, with `need-privileges` errors
+- [ ] Reports: `acl-principal-prop-set`, `principal-match`, `principal-property-search`,
+      `principal-search-property-set`, `expand-property`
+
+## RFC 3253: DeltaV
+
+The standard is split into optional features, each with its own `DAV` token.
+History comes from ZFS snapshots. Deviations: D-3253-1 to D-3253-11.
+
+- [ ] `version-control`: VERSION-CONTROL, REPORT, `version-tree`, `expand-property`,
+      `supported-method-set`, `supported-live-property-set`, `supported-report-set`
+- `checkout-in-place`: CHECKOUT, CHECKIN, UNCHECKOUT (left out: D-3253-5)
+- [ ] `version-history`
+- `label`: LABEL (left out: D-3253-6)
+- [ ] `update`: UPDATE
+- `working-resource` (left out: D-3253-8)
+- `workspace`: MKWORKSPACE (left out: D-3253-7)
+- `merge`: MERGE (left out: D-3253-9)
+- [ ] `baseline`: BASELINE-CONTROL
+- `activity`: MKACTIVITY (left out: D-3253-10)
+- [ ] `version-controlled-collection`
+
+## RFC 5323: SEARCH
+
+- [ ] SEARCH and the `DASL` header
+- [ ] `DAV:basicsearch` grammar
+- [ ] Query schema discovery and `DAV:supported-query-grammar-set`

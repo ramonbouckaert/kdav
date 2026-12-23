@@ -1,0 +1,148 @@
+package io.bouckaert.kdav
+
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import java.nio.file.Files
+import kotlin.io.path.createDirectory
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/** kdav's own choices, and plain HTTP behaviour. RFC conformance is tested in `standards`. */
+class WebDavTest {
+    @Test
+    fun `OPTIONS advertises only what works on the resource`() = webDavTest {
+        send("PUT", "/a", "x")
+        val expected = mapOf(
+            "/" to "OPTIONS, DELETE, PROPFIND",
+            "/a" to "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND",
+            "/missing" to "OPTIONS, PUT, MKCOL",
+        )
+        for ((path, allow) in expected) {
+            val response = send("OPTIONS", path)
+            assertEquals(allow, response.headers["Allow"], path)
+            assertNull(response.headers["DAV"], path)
+        }
+    }
+
+    @Test
+    fun `unimplemented methods get 501`() = webDavTest {
+        assertEquals(HttpStatusCode.NotImplemented, send("LOCK", "/").status)
+    }
+
+    @Test
+    fun `hrefs include the mount path`() = webDavTest("/dav/files") {
+        send("PUT", "/dav/files/a", "x")
+        assertEquals(listOf("/dav/files/", "/dav/files/a"), propfind("/dav/files", "1").hrefs)
+    }
+
+    @Test
+    fun `paths cannot leave the root`() = webDavTest {
+        directory.resolve("inner").createDirectory()
+        for (path in listOf("/%2e%2e/x", "/inner/%2E%2E/%2e%2e/x", "/a%2Fb", "/a%00b")) {
+            assertEquals(HttpStatusCode.BadRequest, send("PUT", path, "x").status, path)
+        }
+    }
+
+    @Test
+    fun `symlinks are not followed, listed or overwritten`() = webDavTest {
+        val outside = createTestDirectory()
+        try {
+            outside.resolve("secret").writeText("secret")
+            Files.createSymbolicLink(directory.resolve("dir"), outside)
+            Files.createSymbolicLink(directory.resolve("file"), outside.resolve("secret"))
+            assertEquals(HttpStatusCode.NotFound, send("GET", "/file").status)
+            assertEquals(HttpStatusCode.NotFound, send("GET", "/dir/secret").status)
+            assertEquals(HttpStatusCode.Conflict, send("PUT", "/dir/new", "x").status)
+            assertEquals(HttpStatusCode.Forbidden, send("PUT", "/file", "x").status)
+            assertEquals(listOf("/"), propfind("/", "infinity").hrefs)
+            assertEquals("secret", outside.resolve("secret").readText())
+        } finally {
+            outside.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `reserved names are hidden and refused`() = webDavTest {
+        directory.resolve(".kdav-upload-x").writeText("partial")
+        assertEquals(listOf("/"), propfind("/", "1").hrefs)
+        for (path in listOf("/.kdav-upload-x", "/.zfs")) {
+            assertEquals(HttpStatusCode.NotFound, send("GET", path).status)
+            assertEquals(HttpStatusCode.Forbidden, send("PUT", path, "x").status)
+            assertEquals(HttpStatusCode.Forbidden, send("MKCOL", path).status)
+        }
+    }
+
+    @Test
+    fun `the root cannot be deleted`() = webDavTest {
+        assertEquals(HttpStatusCode.Forbidden, send("DELETE", "/").status)
+    }
+
+    @Test
+    fun `a partial PUT is refused`() = webDavTest {
+        send("PUT", "/a", "hello")
+        val response = send("PUT", "/a", "x") { headers["Content-Range"] = "bytes 0-0/5" }
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertEquals("hello", send("GET", "/a").bodyAsText())
+    }
+
+    @Test
+    fun `a name that is too long gets 414`() = webDavTest {
+        assertEquals(HttpStatusCode.RequestURITooLong, send("PUT", "/" + "x".repeat(2000), "x").status)
+        assertEquals(emptyList(), directory.listDirectoryEntries())
+    }
+
+    @Test
+    fun `an oversized XML body gets 413`() = webDavTest {
+        assertEquals(HttpStatusCode.PayloadTooLarge, send("PROPFIND", "/", " ".repeat(1024 * 1024 + 1)).status)
+    }
+
+    @Test
+    fun `entity expansion is refused`() = webDavTest {
+        val body = """<!DOCTYPE p [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><propfind xmlns="DAV:"><prop>&b;</prop></propfind>"""
+        assertEquals(HttpStatusCode.BadRequest, send("PROPFIND", "/", body).status)
+    }
+
+    @Test
+    fun `conditional GET`() = webDavTest {
+        send("PUT", "/a", "x")
+        val headers = send("GET", "/a").headers
+        val etag = headers["ETag"]!!
+        val modified = headers["Last-Modified"]!!
+        val old = "Sun, 06 Nov 1994 08:49:37 GMT"
+        suspend fun status(vararg conditions: Pair<String, String>) =
+            send("GET", "/a") { conditions.forEach { (name, value) -> this.headers[name] = value } }.status.value
+
+        assertEquals(304, status("If-None-Match" to etag))
+        assertEquals(304, status("If-None-Match" to "\"other\", W/$etag"))
+        assertEquals(304, status("If-None-Match" to "*"))
+        assertEquals(200, status("If-None-Match" to "\"other\""))
+        assertEquals(304, status("If-Modified-Since" to modified))
+        assertEquals(200, status("If-Modified-Since" to old))
+        assertEquals(200, status("If-Modified-Since" to "nonsense"))
+        assertEquals(200, status("If-None-Match" to "\"other\"", "If-Modified-Since" to modified))
+        assertEquals(200, status("If-Match" to etag))
+        assertEquals(412, status("If-Match" to "\"other\""))
+        assertEquals(412, status("If-Match" to "W/$etag"))
+        assertEquals(412, status("If-Unmodified-Since" to old))
+    }
+
+    @Test
+    fun `conditional writes`() = webDavTest {
+        val created = send("PUT", "/a", "one") { headers["If-None-Match"] = "*" }
+        assertEquals(HttpStatusCode.Created, created.status)
+        val etag = created.headers["ETag"]!!
+        suspend fun status(method: String, path: String, name: String, value: String) =
+            send(method, path, if (method == "PUT") "two" else null) { headers[name] = value }.status.value
+
+        assertEquals(412, status("PUT", "/a", "If-None-Match", "*"))
+        assertEquals(412, status("PUT", "/new", "If-Match", "*"))
+        assertEquals(204, status("PUT", "/a", "If-Match", etag))
+        assertEquals(412, status("PUT", "/a", "If-Match", etag))
+        assertEquals(412, status("DELETE", "/a", "If-Match", etag))
+        assertEquals("two", send("GET", "/a").bodyAsText())
+    }
+}

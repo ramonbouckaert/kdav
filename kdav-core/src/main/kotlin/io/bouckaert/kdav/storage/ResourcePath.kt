@@ -1,0 +1,16 @@
+package io.bouckaert.kdav.storage
+
+/** The decoded path of a resource, relative to the root of the store. The root has no segments. */
+public data class ResourcePath(val segments: List<String>) {
+    init {
+        require(segments.none { it.isEmpty() || it == "." || it == ".." || '/' in it || '\u0000' in it }) {
+            "Illegal path segment"
+        }
+    }
+
+    public val isRoot: Boolean get() = segments.isEmpty()
+    public val name: String get() = segments.last()
+    public val parent: ResourcePath get() = ResourcePath(segments.dropLast(1))
+
+    public operator fun div(name: String): ResourcePath = ResourcePath(segments + name)
+}

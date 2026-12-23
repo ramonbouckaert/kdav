@@ -1,0 +1,160 @@
+# kdav plan
+
+kdav is a Kotlin WebDAV server and library that stores everything in ZFS. This file holds the
+decisions, the deviations from the RFCs, the test strategy and the order of work.
+
+- Per-feature checklist: [docs/STANDARDS.md](docs/STANDARDS.md)
+- How WebDAV concepts map to ZFS: [docs/ZFS.md](docs/ZFS.md)
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Shape | `kdav-core` is an embeddable library; `kdav-server` is a runnable server on top of it |
+| HTTP | Ktor |
+| Storage | ZFS, used idiomatically, with no side database. Where ZFS has no idiomatic answer, the project owner decides |
+| Platform | Linux with stock OpenZFS |
+| Access control (RFC 3744) | The files' own POSIX ACLs (`acltype=posix`) |
+| Versioning (RFC 3253) | History is read from ZFS snapshots, with no extra metadata |
+| Authentication | kdav has its own passwords, separate from system accounts, so Digest (RFC 4918 §20.1) can be supported. Deferred: until then the server listens on localhost only by default |
+| Sync (RFC 6578) | Snapshots as sync tokens and `zfs diff` for changes, with a 7-day expiry. |
+
+## Deviations from the RFCs
+
+Every decision that departs from an RFC is listed here with an ID. IDs are never reused. Tests for
+these requirements carry `@Ignore` with the ID (see [Testing](#testing)).
+
+### Requirements not met
+
+| ID | RFC section | Requirement | What kdav does | Cause |
+|---|---|---|---|---|
+| D-3253-1 | 3253 §3.1.1 | `DAV:comment` is a required property, including on versions | Not supported | No extra metadata |
+| D-3253-2 | 3253 §3.1.2 | `DAV:creator-displayname` is a required property, including on versions | Not supported | No extra metadata |
+| D-3253-3 | 3253 §3.15 | MOVE must preserve versioning properties | A moved file loses its link to earlier versions, because snapshots are looked up by path | Snapshot history |
+| D-3253-4 | 3253 §3.2.1 | `DAV:checked-in` identifies a version with the same content as the resource | Not true after an edit made outside kdav, until the next snapshot | Snapshot history |
+| D-3744-1 | 3744 §5.7 | `DAV:inherited-acl-set` lists other resources that control access | Always empty, although POSIX also requires search permission on every parent directory | POSIX ACLs |
+| D-6578-1 | 6578 §3.5.2 | A member added and then removed between two sync requests must be reported as removed | Not reported: it is in neither snapshot, so `zfs diff` cannot see it | Snapshot sync |
+
+### Optional features left out
+
+The RFCs allow these to be missing, but a client may notice.
+
+| ID | RFC section | Feature | Cause |
+|---|---|---|---|
+| D-3253-5 | 3253 §4 | `checkout-in-place`: CHECKOUT, CHECKIN, UNCHECKOUT | No extra metadata: nowhere to store checked-out state |
+| D-3253-6 | 3253 §8 | `label` | No extra metadata |
+| D-3253-7 | 3253 §6 | `workspace` | Snapshot history is linear |
+| D-3253-8 | 3253 §9 | `working-resource` | Snapshot history is linear |
+| D-3253-9 | 3253 §11 | `merge` | Snapshot history is linear |
+| D-3253-10 | 3253 §13 | `activity` | Snapshot history is linear |
+| D-3253-11 | 3253 §3.13 | Deleting a single version; refused with `DAV:no-version-delete` | A snapshot holds versions of many files |
+| D-3744-2 | 3744 §5.5 | Client-defined deny ACEs | POSIX ACLs have none |
+| D-3744-3 | 3744 §5.5.1 | ACEs for `DAV:authenticated`, `DAV:unauthenticated` and `DAV:self`; refused with `DAV:allowed-principal` | POSIX ACLs cannot store them |
+| D-3744-4 | 3744 §3 | Granting `write-content`, `write-properties`, `bind` or `unbind` separately; marked abstract under `DAV:write` | POSIX has one write bit |
+| D-3744-5 | 3744 §3.5-3.8 | Granting `unlock`, `read-acl`, `write-acl` or `read-current-user-privilege-set`; marked abstract | POSIX has no equivalent |
+| D-5842-1 | 5842 §4 | Bindings to collections; refused with `DAV:binding-allowed` | ZFS cannot hard link directories |
+| D-5842-2 | 5842 §4 | Bindings across datasets; refused | Hard links cannot cross datasets |
+
+### Limits within the RFCs
+
+These conform, and are recorded so nobody mistakes them for bugs. They need no `@Ignore`.
+
+- **Sync tokens expire after 7 days.** RFC 6578 §3.2 says to invalidate tokens "only when absolutely
+  necessary", and gives limited change storage as an acceptable reason.
+- **A property value over 64K is refused with 507.** This is the Linux limit on extended attributes.
+- **GET on a collection returns 405.** RFC 4918 §9.4 leaves the response open.
+- **Symlinks and special files are not served**, so nothing outside the served directory is reachable.
+- **The names `.zfs` and `.kdav-upload-*` are reserved** at every level, for snapshots and unfinished
+  uploads.
+- **Principals are system users and groups only.**
+- **ACLs are reported with deny ACEs.** RFC 3744 §6 models UNIX permissions this way: a grant, then
+  deny-all, for each user or group. This matches POSIX, where the first matching entry decides.
+  `DAV:acl-restrictions` therefore advertises `no-invert` and `required-principal`, not `grant-only`.
+- **ACL changes on a collection do not reach existing members.** Default ACLs are copied when a
+  member is created.
+
+## Open questions
+
+| Topic | Question |
+|---|---|
+| RFC 3253 | When are version snapshots taken: on every write, or only on request? |
+| RFC 3253 | Which of `version-history`, `update`, `baseline` and `version-controlled-collection` are wanted? |
+| RFC 3744 | Does kdav evaluate ACLs itself, or access files through a helper running as each user? The JVM cannot safely switch user per request |
+| Authentication | Where are kdav passwords stored, and how does a kdav account map to the system user that POSIX ACLs refer to? |
+| RFC 5842 §3.1 | `DAV:resource-id` must be unique for all time. A UUID in an extended attribute is duplicated by `cp -a`. Use dataset GUID, inode and generation number instead? |
+| RFC 5842 §3.2 | `DAV:parent-set` is optional, and finding all hard links needs a full scan. Support it? |
+
+## ZFS checks
+
+Run on the test pool on 2026-12-24 with OpenZFS 2.4.5 (module) and 2.4.1 (tools). All passed:
+
+- [x] A non-root user with `zfs allow` can create, diff and destroy snapshots on Linux
+- [x] `zfs diff` reports a change that touches only extended attributes, on files and directories
+- [x] A non-root user can read old versions through `.zfs/snapshot`
+
+A file created and deleted between the snapshots was absent from the diff, which confirms D-6578-1.
+
+The delegation used was `zfs allow <user> snapshot,destroy,mount,diff,hold,release <dataset>`.
+
+## Testing
+
+### Standards tests
+
+All RFC conformance tests live in `kdav-core`, with one folder per RFC:
+
+```
+kdav-core/src/test/kotlin/io/bouckaert/kdav/
+├── standards/
+│   ├── rfc3253/
+│   ├── rfc3648/
+│   ├── rfc3744/
+│   ├── rfc4316/
+│   ├── rfc4331/
+│   ├── rfc4437/
+│   ├── rfc4709/
+│   ├── rfc4918/
+│   ├── rfc5323/
+│   ├── rfc5397/
+│   ├── rfc5689/
+│   ├── rfc5842/
+│   ├── rfc5995/
+│   ├── rfc6578/
+│   └── rfc8144/
+└── (everything else)
+```
+
+- Together, the tests cover every testable server requirement of each RFC, through the library's
+  public HTTP behaviour.
+- Each test names the RFC section it covers and asserts what the RFC says, not what kdav does.
+- A requirement kdav has decided to vary from still gets a test, annotated with its deviation ID:
+
+  ```kotlin
+  @Ignore("D-6578-1: zfs diff cannot see members added and removed between snapshots")
+  @Test
+  fun `3_5_2 member added then removed is reported as removed`() = ...
+  ```
+
+- `@Ignore` in `standards/` is only for deviations listed above. Unfinished work and failing tests
+  never use it; tests arrive with the feature they cover.
+
+### Other tests
+
+Anything not derived from an RFC lives outside `standards/`: ZFS storage, configuration, internal
+units, and kdav's own behaviour, such as the refusals chosen for deviations.
+
+### ZFS in tests
+
+Tests that touch storage run on a real ZFS dataset, not a substitute. If none is available they fail
+with a clear message instead of being skipped.
+
+## Order of work
+
+1. **Base:** RFC 4918, starting with GET, PUT, DELETE, MKCOL and PROPFIND
+2. **Small extensions:** RFC 4331, 5689, 8144, 5995
+3. **Identity:** authentication and principals, RFC 5397
+4. **Structure:** RFC 5842, 4437, 4709, 4316, 3648
+5. **Access control:** RFC 3744, and the `REPORT` parts of RFC 3253 it needs
+6. **Snapshots:** RFC 6578, RFC 3253
+7. **Search:** RFC 5323
+
+An RFC is done when each requirement has a passing test or an `@Ignore` with a deviation ID.
