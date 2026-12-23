@@ -3,8 +3,8 @@
 kdav assumes it serves a directory on a ZFS dataset and keeps state in ZFS itself, not a side
 database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.md).
 
-Implemented so far: collections and files, content type, dead properties, replacing file contents, and
-copying and moving.
+Implemented so far: collections and files, content type, dead properties, locks, replacing file
+contents, and copying and moving.
 
 ## Mapping
 
@@ -14,7 +14,7 @@ copying and moving.
 | Content type | Extended attribute `user.mime_type` | The freedesktop.org convention, so other programs can read it |
 | Content language | Extended attribute `user.xdg.language` | Also a freedesktop.org convention, though only a proposed one |
 | Dead properties, `displayname` | One extended attribute, `user.kdav.properties`, with `xattr=sa` | 32K in total per resource; more is refused with 507. [Why](#dead-properties) |
-| Locks | Extended attribute on the locked resource | Survive restarts; the expiry time is stored with the lock |
+| Locks | Extended attribute on the lock root, `user.kdav.locks` | 16K in total per resource. ZFS has no locks of its own that fit. [Why](#locks) |
 | `resource-id` | Undecided | See the open questions in [PLAN.md](../PLAN.md#open-questions) |
 | Bindings (RFC 5842) | Hard links | Files only: directories cannot be hard linked, so collections refuse with `DAV:binding-allowed` |
 | Access control (RFC 3744) | POSIX ACLs, `acltype=posix` | Reported with deny ACEs, as in RFC 3744 §6 |
@@ -40,6 +40,27 @@ With `xattr=sa`, replacing an attribute of up to 32K is a single ZFS transaction
 one as a hidden file, which it empties and then rewrites, so a crash or a full disk in between would
 lose every property. The same happens at any size without `xattr=sa`, or if a file's attributes,
 including any set by other programs, pass 64K in total.
+
+### Locks
+
+A WebDAV lock has a token, an owner and a timeout, can cover a whole tree, and has to survive a restart.
+Nothing in ZFS does this:
+
+- `flock` and `fcntl` locks come from the Linux kernel, not ZFS. They belong to a running process and
+  end with it.
+- `nbmand` (mandatory locking) has not worked on Linux since 5.15.
+- `zfs hold` only stops a snapshot being destroyed.
+- The immutable flag needs a root capability, stops everyone including the lock's owner, and never
+  expires.
+
+So a lock is stored as an extended attribute on its root, with its expiry time, and kdav enforces it.
+Other programs that write to the dataset are not stopped by it.
+
+- The lock's own path is stored with it, and it counts only while that path leads to the same file.
+  A lock that another program has copied or renamed along with the file is therefore ignored.
+- To find the locks on a resource, kdav reads the attribute on it and on each collection above it.
+- A Depth infinity LOCK, and MOVE of a collection, have to look at everything in the collection first.
+- An expired lock is ignored, and removed the next time the locks on that resource change.
 
 ### Replacing file contents
 

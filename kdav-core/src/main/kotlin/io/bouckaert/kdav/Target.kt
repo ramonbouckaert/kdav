@@ -10,8 +10,6 @@ import java.net.URISyntaxException
 
 /** What a URL refers to. [prefix] is the encoded URL path of the store's root, without a trailing slash. */
 internal class Target(private val prefix: String, val path: ResourcePath, val hasTrailingSlash: Boolean) {
-    val name: String get() = if (path.isRoot) "" else path.name
-
     fun href(path: ResourcePath, isCollection: Boolean): String = buildString {
         append(prefix)
         path.segments.forEach { append('/').append(it.encodeURLPathPart()) }

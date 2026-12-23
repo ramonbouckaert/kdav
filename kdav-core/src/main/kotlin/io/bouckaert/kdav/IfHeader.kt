@@ -6,7 +6,7 @@ import io.ktor.util.AttributeKey
 
 // The grammar in RFC 4918 section 10.4.2.
 private const val CODED_URL = """<[^<>\s]+>"""
-private const val CONDITION = """((?i:Not)\s*)?(?:$CODED_URL|\[(?:W/)?("[^"]*")])"""
+private const val CONDITION = """((?i:Not)\s*)?(?:($CODED_URL)|\[(?:W/)?("[^"]*")])"""
 private const val LIST = """\(\s*(?:$CONDITION\s*)+\)"""
 private val condition = Regex(CONDITION)
 private val taggedList = Regex("""(?:($CODED_URL)\s*)?($LIST)""")
@@ -15,7 +15,7 @@ private val ifHeader = Regex("""\s*(?:(?:$LIST\s*)+|(?:$CODED_URL\s*(?:$LIST\s*)
 /** The `If` header of a request, which is true if any of its [lists] is. */
 internal class IfHeader(private val lists: List<StateList>) {
     /** Conditions that must all hold for one resource. */
-    class StateList(val subject: Subject, private val conditions: List<Condition>) {
+    class StateList(val subject: Subject, val conditions: List<Condition>) {
         fun matches(resource: Resource?) = conditions.all { it.matches(resource) }
     }
 
@@ -26,10 +26,20 @@ internal class IfHeader(private val lists: List<StateList>) {
         class Other(val resource: Resource?) : Subject
     }
 
-    /** A null [entityTag] stands for a state token. Those are lock tokens, and without locking none can match. */
-    class Condition(private val isNegated: Boolean, private val entityTag: String?) {
-        fun matches(resource: Resource?) = (entityTag != null && entityTag == resource?.etag) != isNegated
+    /** Has either a [lockToken] or an [entityTag]. */
+    class Condition(private val isNegated: Boolean, val lockToken: String?, private val entityTag: String?) {
+        fun matches(resource: Resource?): Boolean {
+            val hasState = if (lockToken != null) {
+                resource?.locks.orEmpty().any { it.token == lockToken }
+            } else {
+                resource?.etag == entityTag
+            }
+            return hasState != isNegated
+        }
     }
+
+    /** Every lock token in the header counts as submitted, whether or not its condition is true. */
+    val lockTokens: Set<String> = lists.flatMap { it.conditions }.mapNotNull { it.lockToken }.toSet()
 
     /** Evaluates the header, given the current state of the resource at the request's URL. */
     fun matches(requested: Resource?): Boolean = lists.any { list ->
@@ -55,7 +65,8 @@ internal class IfHeader(private val lists: List<StateList>) {
         }
 
         private fun conditions(list: String) = condition.findAll(list).map { match ->
-            Condition(match.groupValues[1].isNotEmpty(), match.groupValues[2].ifEmpty { null })
+            val (not, token, entityTag) = match.destructured
+            Condition(not.isNotEmpty(), token.ifEmpty { null }?.trim('<', '>'), entityTag.ifEmpty { null })
         }.toList()
     }
 }

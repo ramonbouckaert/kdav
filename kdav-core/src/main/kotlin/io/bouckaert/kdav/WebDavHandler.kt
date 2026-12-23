@@ -1,5 +1,6 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourceFailure
@@ -27,6 +28,7 @@ import io.ktor.server.response.respondOutputStream
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readBuffer
 import kotlinx.io.readByteArray
+import java.time.Duration
 import javax.xml.namespace.QName
 
 private val PROPFIND = HttpMethod("PROPFIND")
@@ -34,11 +36,16 @@ private val PROPPATCH = HttpMethod("PROPPATCH")
 private val COPY = HttpMethod("COPY")
 private val MOVE = HttpMethod("MOVE")
 private val MKCOL = HttpMethod("MKCOL")
+private val LOCK = HttpMethod("LOCK")
+private val UNLOCK = HttpMethod("UNLOCK")
 private val xmlContentType = ContentType.Application.Xml.withCharset(Charsets.UTF_8)
-private val collectionMethods = listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH, COPY, MOVE)
+private val collectionMethods =
+    listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK)
 
-/** RFC 4918 section 18. Class 2 is locking. */
-private const val COMPLIANCE_CLASSES = "1, 3"
+/** RFC 4918 section 18. */
+private const val COMPLIANCE_CLASSES = "1, 2, 3"
+private const val NOT_IN_SCOPE = "lock-token-matches-request-uri"
+private val codedUrl = Regex("<([^<>\\s]+)>")
 private const val MAX_XML_BODY = 1024 * 1024L
 
 internal class WebDavHandler(private val store: ResourceStore) {
@@ -54,18 +61,24 @@ internal class WebDavHandler(private val store: ResourceStore) {
         PROPPATCH to ::proppatch,
         COPY to ::copy,
         MOVE to ::move,
+        LOCK to ::lock,
+        UNLOCK to ::unlock,
     )
 
     suspend fun handle(call: ApplicationCall) {
         val method = methods[call.request.httpMethod] ?: return call.respond(HttpStatusCode.NotImplemented)
         try {
             val target = target(call)
-            checkIfHeader(call, target)
-            method(call, target)
+            try {
+                checkIfHeader(call, target)
+                method(call, target)
+            } catch (e: LockedException) {
+                throw DavException(HttpStatusCode.Locked, e.condition, target.href(e.lock))
+            }
         } catch (e: DavException) {
-            call.respondError(e.status, e.condition)
+            call.respondError(e)
         } catch (e: StoreException) {
-            call.respondError(e.reason.status)
+            call.respond(e.reason.status)
         }
     }
 
@@ -90,7 +103,11 @@ internal class WebDavHandler(private val store: ResourceStore) {
             }
         }
         call.attributes.put(IfHeader.KEY, header)
-        if (!header.matches(store.find(target.path))) throw DavException(HttpStatusCode.PreconditionFailed)
+        if (!header.matches(store.find(target.path))) {
+            // In a LOCK, the token is for the lock to refresh.
+            val isRefresh = call.request.httpMethod == LOCK && header.lockTokens.isNotEmpty()
+            throw DavException(HttpStatusCode.PreconditionFailed, if (isRefresh) NOT_IN_SCOPE else null)
+        }
     }
 
     /** The target, which must exist. A trailing slash is allowed only on collections. */
@@ -115,7 +132,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
             call.response.header(HttpHeaders.LastModified, current.lastModified)
             call.checkPreconditions(current, isRead = true)
             current.contentLanguage?.let { call.response.header(HttpHeaders.ContentLanguage, it) }
-            val type = NamedResource(target.name, current).contentType
+            val type = LocatedResource(target, target.path, current).contentType
             if (call.request.httpMethod == HttpMethod.Head) {
                 call.respond(object : OutgoingContent.NoContent() {
                     override val contentLength = current.length
@@ -149,6 +166,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
             target.path,
             contentType,
             listOfNotNull(contentLanguage).associate { CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, it) },
+            call.lockTokens,
             check,
         ) { sink ->
             val received = call.receiveChannel().copyTo(sink)
@@ -164,7 +182,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         if (find(target).isCollection && depth != null && !depth.equals("infinity", ignoreCase = true)) {
             throw DavException(HttpStatusCode.BadRequest)
         }
-        val failures = store.delete(target.path) { call.checkPreconditions(it) }
+        val failures = store.delete(target.path, call.lockTokens) { call.checkPreconditions(it) }
         if (failures.isEmpty()) call.respond(HttpStatusCode.NoContent) else call.respondFailures(target, failures)
     }
 
@@ -174,7 +192,9 @@ internal class WebDavHandler(private val store: ResourceStore) {
             "0" -> false
             else -> if (find(target).isCollection) throw DavException(HttpStatusCode.BadRequest) else true
         }
-        transfer(call, target) { destination, check -> store.copy(target.path, destination, recurse, check) }
+        transfer(call, target) { destination, check ->
+            store.copy(target.path, destination, recurse, call.lockTokens, check)
+        }
     }
 
     private suspend fun move(call: ApplicationCall, target: Target) {
@@ -182,7 +202,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         if (depth != null && !depth.equals("infinity", ignoreCase = true) && find(target).isCollection) {
             throw DavException(HttpStatusCode.BadRequest)
         }
-        transfer(call, target) { destination, check -> store.move(target.path, destination, check) }
+        transfer(call, target) { destination, check -> store.move(target.path, destination, call.lockTokens, check) }
     }
 
     private suspend fun transfer(
@@ -218,7 +238,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         if (existing != null) return call.methodNotAllowed(existing)
         if (!call.receiveChannel().readBuffer(1L).exhausted()) throw DavException(HttpStatusCode.UnsupportedMediaType)
         call.checkPreconditions(null)
-        store.createCollection(target.path)
+        store.createCollection(target.path, call.lockTokens)
         call.respond(HttpStatusCode.Created)
     }
 
@@ -231,13 +251,12 @@ internal class WebDavHandler(private val store: ResourceStore) {
         call.contentLocation(target, resource)
 
         call.respondMultiStatus {
-            fun write(path: ResourcePath, named: NamedResource) =
-                response(target.href(path, named.resource.isCollection)) { properties(request, named) }
-
-            write(target.path, NamedResource(target.name, resource))
-            walk(target.path, members, recurse = depth > 1) { path, member ->
-                write(path, NamedResource(member.name, member.resource))
+            fun write(path: ResourcePath, resource: Resource) = response(target.href(path, resource.isCollection)) {
+                properties(request, LocatedResource(target, path, resource))
             }
+
+            write(target.path, resource)
+            walk(target.path, members, recurse = depth > 1) { path, member -> write(path, member.resource) }
         }
     }
 
@@ -259,14 +278,62 @@ internal class WebDavHandler(private val store: ResourceStore) {
         target: Target,
         changes: List<PropertyChange>,
     ): Map<QName, Refusal> = try {
-        store.updateProperties(target.path) { current ->
+        store.updateProperties(target.path, call.lockTokens) { current ->
             call.checkPreconditions(current)
             current.properties.after(changes)
         }
         emptyMap()
     } catch (e: StoreException) {
-        if (e.reason == Reason.NotFound) throw e
+        if (e.reason == Reason.NotFound || e.reason == Reason.Locked) throw e
         changes.associate { it.name to Refusal(e.reason.status) }
+    }
+
+    private suspend fun lock(call: ApplicationCall, target: Target) {
+        val body = call.receiveXml()
+        val timeout = parseTimeout(call.request.headers[HttpHeaders.Timeout])
+        if (body.isEmpty()) return refreshLock(call, target, timeout)
+
+        val isInfinite = when (call.request.headers[HttpHeaders.Depth]?.lowercase()) {
+            null, "infinity" -> true
+            "0" -> false
+            else -> throw DavException(HttpStatusCode.BadRequest)
+        }
+        val request = parseLockInfo(body, isInfinite, timeout)
+        // Locking an unmapped URL creates a file, and a URL that ends in a slash can only name a collection.
+        if (target.hasTrailingSlash && store.find(target.path)?.isCollection != true) {
+            throw DavException(HttpStatusCode.Conflict)
+        }
+        val result = try {
+            store.lock(target.path, request, call.lockTokens) { call.checkPreconditions(it) }
+        } catch (e: LockedException) {
+            val isMember = e.lock.root != target.path && e.lock.root.isWithin(target.path)
+            if (!e.isConflict || !isMember) throw e
+            return call.respondMultiStatus {
+                failure(target, target.href(e.lock), e)
+                response(target.href(target.path, true)) { status(HttpStatusCode.FailedDependency) }
+            }
+        }
+        call.response.header(HttpHeaders.LockToken, "<${result.lock.token}>")
+        call.respondLocks(if (result.created) HttpStatusCode.Created else HttpStatusCode.OK, target, result.resource)
+    }
+
+    private suspend fun refreshLock(call: ApplicationCall, target: Target, timeout: Duration) {
+        if (call.lockTokens.isEmpty()) throw DavException(HttpStatusCode.BadRequest)
+        val submitted = store.find(target.path)?.locks.orEmpty().filter { it.token in call.lockTokens }
+        if (submitted.size > 1) throw DavException(HttpStatusCode.BadRequest) // only one may be refreshed at a time
+        val token = submitted.firstOrNull()?.token
+        if (token == null || !store.refreshLock(target.path, token, timeout)) {
+            throw DavException(HttpStatusCode.PreconditionFailed, NOT_IN_SCOPE)
+        }
+        call.respondLocks(HttpStatusCode.OK, target, find(target))
+    }
+
+    private suspend fun unlock(call: ApplicationCall, target: Target) {
+        val header = call.request.headers[HttpHeaders.LockToken].orEmpty().trim()
+        val token = codedUrl.matchEntire(header)?.groupValues?.get(1) ?: throw DavException(HttpStatusCode.BadRequest)
+        call.checkPreconditions(store.find(target.path))
+        if (!store.unlock(target.path, token)) throw DavException(HttpStatusCode.Conflict, NOT_IN_SCOPE)
+        call.respond(HttpStatusCode.NoContent)
     }
 
     /** Visits [members] of [parent], and with [recurse] everything beneath them, parents first. */
@@ -294,6 +361,11 @@ internal class WebDavHandler(private val store: ResourceStore) {
     }
 }
 
+/** The lock tokens submitted with a request. */
+private val ApplicationCall.lockTokens: Set<String> get() = attributes.getOrNull(IfHeader.KEY)?.lockTokens.orEmpty()
+
+private val LockedException.condition: String get() = if (isConflict) "no-conflicting-lock" else "lock-token-submitted"
+
 /** The host and port that the client used. HTTP/2 has no Host header. */
 private val ApplicationCall.host: String
     get() = request.headers[HttpHeaders.Host] ?: request.origin.run { "$serverHost:$serverPort" }
@@ -314,11 +386,12 @@ private val Reason.status: HttpStatusCode
         Reason.NameTooLong -> HttpStatusCode.RequestURITooLong
         Reason.InsufficientStorage -> HttpStatusCode.InsufficientStorage
         Reason.DifferentDataset -> HttpStatusCode.BadGateway
+        Reason.Locked -> HttpStatusCode.Locked
     }
 
 private fun ApplicationCall.allow(resource: Resource?) {
     val methods = when {
-        resource == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL)
+        resource == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL, LOCK)
         resource.isCollection -> collectionMethods
         else -> collectionMethods + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put)
     }
@@ -330,19 +403,33 @@ private suspend fun ApplicationCall.methodNotAllowed(resource: Resource) {
     respond(HttpStatusCode.MethodNotAllowed)
 }
 
-private suspend fun ApplicationCall.respondError(status: HttpStatusCode, condition: String? = null) {
-    if (condition == null) return respond(status)
-    val body = buildString { XmlWriter(this).document("error") { element(dav(condition)) } }
-    respondBytes(body.toByteArray(), xmlContentType, status)
+private suspend fun ApplicationCall.respondError(error: DavException) {
+    if (error.condition == null) return respond(error.status)
+    respondXml(error.status, "error") { condition(error.condition, error.href) }
+}
+
+/** Reports the locks that cover [resource], as LOCK must. */
+private suspend fun ApplicationCall.respondLocks(status: HttpStatusCode, target: Target, resource: Resource) {
+    contentLocation(target, resource)
+    respondXml(status, "prop") { element(dav("lockdiscovery")) { activeLocks(resource.locks, target) } }
+}
+
+private suspend fun ApplicationCall.respondXml(status: HttpStatusCode, root: String, content: XmlWriter.() -> Unit) =
+    respondBytes(buildString { XmlWriter(this).document(root, content) }.toByteArray(), xmlContentType, status)
+
+private fun XmlWriter.condition(name: String, href: String?) =
+    element(dav(name)) { if (href != null) element(dav("href"), href) }
+
+private fun XmlWriter.failure(target: Target, href: String, cause: StoreException) = response(href) {
+    status(cause.reason.status)
+    if (cause is LockedException) element(dav("error")) { condition(cause.condition, target.href(cause.lock)) }
 }
 
 /** Reports a failure of [target] itself as the status of the response, and anything else in a multistatus. */
 private suspend fun ApplicationCall.respondFailures(target: Target, failures: List<ResourceFailure>) {
-    failures.singleOrNull()?.takeIf { it.path == target.path }?.let { throw StoreException(it.reason) }
+    failures.singleOrNull()?.takeIf { it.path == target.path }?.let { throw it.cause }
     respondMultiStatus {
-        for (failure in failures) {
-            response(target.href(failure.path, failure.isCollection)) { status(failure.reason.status) }
-        }
+        for (failure in failures) failure(target, target.href(failure.path, failure.isCollection), failure.cause)
     }
 }
 

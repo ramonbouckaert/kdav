@@ -9,8 +9,7 @@ class OptionsTest {
     fun `10_1 and 18 the DAV header is on every OPTIONS response`() = webDavTest {
         send("PUT", "/a", "x")
         for (path in listOf("/", "/a", "/unmapped")) {
-            // Class 2 is locking.
-            assertEquals("1, 3", send("OPTIONS", path).headers["DAV"], path)
+            assertEquals("1, 2, 3", send("OPTIONS", path).headers["DAV"], path)
         }
     }
 }

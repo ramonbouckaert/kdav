@@ -1,6 +1,7 @@
 package io.bouckaert.kdav
 
 import io.bouckaert.kdav.storage.Resource
+import io.bouckaert.kdav.storage.ResourcePath
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.defaultForFilePath
@@ -10,14 +11,15 @@ import org.w3c.dom.Element
 import java.time.temporal.ChronoUnit
 import javax.xml.namespace.QName
 
-internal class NamedResource(val name: String, val resource: Resource)
+/** A resource at [path], and the request [target] that URLs in its properties are based on. */
+internal class LocatedResource(val target: Target, val path: ResourcePath, val resource: Resource)
 
 internal val CONTENT_LANGUAGE = dav("getcontentlanguage")
 
 /** The media type sent by GET, which `getcontenttype` must agree with. */
-internal val NamedResource.contentType: ContentType
+internal val LocatedResource.contentType: ContentType
     get() = resource.contentType?.let { runCatching { ContentType.parse(it) }.getOrNull() }
-        ?: ContentType.defaultForFilePath(name)
+        ?: ContentType.defaultForFilePath(path.segments.lastOrNull().orEmpty())
 
 internal val Resource.contentLanguage: String? get() = properties[CONTENT_LANGUAGE]?.textContent?.trim()
 
@@ -26,18 +28,19 @@ internal val Resource.lastModified: String get() = GMTDate(modified.toEpochMilli
 private typealias Write = XmlWriter.() -> Unit
 
 /** Properties whose content the server works out. The result is null where one is not defined on the resource. */
-private val computedProperties: Map<QName, (NamedResource) -> Write?> = mapOf(
+private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     dav("resourcetype") to { { if (it.resource.isCollection) element(dav("collection")) } },
     dav("creationdate") to { content(it.resource.created.truncatedTo(ChronoUnit.SECONDS).toString()) },
     dav("getlastmodified") to { content(it.resource.lastModified) },
     dav("getetag") to { content(it.resource.etag) },
     dav("getcontentlength") to { content(if (it.resource.isCollection) null else it.resource.length.toString()) },
     dav("getcontenttype") to { content(if (it.resource.isCollection) null else it.contentType.toString()) },
+    dav("lockdiscovery") to { { activeLocks(it.resource.locks, it.target) } },
+    dav("supportedlock") to { { supportedLocks() } },
 )
 
-/** Properties that clients cannot change. RFC 4918 protects the lock properties even where locking is unsupported. */
-internal val protectedProperties: Set<QName> =
-    computedProperties.keys + setOf(dav("lockdiscovery"), dav("supportedlock"))
+/** Properties that clients cannot change. */
+internal val protectedProperties: Set<QName> = computedProperties.keys
 
 private fun content(value: String?): Write? = value?.let { { text(it) } }
 
@@ -73,7 +76,7 @@ internal fun parsePropfind(body: ByteArray): PropertyRequest {
 private fun Element.propertyNames(): Set<QName> = childElements.mapTo(LinkedHashSet()) { it.qName }
 
 /** Writes the `DAV:propstat` elements answering [request] for one resource. */
-internal fun XmlWriter.properties(request: PropertyRequest, target: NamedResource) {
+internal fun XmlWriter.properties(request: PropertyRequest, target: LocatedResource) {
     val wanted = when (request) {
         is PropertyRequest.Only -> request.named
         else -> computedProperties.keys + target.resource.properties.keys + request.named
@@ -90,7 +93,7 @@ internal fun XmlWriter.properties(request: PropertyRequest, target: NamedResourc
 }
 
 /** Writes the whole property element, or is null if the property is not defined. */
-private fun property(name: QName, target: NamedResource): Write? {
+private fun property(name: QName, target: LocatedResource): Write? {
     val computed = computedProperties[name]
     if (computed != null) return computed(target)?.let { content -> { element(name) { content() } } }
     return target.resource.properties[name]?.let { { copy(it) } }

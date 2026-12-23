@@ -10,6 +10,7 @@ import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** kdav's own choices, and plain HTTP behaviour. RFC conformance is tested in `standards`. */
 class WebDavTest {
@@ -17,9 +18,9 @@ class WebDavTest {
     fun `OPTIONS advertises only what works on the resource`() = webDavTest {
         send("PUT", "/a", "x")
         val expected = mapOf(
-            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE",
-            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, GET, HEAD, PUT",
-            "/missing" to "OPTIONS, PUT, MKCOL",
+            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK",
+            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, GET, HEAD, PUT",
+            "/missing" to "OPTIONS, PUT, MKCOL, LOCK",
         )
         for ((path, allow) in expected) {
             val response = send("OPTIONS", path)
@@ -29,7 +30,7 @@ class WebDavTest {
 
     @Test
     fun `unimplemented methods get 501`() = webDavTest {
-        assertEquals(HttpStatusCode.NotImplemented, send("LOCK", "/").status)
+        assertEquals(HttpStatusCode.NotImplemented, send("REPORT", "/").status)
     }
 
     @Test
@@ -164,6 +165,31 @@ class WebDavTest {
             assertEquals(HttpStatusCode.Conflict, transfer(method, "/a", "/b/").status, method)
         }
         assertEquals(listOf("/", "/a"), propfind("/", "1").hrefs)
+    }
+
+    @Test
+    fun `locks last an hour by default and at most a week`() = webDavTest {
+        send("PUT", "/a", "x")
+        val week = 7 * 24 * 3600L
+        val expected = mapOf(null to 3600L, "Infinite" to week, "Second-4100000000" to week, "Second-0" to 1L)
+        for ((timeout, seconds) in expected) {
+            val headers = listOfNotNull(timeout).map { "Timeout" to it }.toTypedArray()
+            val lock = activeLocks(lock("/a", *headers)).single()
+            assertTrue(lock.seconds in (seconds - 5)..seconds, "$timeout gave ${lock.seconds}")
+            unlock("/a", lock.token)
+        }
+    }
+
+    @Test
+    fun `a new URL that ends in a slash cannot be locked`() = webDavTest {
+        assertEquals(HttpStatusCode.Conflict, lock("/new/").status)
+        assertEquals(emptyList(), directory.listDirectoryEntries())
+    }
+
+    @Test
+    fun `lock roots include the mount path`() = webDavTest("/dav/files") {
+        lockToken("/dav/files/a b")
+        assertEquals("/dav/files/a%20b", activeLocks("/dav/files/a%20b").single().root)
     }
 
     @Test

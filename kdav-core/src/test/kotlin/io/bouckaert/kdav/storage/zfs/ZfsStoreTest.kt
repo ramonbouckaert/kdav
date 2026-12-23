@@ -5,6 +5,8 @@ import io.bouckaert.kdav.contentLanguage
 import io.bouckaert.kdav.createTestDirectory
 import io.bouckaert.kdav.dav
 import io.bouckaert.kdav.davElement
+import io.bouckaert.kdav.storage.LockRequest
+import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
@@ -13,10 +15,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.w3c.dom.Element
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.UserDefinedFileAttributeView
+import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
@@ -27,6 +32,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ZfsStoreTest {
     private val directory = createTestDirectory()
@@ -39,7 +45,7 @@ class ZfsStoreTest {
     }
 
     private suspend fun put(text: String, check: (Resource?) -> Unit = {}) =
-        store.put(file, null, emptyMap(), check) { it.write(ByteBuffer.wrap(text.toByteArray())) }
+        store.put(file, null, emptyMap(), check = check) { it.write(ByteBuffer.wrap(text.toByteArray())) }
 
     @Test
     fun `a root that is not on ZFS is refused`() {
@@ -61,7 +67,7 @@ class ZfsStoreTest {
     fun `a failed upload changes nothing and leaves nothing behind`() = runBlocking<Unit> {
         put("one")
         assertFailsWith<IllegalStateException> {
-            store.put(file, null, emptyMap(), {}) {
+            store.put(file, null, emptyMap(), check = {}) {
                 it.write(ByteBuffer.wrap("tw".toByteArray()))
                 error("connection lost")
             }
@@ -269,7 +275,7 @@ class ZfsStoreTest {
         put("one")
         val tooBig = property("p", "x".repeat(40_000))
         assertFailsWith<StoreException> {
-            store.put(file, null, tooBig, {}) { it.write(ByteBuffer.wrap("two".toByteArray())) }
+            store.put(file, null, tooBig, check = {}) { it.write(ByteBuffer.wrap("two".toByteArray())) }
         }
         assertEquals("one", directory.resolve("a").readText())
     }
@@ -282,5 +288,134 @@ class ZfsStoreTest {
         assertEquals(emptyMap(), store.members(ResourcePath(emptyList())).single().resource.properties)
         assertFailsWith<IllegalStateException> { store.updateProperties(file) { property("p", "1") } }
         assertEquals("junk", String(Files.getAttribute(path, "user:kdav.properties") as ByteArray))
+    }
+
+    private fun request(isExclusive: Boolean = true, owner: Element? = null) =
+        LockRequest(isExclusive, isInfinite = true, owner, Duration.ofMinutes(1))
+
+    private suspend fun lock(
+        path: ResourcePath = file,
+        store: ZfsStore = this.store,
+        request: LockRequest = request(),
+    ) = store.lock(path, request) {}.lock
+
+    private suspend fun tokens(path: ResourcePath = file) = store.find(path)!!.locks.map { it.token }
+
+    @Test
+    fun `locks survive a restart`() = runBlocking<Unit> {
+        val names = listOf("a", "50% of ü?#&", "tab\tand\u0001control")
+        for (name in names) {
+            val path = path(name)
+            val lock = lock(path)
+            val found = ZfsStore(directory).find(path)!!.locks.single()
+            assertEquals(lock.token, found.token)
+            assertEquals(path.segments, found.root.segments)
+            assertEquals(lock.expires, found.expires)
+        }
+    }
+
+    @Test
+    fun `a lock expires unless it is refreshed`() = runBlocking<Unit> {
+        var now = Instant.parse("2026-01-01T00:00:00Z")
+        val store = ZfsStore(directory, clock = { now })
+        val token = lock(store = store).token
+        now += Duration.ofSeconds(59)
+        assertEquals(Duration.ofSeconds(1), store.find(file)!!.locks.single().remaining)
+        assertTrue(store.refreshLock(file, token, Duration.ofMinutes(2)))
+        now += Duration.ofSeconds(119)
+        assertFailsWith<LockedException> { store.delete(file) {} }
+        now += Duration.ofSeconds(1)
+        assertEquals(emptyList(), store.find(file)!!.locks)
+        assertFalse(store.refreshLock(file, token, Duration.ofMinutes(2)))
+        assertFalse(store.unlock(file, token))
+        assertEquals(emptyList(), store.delete(file) {})
+    }
+
+    @Test
+    fun `a lock that another program copied or renamed does not count`() = runBlocking<Unit> {
+        val token = lock().token
+        val locks = Files.getAttribute(directory.resolve("a"), "user:kdav.locks") as ByteArray
+        directory.resolve("copy").writeText("x")
+        Files.setAttribute(directory.resolve("copy"), "user:kdav.locks", ByteBuffer.wrap(locks))
+        assertEquals(emptyList(), tokens(path("copy")))
+        assertEquals(listOf(token), tokens())
+        Files.move(directory.resolve("a"), directory.resolve("renamed"))
+        assertEquals(emptyList(), tokens(path("renamed")))
+    }
+
+    @Test
+    fun `a lock covers every hard link to a file`() = runBlocking<Unit> {
+        put("x")
+        Files.createLink(directory.resolve("b"), directory.resolve("a"))
+        val token = lock().token
+        assertEquals(listOf(token), tokens(path("b")))
+        assertFailsWith<LockedException> { store.updateProperties(path("b")) { emptyMap() } }
+        assertTrue(store.unlock(path("b"), token))
+        assertEquals(emptyList(), tokens())
+    }
+
+    @Test
+    fun `only one of several concurrent locks is granted`() = runBlocking<Unit> {
+        repeat(20) { round ->
+            val path = path("new$round")
+            val results = List(8) { async(Dispatchers.IO) { runCatching { lock(path) } } }.awaitAll()
+            assertEquals(listOf(results.single { it.isSuccess }.getOrThrow().token), tokens(path))
+            assertTrue(results.mapNotNull { it.exceptionOrNull() }.all { it is LockedException && it.isConflict })
+        }
+        assertEquals(20, directory.listDirectoryEntries().size)
+    }
+
+    @Test
+    fun `a lock granted during an upload stops it`() = runBlocking<Unit> {
+        for (name in listOf("a", "new")) {
+            if (name == "a") put("one")
+            assertFailsWith<LockedException> {
+                store.put(path(name), null, emptyMap(), check = {}) {
+                    it.write(ByteBuffer.wrap("two".toByteArray()))
+                    lock(path(name))
+                }
+            }
+            assertEquals(if (name == "a") "one" else "", directory.resolve(name).readText())
+        }
+    }
+
+    @Test
+    fun `damaged locks are ignored and can be replaced`() = runBlocking<Unit> {
+        put("x")
+        for (content in listOf("junk", "<D:lockdiscovery xmlns:D='DAV:'><D:activelock/></D:lockdiscovery>")) {
+            Files.setAttribute(directory.resolve("a"), "user:kdav.locks", ByteBuffer.wrap(content.toByteArray()))
+            assertEquals(emptyList(), tokens())
+            val token = lock().token
+            assertEquals(listOf(token), tokens())
+            store.unlock(file, token)
+        }
+    }
+
+    @Test
+    fun `an owner that cannot be stored is refused and other locks stay`() = runBlocking<Unit> {
+        put("x")
+        val token = lock(request = request(isExclusive = false)).token
+        // XML nested deeper than kdav will read.
+        val nested = davElement(dav("owner"), "")
+        var innermost = nested
+        repeat(198) {
+            innermost = innermost.appendChild(nested.ownerDocument.createElementNS("DAV:", "D:x")) as Element
+        }
+        for (owner in listOf(davElement(dav("owner"), "x".repeat(20_000)), nested)) {
+            val error = assertFailsWith<StoreException> { lock(request = request(isExclusive = false, owner)) }
+            assertEquals(StoreException.Reason.InsufficientStorage, error.reason)
+            assertEquals(listOf(token), tokens())
+        }
+    }
+
+    @Test
+    fun `locking changes neither the entity tag nor the modification time`() = runBlocking<Unit> {
+        val before = put("x").resource
+        val token = lock().token
+        store.unlock(file, token)
+        val after = store.find(file)!!
+        assertEquals(before.etag, after.etag)
+        assertEquals(before.modified, after.modified)
+        assertNull(attribute("kdav.locks"))
     }
 }

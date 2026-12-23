@@ -8,6 +8,10 @@ import io.bouckaert.kdav.isContentLanguage
 import io.bouckaert.kdav.parseDocument
 import io.bouckaert.kdav.qName
 import io.bouckaert.kdav.storage.Content
+import io.bouckaert.kdav.storage.Lock
+import io.bouckaert.kdav.storage.LockRequest
+import io.bouckaert.kdav.storage.LockResult
+import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.PutResult
 import io.bouckaert.kdav.storage.Resource
@@ -40,9 +44,14 @@ import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.UserDefinedFileAttributeView
+import java.time.Duration
+import java.time.InstantSource
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.xml.namespace.QName
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /**
  * Serves a directory on a ZFS dataset. Collections are directories and other resources are regular
@@ -51,11 +60,18 @@ import javax.xml.namespace.QName
 public class ZfsStore(
     root: Path,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clock: InstantSource = InstantSource.system(),
 ) : ResourceStore {
     private val root: Path = root.toRealPath()
 
     /** Striped by inode, so all hard links to a file share a lock. */
-    private val locks = Array(64) { ReentrantLock() }
+    private val mutexes = Array(64) { ReentrantLock() }
+
+    /**
+     * Held for reading during any change to a resource, and for writing while WebDAV locks change. Without
+     * it, a lock could be granted between a change being allowed and being made.
+     */
+    private val changes = ReentrantReadWriteLock()
 
     init {
         require(Files.isDirectory(this.root)) { "$root is not a directory" }
@@ -67,7 +83,8 @@ public class ZfsStore(
 
     override suspend fun members(path: ResourcePath): List<Member> = io {
         val directory = resolve(path) ?: throw StoreException(Reason.NotFound)
-        membersOf(directory).map { Member(it.name, resource(it)) }
+        val inherited = locksOn(directory).filter { it.isInfinite }
+        membersOf(directory).map { Member(it.name, resource(it, inherited)) }
     }
 
     private fun membersOf(directory: Entry): List<Entry> =
@@ -91,22 +108,30 @@ public class ZfsStore(
         path: ResourcePath,
         contentType: String?,
         properties: Map<QName, Element>,
+        lockTokens: Set<String>,
         check: (Resource?) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ): PutResult = io {
         val target = newMember(path)
+        // Checked again when the upload is complete. Checking now saves a pointless upload.
+        requireToken(stat(target) ?: statExisting(target.parent), lockTokens)
         // In the target's own directory, so that it inherits the right default ACL and can be linked.
         val upload = temporarySibling(target)
         try {
             FileChannel.open(upload, CREATE_NEW, WRITE).use { write(it) }
-            commit(Upload(upload, contentType, properties), target, check)
+            commit(Upload(upload, contentType, properties, lockTokens), target, check)
         } finally {
             Files.deleteIfExists(upload)
         }
     }
 
-    /** A finished upload and the metadata to record with it. */
-    private class Upload(val path: Path, val contentType: String?, val properties: Map<QName, Element>)
+    /** A finished upload, the metadata to record with it, and the lock tokens submitted with it. */
+    private class Upload(
+        val path: Path,
+        val contentType: String?,
+        val properties: Map<QName, Element>,
+        val lockTokens: Set<String>,
+    )
 
     private fun commit(upload: Upload, target: Path, check: (Resource?) -> Unit): PutResult {
         while (true) {
@@ -118,8 +143,10 @@ public class ZfsStore(
 
     /** Returns null if something else has just taken the name. */
     private fun create(upload: Upload, target: Path, check: (Resource?) -> Unit): PutResult? {
-        lock(statExisting(target.parent)) {
+        val parent = statExisting(target.parent)
+        change(parent) {
             check(null)
+            requireToken(parent, upload.lockTokens)
             writeAttributes(upload.path, upload)
             try {
                 Files.createLink(target, upload.path) // unlike a rename, this fails if the target exists
@@ -134,12 +161,13 @@ public class ZfsStore(
     /** Returns null if [existing] has just been deleted or replaced. */
     private fun overwrite(upload: Upload, existing: Entry, check: (Resource?) -> Unit): PutResult? {
         if (existing.isDirectory) throw StoreException(Reason.IsCollection)
-        return lock(existing) {
+        return change(existing) {
             val current = stat(existing.path)
             if (current == null || !current.isSameFile(existing)) {
                 null
             } else {
                 check(resource(current))
+                requireToken(current, upload.lockTokens)
                 writeAttributes(current.path, upload)
                 replaceContent(upload.path, current)
                 PutResult(false, resource(statExisting(current.path)))
@@ -179,26 +207,37 @@ public class ZfsStore(
         }
     }
 
-    override suspend fun updateProperties(path: ResourcePath, update: (Resource) -> Map<QName, Element>): Unit = io {
+    override suspend fun updateProperties(
+        path: ResourcePath,
+        lockTokens: Set<String>,
+        update: (Resource) -> Map<QName, Element>,
+    ): Unit = io {
         val entry = resolve(path) ?: throw StoreException(Reason.NotFound)
-        lock(entry) {
+        change(entry) {
             val current = statExisting(entry.path)
             if (!current.isSameFile(entry)) throw StoreException(Reason.NotFound)
             properties(readAttributes(current.path)) // fails if they are damaged, rather than overwriting them
-            writeProperties(current.path, update(resource(current)))
+            val updated = update(resource(current))
+            requireToken(current, lockTokens)
+            writeProperties(current.path, updated)
         }
     }
 
-    override suspend fun createCollection(path: ResourcePath): Unit = io {
+    override suspend fun createCollection(path: ResourcePath, lockTokens: Set<String>): Unit = io {
         if (path.isRoot) throw StoreException(Reason.AlreadyExists)
         val target = newMember(path)
-        lock(statExisting(target.parent)) { Files.createDirectory(target) }
+        val parent = statExisting(target.parent)
+        change(parent) {
+            requireToken(parent, lockTokens)
+            Files.createDirectory(target)
+        }
     }
 
     override suspend fun copy(
         from: ResourcePath,
         to: ResourcePath,
         recurse: Boolean,
+        lockTokens: Set<String>,
         check: (source: Resource, destination: Resource?) -> Unit,
     ): TransferResult = io {
         val source = resolve(from) ?: throw StoreException(Reason.NotFound)
@@ -207,13 +246,14 @@ public class ZfsStore(
         if (existing?.isSameFile(source) == true) throw StoreException(Reason.Forbidden)
         // Checked again when the copy is complete. Checking now saves a pointless copy.
         check(resource(source), existing?.let { resource(it) })
+        requireToken(existing ?: statExisting(target.parent), lockTokens)
 
         // A hidden copy, so that nobody sees half of it. Copying a collection into itself skips it.
         val copy = temporarySibling(target)
         try {
             val failures = mutableListOf<ResourceFailure>()
             copyTree(source, from, copy, to, recurse, failures)
-            val result = rename(copy, target, to) { _, replaced ->
+            val result = rename(copy, target, to, lockTokens, isMove = false) { _, replaced ->
                 check(resource(statExisting(source.path)), replaced?.let { resource(it) })
             }
             if (result.failures.isEmpty()) TransferResult(result.created, failures) else result
@@ -247,7 +287,8 @@ public class ZfsStore(
             }
             discard(copy)
             val isDestination = reason == Reason.InsufficientStorage || reason == Reason.NameTooLong
-            failures += ResourceFailure((if (isDestination) to else from) / member.name, member.isDirectory, reason)
+            val path = (if (isDestination) to else from) / member.name
+            failures += ResourceFailure(path, member.isDirectory, StoreException(reason))
         }
     }
 
@@ -261,21 +302,22 @@ public class ZfsStore(
     private fun copyAttributes(source: Path, target: Path) {
         val from = attributeView(source)
         val to = attributeView(target)
-        for (name in from.list()) to.write(name, ByteBuffer.wrap(from.readBytes(name)))
+        for (name in from.list()) if (name != LOCKS) to.write(name, ByteBuffer.wrap(from.readBytes(name)))
     }
 
     private fun discard(temporary: Path) {
-        stat(temporary)?.let { deleteTree(it, ResourcePath(emptyList()), it.device, mutableListOf()) }
+        stat(temporary)?.let { deleteTree(it, ResourcePath(emptyList()), it.device, emptySet(), mutableListOf()) }
     }
 
     override suspend fun move(
         from: ResourcePath,
         to: ResourcePath,
+        lockTokens: Set<String>,
         check: (source: Resource, destination: Resource?) -> Unit,
     ): TransferResult = io {
         val source = resolve(from) ?: throw StoreException(Reason.NotFound)
         if (to.isWithin(from)) throw StoreException(Reason.Forbidden)
-        rename(source.path, transferTarget(from, to), to) { current, replaced ->
+        rename(source.path, transferTarget(from, to), to, lockTokens, isMove = true) { current, replaced ->
             check(resource(current), replaced?.let { resource(it) })
         }
     }
@@ -288,25 +330,64 @@ public class ZfsStore(
 
     /**
      * Replaces [target] with [source]. A file replaces a file atomically. Otherwise what is there is
-     * deleted first, and if that fails nothing is renamed.
+     * deleted first, and if that fails nothing is renamed. Unless this [isMove], [source] is a new copy.
      */
     private fun rename(
         source: Path,
         target: Path,
         path: ResourcePath,
+        lockTokens: Set<String>,
+        isMove: Boolean,
         check: (source: Entry, replaced: Entry?) -> Unit,
     ): TransferResult = lockForRename(source, target) { rename ->
         val replaced = rename.replaced
         check(rename.source, replaced)
         requirePossible(rename, target)
-        val replacesFile = replaced != null && !replaced.isDirectory && !rename.source.isDirectory
-        val failures = mutableListOf<ResourceFailure>()
-        if (replaced != null && !replacesFile) deleteTree(replaced, path, rename.parent.device, failures)
+        val lockedMembers = if (isMove) locksWithin(rename.source) else emptyList()
+        val failures = lockFailures(rename, lockedMembers, lockTokens, isMove).toMutableList()
+        val keptLocks = replaced?.let { directLocks(it) }.orEmpty().filter { it.root == path }
+        if (replaced != null && !rename.replacesFile && failures.isEmpty()) {
+            deleteTree(replaced, path, rename.parent.device, lockTokens, failures)
+        }
         if (failures.isEmpty()) {
+            // Locks count only at their own root, so these take effect as part of the rename.
+            if (keptLocks.isNotEmpty()) writeLocks(source, directLocks(rename.source) + keptLocks)
             Files.move(source, target, ATOMIC_MOVE)
-            if (replaced != null && replacesFile) ensureNewer(target, replaced.modified)
+            if (replaced != null && rename.replacesFile) ensureNewer(target, replaced.modified)
+            // The source's own locks have stopped counting, but must not come back if it is moved back.
+            if (isMove) removeLocks(source, target, lockedMembers.map { it.first }, keptLocks)
         }
         TransferResult(replaced == null, failures)
+    }
+
+    /** Fails if the source or destination needs a lock token. Returns any members that need one. */
+    private fun lockFailures(
+        rename: Rename,
+        lockedMembers: List<Pair<Entry, List<Lock>>>,
+        lockTokens: Set<String>,
+        isMove: Boolean,
+    ): List<ResourceFailure> {
+        if (isMove) {
+            requireToken(rename.source, lockTokens)
+            requireToken(statExisting(rename.source.path.parent), lockTokens)
+        }
+        rename.replaced?.let { requireToken(it, lockTokens) }
+        // Copying over a file changes the file, not the collection that it is in.
+        if (isMove || !rename.replacesFile) requireToken(rename.parent, lockTokens)
+        return (lockedMembers + rename.replaced?.let { locksWithin(it) }.orEmpty())
+            .filter { (_, locks) -> locks.none { it.token in lockTokens } }
+            .map { (entry, locks) ->
+                ResourceFailure(pathOf(entry), entry.isDirectory, LockedException(locks.first(), isConflict = false))
+            }
+    }
+
+    private fun removeLocks(source: Path, target: Path, members: List<Entry>, kept: List<Lock>) {
+        try {
+            writeLocks(target, kept)
+            for (member in members) writeLocks(target.resolve(source.relativize(member.path)), emptyList())
+        } catch (_: FileSystemException) {
+            // The move is already done, and these locks no longer count.
+        }
     }
 
     /** Finds likely failures before anything is deleted to make way for the source. */
@@ -333,6 +414,7 @@ public class ZfsStore(
     /** The current state of everything that a rename affects. */
     private class Rename(val source: Entry, val replaced: Entry?, val parent: Entry) {
         val entries = listOfNotNull(source, replaced, parent)
+        val replacesFile = replaced != null && !replaced.isDirectory && !source.isDirectory
 
         fun hasSameFiles(other: Rename) =
             entries.size == other.entries.size && entries.zip(other.entries).all { (a, b) -> a.isSameFile(b) }
@@ -344,22 +426,28 @@ public class ZfsStore(
     private inline fun <T> lockForRename(source: Path, target: Path, block: (Rename) -> T): T {
         while (true) {
             val found = statForRename(source, target)
-            lock(found.entries) {
+            change(found.entries) {
                 val locked = statForRename(source, target)
                 if (locked.hasSameFiles(found)) return block(locked)
             }
         }
     }
 
-    override suspend fun delete(path: ResourcePath, check: (Resource?) -> Unit): List<ResourceFailure> = io {
+    override suspend fun delete(
+        path: ResourcePath,
+        lockTokens: Set<String>,
+        check: (Resource?) -> Unit,
+    ): List<ResourceFailure> = io {
         if (path.isRoot) throw StoreException(Reason.Forbidden)
         val entry = resolve(path) ?: throw StoreException(Reason.NotFound)
         val failures = mutableListOf<ResourceFailure>()
-        lock(entry) {
+        change(entry) {
             val current = statExisting(entry.path)
             check(resource(current))
             val parent = statExisting(entry.path.parent)
-            deleteTree(current, path, parent.device, failures)
+            requireToken(current, lockTokens)
+            requireToken(parent, lockTokens)
+            deleteTree(current, path, parent.device, lockTokens, failures)
         }
         failures
     }
@@ -369,23 +457,30 @@ public class ZfsStore(
         entry: Entry,
         path: ResourcePath,
         device: Long,
+        lockTokens: Set<String>,
         failures: MutableList<ResourceFailure>,
     ): Boolean = try {
         // Never empty a dataset that is mounted inside this one: its mount point cannot be removed.
         if (entry.device != device) throw StoreException(Reason.Forbidden)
-        val empty = !entry.isDirectory || deleteMembers(entry, path, failures)
+        requireToken(directLocks(entry), lockTokens)
+        val empty = !entry.isDirectory || deleteMembers(entry, path, lockTokens, failures)
         if (empty) Files.deleteIfExists(entry.path)
         empty
     } catch (e: IOException) {
-        failures += ResourceFailure(path, entry.isDirectory, reasonFor(e))
+        failures += ResourceFailure(path, entry.isDirectory, StoreException(reasonFor(e), e))
         false
     } catch (e: StoreException) {
-        failures += ResourceFailure(path, entry.isDirectory, e.reason)
+        failures += ResourceFailure(path, entry.isDirectory, e)
         false
     }
 
     /** Returns whether everything in [directory] is gone. A failure does not stop the rest being deleted. */
-    private fun deleteMembers(directory: Entry, path: ResourcePath, failures: MutableList<ResourceFailure>): Boolean =
+    private fun deleteMembers(
+        directory: Entry,
+        path: ResourcePath,
+        lockTokens: Set<String>,
+        failures: MutableList<ResourceFailure>,
+    ): Boolean =
         Files.newDirectoryStream(directory.path).use { it.toList() }
             .filter { it.fileName.toString() != SNAPSHOT_DIRECTORY } // removing entries in here destroys snapshots
             .map { child ->
@@ -394,10 +489,147 @@ public class ZfsStore(
                     Files.deleteIfExists(child) // a symlink or special file
                     true
                 } else {
-                    deleteTree(entry, path / child.fileName.toString(), directory.device, failures)
+                    deleteTree(entry, path / child.fileName.toString(), directory.device, lockTokens, failures)
                 }
             }
             .all { it }
+
+    override suspend fun lock(
+        path: ResourcePath,
+        request: LockRequest,
+        lockTokens: Set<String>,
+        check: (Resource?) -> Unit,
+    ): LockResult = io {
+        changes.write {
+            val existing = resolve(path)
+            check(existing?.let { resource(it) })
+            if (existing == null) lockNew(path, request, lockTokens) else lockExisting(existing, path, request)
+        }
+    }
+
+    private fun lockExisting(entry: Entry, path: ResourcePath, request: LockRequest): LockResult {
+        val direct = directLocks(entry)
+        val beneath = if (request.isInfinite) locksWithin(entry).flatMap { it.second } else emptyList()
+        requireCompatible(request, direct + inheritedLocks(entry) + beneath)
+        val lock = newLock(path, entry.isDirectory, request)
+        writeLocks(entry.path, direct + lock)
+        return LockResult(false, lock, resource(entry))
+    }
+
+    private fun lockNew(path: ResourcePath, request: LockRequest, lockTokens: Set<String>): LockResult {
+        val target = newMember(path)
+        val parent = statExisting(target.parent)
+        requireCompatible(request, locksOn(parent).filter { it.isInfinite })
+        requireToken(parent, lockTokens)
+        if (Files.exists(target, NOFOLLOW_LINKS)) throw StoreException(Reason.Forbidden) // a symlink or special file
+        val lock = newLock(path, false, request)
+        // Linked into place once it is locked, so that nobody else can get at it first.
+        val file = temporarySibling(target)
+        try {
+            Files.createFile(file)
+            writeLocks(file, listOf(lock))
+            Files.createLink(target, file)
+        } finally {
+            Files.deleteIfExists(file)
+        }
+        return LockResult(true, lock, resource(statExisting(target)))
+    }
+
+    private fun newLock(path: ResourcePath, isCollection: Boolean, request: LockRequest) = Lock(
+        token = "urn:uuid:${UUID.randomUUID()}",
+        root = path,
+        isRootCollection = isCollection,
+        isExclusive = request.isExclusive,
+        isInfinite = request.isInfinite,
+        owner = request.owner,
+        expires = clock.instant() + request.timeout,
+        remaining = request.timeout,
+    )
+
+    private fun requireCompatible(request: LockRequest, locks: List<Lock>) {
+        val conflict = locks.firstOrNull { it.isExclusive || request.isExclusive } ?: return
+        throw LockedException(conflict, isConflict = true)
+    }
+
+    override suspend fun refreshLock(path: ResourcePath, token: String, timeout: Duration): Boolean =
+        updateLock(path, token) { it.until(clock.instant() + timeout, timeout) }
+
+    override suspend fun unlock(path: ResourcePath, token: String): Boolean = updateLock(path, token) { null }
+
+    /** Replaces the lock with the result of [update], or removes it if that is null. */
+    private suspend fun updateLock(path: ResourcePath, token: String, update: (Lock) -> Lock?): Boolean = io {
+        changes.write {
+            val lock = resolve(path)?.let { locksOn(it) }.orEmpty().find { it.token == token }
+            val root = lock?.let { resolve(it.root) }
+            if (root != null) {
+                writeLocks(root.path, directLocks(root).mapNotNull { if (it.token == token) update(it) else it })
+            }
+            root != null
+        }
+    }
+
+    /** Fails unless [tokens] include one for a lock that covers [entry], if there are any. */
+    private fun requireToken(entry: Entry, tokens: Set<String>) = requireToken(locksOn(entry), tokens)
+
+    private fun requireToken(locks: List<Lock>, tokens: Set<String>) {
+        if (locks.isNotEmpty() && locks.none { it.token in tokens }) {
+            throw LockedException(locks.first(), isConflict = false)
+        }
+    }
+
+    /** Every lock that covers [entry]. */
+    private fun locksOn(entry: Entry): List<Lock> = directLocks(entry) + inheritedLocks(entry)
+
+    private fun inheritedLocks(entry: Entry): List<Lock> =
+        generateSequence(entry.path.parent) { it.parent }
+            .takeWhile { it.startsWith(root) }
+            .mapNotNull { stat(it) }
+            .flatMap { directLocks(it) }
+            .filter { it.isInfinite }
+            .toList()
+
+    /** The members of [directory], at any depth, that have locks of their own. */
+    private fun locksWithin(directory: Entry): List<Pair<Entry, List<Lock>>> {
+        val found = mutableListOf<Pair<Entry, List<Lock>>>()
+        val pending = ArrayDeque(listOf(directory).filter { it.isDirectory })
+        while (pending.isNotEmpty()) {
+            val members = try {
+                membersOf(pending.removeLast())
+            } catch (_: FileSystemException) {
+                continue // unreadable, or just deleted
+            }
+            for (member in members) {
+                val locks = directLocks(member)
+                if (locks.isNotEmpty()) found += member to locks
+                if (member.isDirectory) pending += member
+            }
+        }
+        return found
+    }
+
+    /**
+     * The locks taken out on [entry] itself. A lock counts only while its root still leads to the same
+     * file, so one that was copied or renamed by another program is ignored.
+     */
+    private fun directLocks(entry: Entry, attributes: Map<String, ByteArray> = attributesOf(entry)): List<Lock> {
+        val content = attributes[LOCKS] ?: return emptyList()
+        // If the attribute is damaged there is no telling who held the locks, so let the file be used again.
+        return runCatching { parseLockAttribute(content, entry.isDirectory, clock.instant()) }.getOrDefault(emptyList())
+            .filter { it.root == pathOf(entry) || resolve(it.root)?.isSameFile(entry) == true }
+    }
+
+    private fun writeLocks(path: Path, locks: List<Lock>) {
+        val content = if (locks.isEmpty()) null else lockAttribute(locks)
+        if (content != null && !isReadable(content)) throw StoreException(Reason.InsufficientStorage)
+        attributeView(path).replace(LOCKS, content)
+    }
+
+    /** An owner that is nested too deeply to be read back would take every lock on the resource with it. */
+    private fun isReadable(locks: ByteArray) =
+        locks.size <= MAX_LOCKS_SIZE && runCatching { parseDocument(locks) }.isSuccess
+
+    private fun pathOf(entry: Entry) =
+        ResourcePath(if (entry.path == root) emptyList() else root.relativize(entry.path).map { it.toString() })
 
     private class Entry(
         val path: Path,
@@ -456,12 +688,14 @@ public class ZfsStore(
 
     private fun temporarySibling(target: Path): Path = target.resolveSibling(UPLOAD_PREFIX + UUID.randomUUID())
 
-    private fun resource(entry: Entry): Resource {
-        val attributes = try {
-            readAttributes(entry.path)
-        } catch (_: FileSystemException) {
-            emptyMap() // unreadable, or just deleted: the resource itself can still be listed
-        }
+    private fun attributesOf(entry: Entry): Map<String, ByteArray> = try {
+        readAttributes(entry.path)
+    } catch (_: FileSystemException) {
+        emptyMap() // unreadable, or just deleted: the resource itself can still be listed
+    }
+
+    private fun resource(entry: Entry, inheritedLocks: List<Lock> = inheritedLocks(entry)): Resource {
+        val attributes = attributesOf(entry)
         val modified = entry.modified.toInstant()
         return Resource(
             isCollection = entry.isDirectory,
@@ -471,6 +705,7 @@ public class ZfsStore(
             etag = if (entry.isDirectory) null else
                 "\"%x-%x-%x.%x\"".format(entry.inode, entry.size, modified.epochSecond, modified.nano),
             contentType = attributes[CONTENT_TYPE]?.decodeToString(),
+            locks = directLocks(entry, attributes) + inheritedLocks,
             // One damaged attribute must not make a whole collection unlistable.
             properties = lazy { runCatching { properties(attributes) }.getOrDefault(emptyMap()) },
         )
@@ -543,16 +778,21 @@ public class ZfsStore(
         return document
     }
 
+    /** Runs a change to [entry] with other changes to it, and to WebDAV locks, held off. */
+    private inline fun <T> change(entry: Entry, block: () -> T): T = change(listOf(entry), block)
+
+    private inline fun <T> change(entries: List<Entry>, block: () -> T): T = changes.read { lock(entries, block) }
+
     private inline fun <T> lock(entry: Entry, block: () -> T): T = lock(listOf(entry), block)
 
     /** Never call this with a lock already held: always taking them in the same order prevents deadlock. */
     private inline fun <T> lock(entries: List<Entry>, block: () -> T): T {
-        val stripes = entries.map { (it.inode xor it.device).hashCode().mod(locks.size) }.distinct().sorted()
-        stripes.forEach { locks[it].lock() }
+        val stripes = entries.map { (it.inode xor it.device).hashCode().mod(mutexes.size) }.distinct().sorted()
+        stripes.forEach { mutexes[it].lock() }
         try {
             return block()
         } finally {
-            stripes.forEach { locks[it].unlock() }
+            stripes.forEach { mutexes[it].unlock() }
         }
     }
 
@@ -591,10 +831,14 @@ public class ZfsStore(
         const val CONTENT_TYPE = "mime_type"
         const val LANGUAGE = "xdg.language"
         const val PROPERTIES = "kdav.properties"
-        val ATTRIBUTES_READ = setOf(CONTENT_TYPE, LANGUAGE, PROPERTIES)
+        const val LOCKS = "kdav.locks"
+        val ATTRIBUTES_READ = setOf(CONTENT_TYPE, LANGUAGE, PROPERTIES, LOCKS)
 
         /** ZFS stores a bigger attribute as a hidden file, which it empties and then rewrites. */
         const val MAX_ATOMIC_ATTRIBUTE_SIZE = 32 * 1024
+
+        /** Smaller, because it does the same if all of a file's attributes come to more than 64K. */
+        const val MAX_LOCKS_SIZE = 16 * 1024
 
         val octalEscape = Regex("""\\(\d{3})""")
 

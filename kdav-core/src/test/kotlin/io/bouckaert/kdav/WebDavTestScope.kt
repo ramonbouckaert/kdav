@@ -10,6 +10,7 @@ import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.isSuccess
 import io.ktor.server.testing.testApplication
 import org.w3c.dom.Element
 import java.nio.file.Files
@@ -17,6 +18,7 @@ import java.nio.file.Path
 import javax.xml.namespace.QName
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /** A server over an empty directory on the ZFS test dataset. */
 class WebDavTestScope(val client: HttpClient, val directory: Path) {
@@ -48,6 +50,57 @@ class WebDavTestScope(val client: HttpClient, val directory: Path) {
         for ((name, value) in headers) this.headers[name] = value
     }
 
+    suspend fun status(
+        method: String,
+        path: String,
+        vararg headers: Pair<String, String>,
+        body: String? = null,
+    ): Int = send(method, path, body) { headers.forEach { (name, value) -> this.headers[name] = value } }.status.value
+
+    /** Asks for a new lock, or with no [body] refreshes one. */
+    suspend fun lock(
+        path: String,
+        vararg headers: Pair<String, String>,
+        body: String? = lockInfo(),
+    ): HttpResponse =
+        send("LOCK", path, body) { headers.forEach { (name, value) -> this.headers[name] = value } }
+
+    /** Takes out a lock, which must succeed, and returns its token. */
+    suspend fun lockToken(path: String, vararg headers: Pair<String, String>, scope: String = "exclusive"): String {
+        val response = lock(path, *headers, body = lockInfo(scope))
+        assertTrue(response.status.isSuccess(), "LOCK $path got ${response.status}")
+        return response.headers["Lock-Token"]!!.removeSurrounding("<", ">")
+    }
+
+    suspend fun unlock(path: String, token: String): HttpResponse =
+        send("UNLOCK", path) { headers["Lock-Token"] = "<$token>" }
+
+    /** The locks that PROPFIND reports. */
+    suspend fun activeLocks(path: String): List<ActiveLock> {
+        val result = propfind(path, body = "<propfind xmlns='DAV:'><prop><lockdiscovery/></prop></propfind>")
+        return activeLocks(result.properties(result.hrefs.single())[dav("lockdiscovery")]!!)
+    }
+
+    /** The locks in the response to a LOCK. */
+    suspend fun activeLocks(response: HttpResponse): List<ActiveLock> {
+        val prop = parseXml(response.bodyAsBytes())
+        assertEquals(dav("prop"), prop.qName)
+        return activeLocks(prop.childElements.single())
+    }
+
+    private fun activeLocks(property: Element): List<ActiveLock> {
+        assertEquals(dav("lockdiscovery"), property.qName)
+        return property.childElements.map { ActiveLock(it) }
+    }
+
+    /** The precondition code in an error response, and any URLs in it. */
+    suspend fun error(response: HttpResponse): Pair<String, List<String>> {
+        val error = parseXml(response.bodyAsBytes())
+        assertEquals(dav("error"), error.qName)
+        val condition = error.childElements.single()
+        return condition.qName.localPart to condition.childElements.map { it.textContent }
+    }
+
     suspend fun text(path: String): String = send("GET", path).bodyAsText()
 
     suspend fun isMapped(path: String): Boolean = send("PROPFIND", path).status == HttpStatusCode.MultiStatus
@@ -56,6 +109,24 @@ class WebDavTestScope(val client: HttpClient, val directory: Path) {
         assertEquals(HttpStatusCode.MultiStatus, response.status)
         return MultiStatus(parseXml(response.bodyAsBytes()))
     }
+}
+
+fun lockInfo(scope: String = "exclusive", owner: String = ""): String =
+    "<D:lockinfo xmlns:D='DAV:'><D:lockscope><D:$scope/></D:lockscope>" +
+        "<D:locktype><D:write/></D:locktype>$owner</D:lockinfo>"
+
+class ActiveLock(element: Element) {
+    init {
+        assertEquals(dav("activelock"), element.qName)
+    }
+
+    val scope: String = element.child(dav("lockscope"))!!.childElements.single().localName
+    val type: String = element.child(dav("locktype"))!!.childElements.single().localName
+    val depth: String = element.child(dav("depth"))!!.textContent
+    val owner: Element? = element.child(dav("owner"))
+    val seconds: Long = element.child(dav("timeout"))!!.textContent.removePrefix("Second-").toLong()
+    val token: String = element.child(dav("locktoken"))!!.child(dav("href"))!!.textContent
+    val root: String = element.child(dav("lockroot"))!!.child(dav("href"))!!.textContent
 }
 
 class MultiStatus(root: Element) {

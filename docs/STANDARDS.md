@@ -31,7 +31,7 @@ RFC 3744, so they arrive with whichever of those comes first.
 
 Every other standard here extends this one. `DAV: 1, 2, 3`
 
-- [x] OPTIONS, with `DAV: 1, 3` until locking adds class 2
+- [x] OPTIONS, with `DAV: 1, 2, 3`
 - [x] GET and HEAD, with ETags and conditional requests
 - [x] PUT
 - [x] DELETE
@@ -42,12 +42,12 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 - [x] Live properties: `creationdate`, `displayname`, `getcontentlanguage`, `getcontentlength`,
       `getcontenttype`, `getetag`, `getlastmodified`, `resourcetype`
 - [x] 207 Multi-Status
-- [ ] Precondition and postcondition error bodies (only those for locks remain)
+- [x] Precondition and postcondition error bodies
 - [x] XML parsing hardened against external entities and entity expansion
-- [x] `If` header, with ETags
-- [ ] Lock tokens in the `If` header
-- [ ] LOCK and UNLOCK: exclusive, shared, Depth infinity, refresh, `Timeout`, unmapped URLs
-- [ ] `lockdiscovery` and `supportedlock`
+- [x] `If` header, with ETags and lock tokens
+- [x] LOCK and UNLOCK: exclusive, shared, Depth infinity, refresh, `Timeout`, unmapped URLs
+- [x] `lockdiscovery` and `supportedlock`
+- [ ] Only the creator of a lock can use it (§6.4), which needs authentication
 
 ## RFC 4331: Quota
 

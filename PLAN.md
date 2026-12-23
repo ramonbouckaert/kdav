@@ -67,6 +67,13 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **A resource's dead properties can total 32K; more is refused with 507.** This is the most that ZFS
   can replace atomically. Above it, a crash or a full disk could lose every property. See
   [docs/ZFS.md](docs/ZFS.md#dead-properties).
+- **A resource's locks can total 16K; more is refused with 507.** That is about 50 shared locks. The
+  reason is the same.
+- **Locks last an hour by default and at most 7 days.** RFC 4918 §6.6 leaves the timeout to the server.
+- **A Depth infinity LOCK that a locked member prevents returns 207, with 423 for that member.** RFC
+  4918 contradicts itself here: §7.4 asks for a 423 response and §9.10.3 for a 207. kdav follows
+  §9.10.3, which is more specific and has an example.
+- **A locked file is locked under all of its hard links**, because they share their content.
 - **`getcontenttype` and `creationdate` are protected.** RFC 4918 §15.1 and §15.5 allow this. PUT sets
   the content type.
 - **MOVE to another dataset returns 502.** RFC 4918 §9.9.4 allows this. COPY between datasets works.
@@ -88,6 +95,7 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 | RFC 3253 | When are version snapshots taken: on every write, or only on request? |
 | RFC 3253 | Which of `version-history`, `update`, `baseline` and `version-controlled-collection` are wanted? |
 | RFC 3744 | Does kdav evaluate ACLs itself, or access files through a helper running as each user? The JVM cannot safely switch user per request |
+| Authentication | RFC 4918 §6.4 lets only the creator of a lock use it. Until there are users to tell apart, anyone who has the token can. The creator must be stored with each lock once authentication exists |
 | Authentication | Where are kdav passwords stored, and how does a kdav account map to the system user that POSIX ACLs refer to? |
 | RFC 5842 §3.1 | `DAV:resource-id` must be unique for all time. A UUID in an extended attribute is duplicated by `cp -a`. Use dataset GUID, inode and generation number instead? |
 | RFC 5842 §3.2 | `DAV:parent-set` is optional, and finding all hard links needs a full scan. Support it? |
@@ -154,8 +162,7 @@ units, and kdav's own behaviour, such as the refusals chosen for deviations.
 
 `kdav-server` runs [litmus](https://github.com/notroj/litmus), an independent WebDAV conformance
 suite, against the real server as part of `./gradlew build`. Each litmus check is reported as its own
-test. Its lock checks are skipped until kdav advertises class 2. litmus must be installed: if it is
-missing the test fails, with instructions.
+test. litmus must be installed: if it is missing the test fails, with instructions.
 
 ### ZFS in tests
 
