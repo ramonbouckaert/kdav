@@ -1,5 +1,6 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.zfs.ZfsStore
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder
@@ -143,6 +144,9 @@ class MultiStatus(root: Element) {
     /** The status of a response that has no properties. */
     fun status(href: String): String? = response(href).child(dav("status"))?.textContent
 
+    /** The precondition code of a response that has no properties. */
+    fun error(href: String): QName? = response(href).child(dav("error"))?.childElements?.single()?.qName
+
     private fun propstats(href: String, status: Int) =
         response(href).childElements.filter { it.qName == dav("propstat") }
             .filter { it.child(dav("status"))!!.textContent.startsWith("HTTP/1.1 $status ") }
@@ -164,19 +168,24 @@ class MultiStatus(root: Element) {
 fun davName(name: String) = QName("DAV:", name)
 
 /** Where storage tests run. It must be on ZFS: the tests fail rather than skip without it. */
+val testRoot: Path = Path.of(System.getenv("KDAV_TEST_ROOT") ?: "/kdavtest")
+
 fun createTestDirectory(): Path {
-    val base = Path.of(System.getenv("KDAV_TEST_ROOT") ?: "/kdavtest")
-    check(Files.isWritable(base)) {
-        "Storage tests need a writable directory on ZFS. Set KDAV_TEST_ROOT; $base is not usable"
+    check(Files.isWritable(testRoot)) {
+        "Storage tests need a writable directory on ZFS. Set KDAV_TEST_ROOT; $testRoot is not usable"
     }
-    return Files.createTempDirectory(base, "test-")
+    return Files.createTempDirectory(testRoot, "test-")
 }
 
-fun webDavTest(mount: String = "/", test: suspend WebDavTestScope.() -> Unit) {
+fun webDavTest(
+    mount: String = "/",
+    wrap: (ResourceStore) -> ResourceStore = { it },
+    test: suspend WebDavTestScope.() -> Unit,
+) {
     val directory = createTestDirectory()
     try {
         testApplication {
-            routing { webDav(ZfsStore(directory), mount) }
+            routing { webDav(wrap(ZfsStore(directory)), mount) }
             WebDavTestScope(createClient { followRedirects = false; expectSuccess = false }, directory).test()
         }
     } finally {

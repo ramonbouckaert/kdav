@@ -72,13 +72,11 @@ internal class WebDavHandler(private val store: ResourceStore) {
             try {
                 checkIfHeader(call, target)
                 method(call, target)
-            } catch (e: LockedException) {
-                throw DavException(HttpStatusCode.Locked, e.condition, target.href(e.lock))
+            } catch (e: StoreException) {
+                throw DavException(e.reason.status, e.condition, e.href(target))
             }
         } catch (e: DavException) {
             call.respondError(e)
-        } catch (e: StoreException) {
-            call.respond(e.reason.status)
         }
     }
 
@@ -285,7 +283,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         emptyMap()
     } catch (e: StoreException) {
         if (e.reason == Reason.NotFound || e.reason == Reason.Locked) throw e
-        changes.associate { it.name to Refusal(e.reason.status) }
+        changes.associate { it.name to Refusal(e.reason.status, e.condition) }
     }
 
     private suspend fun lock(call: ApplicationCall, target: Target) {
@@ -364,7 +362,17 @@ internal class WebDavHandler(private val store: ResourceStore) {
 /** The lock tokens submitted with a request. */
 private val ApplicationCall.lockTokens: Set<String> get() = attributes.getOrNull(IfHeader.KEY)?.lockTokens.orEmpty()
 
-private val LockedException.condition: String get() = if (isConflict) "no-conflicting-lock" else "lock-token-submitted"
+/** The precondition code for this failure, if there is one. */
+private val StoreException.condition: String?
+    get() = when {
+        this is LockedException -> if (isConflict) "no-conflicting-lock" else "lock-token-submitted"
+        reason == Reason.QuotaExceeded -> "quota-not-exceeded"
+        reason == Reason.DiskFull -> "sufficient-disk-space"
+        else -> null
+    }
+
+/** The URL to report with the [condition]. */
+private fun StoreException.href(target: Target): String? = (this as? LockedException)?.let { target.href(it.lock) }
 
 /** The host and port that the client used. HTTP/2 has no Host header. */
 private val ApplicationCall.host: String
@@ -384,7 +392,7 @@ private val Reason.status: HttpStatusCode
         Reason.AlreadyExists, Reason.IsCollection -> HttpStatusCode.MethodNotAllowed
         Reason.Forbidden -> HttpStatusCode.Forbidden
         Reason.NameTooLong -> HttpStatusCode.RequestURITooLong
-        Reason.InsufficientStorage -> HttpStatusCode.InsufficientStorage
+        Reason.QuotaExceeded, Reason.DiskFull, Reason.InsufficientStorage -> HttpStatusCode.InsufficientStorage
         Reason.DifferentDataset -> HttpStatusCode.BadGateway
         Reason.Locked -> HttpStatusCode.Locked
     }
@@ -422,7 +430,7 @@ private fun XmlWriter.condition(name: String, href: String?) =
 
 private fun XmlWriter.failure(target: Target, href: String, cause: StoreException) = response(href) {
     status(cause.reason.status)
-    if (cause is LockedException) element(dav("error")) { condition(cause.condition, target.href(cause.lock)) }
+    cause.condition?.let { element(dav("error")) { condition(it, cause.href(target)) } }
 }
 
 /** Reports a failure of [target] itself as the status of the response, and anything else in a multistatus. */

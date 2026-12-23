@@ -181,6 +181,23 @@ class WebDavTest {
     }
 
     @Test
+    fun `quota is reported on collections only`() = webDavTest {
+        send("PUT", "/a", "x")
+        val prop = "<prop><quota-available-bytes/><quota-used-bytes/></prop>"
+        val result = propfind("/a", body = "<propfind xmlns='DAV:'>$prop</propfind>")
+        val names = setOf(davName("quota-available-bytes"), davName("quota-used-bytes"))
+        assertEquals(names, result.properties("/a", 404).keys)
+    }
+
+    @Test
+    fun `a limit of kdav's own is not reported as a quota`() = webDavTest {
+        send("PUT", "/a", "x")
+        val response = lock("/a", body = lockInfo(owner = "<D:owner>${"x".repeat(20_000)}</D:owner>"))
+        assertEquals(HttpStatusCode.InsufficientStorage, response.status)
+        assertEquals("", response.bodyAsText())
+    }
+
+    @Test
     fun `a new URL that ends in a slash cannot be locked`() = webDavTest {
         assertEquals(HttpStatusCode.Conflict, lock("/new/").status)
         assertEquals(emptyList(), directory.listDirectoryEntries())

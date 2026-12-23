@@ -14,6 +14,7 @@ import io.bouckaert.kdav.storage.LockResult
 import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.PutResult
+import io.bouckaert.kdav.storage.Quota
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
@@ -118,7 +119,11 @@ public class ZfsStore(
         // In the target's own directory, so that it inherits the right default ACL and can be linked.
         val upload = temporarySibling(target)
         try {
-            FileChannel.open(upload, CREATE_NEW, WRITE).use { write(it) }
+            FileChannel.open(upload, CREATE_NEW, WRITE).use { file ->
+                val buffered = Channels.newOutputStream(file).buffered(WRITE_SIZE)
+                write(Channels.newChannel(buffered))
+                buffered.flush()
+            }
             commit(Upload(upload, contentType, properties, lockTokens), target, check)
         } finally {
             Files.deleteIfExists(upload)
@@ -161,6 +166,7 @@ public class ZfsStore(
     /** Returns null if [existing] has just been deleted or replaced. */
     private fun overwrite(upload: Upload, existing: Entry, check: (Resource?) -> Unit): PutResult? {
         if (existing.isDirectory) throw StoreException(Reason.IsCollection)
+        requireRoom(upload.path) // before holding up other changes, because it can take a while
         return change(existing) {
             val current = stat(existing.path)
             if (current == null || !current.isSameFile(existing)) {
@@ -172,6 +178,23 @@ public class ZfsStore(
                 replaceContent(upload.path, current)
                 PutResult(false, resource(statExisting(current.path)))
             }
+        }
+    }
+
+    /**
+     * Fails if there is no room for a second copy of [upload]. Running out while overwriting a file would
+     * destroy the old content without storing the new, so if space is short, try with a spare file first.
+     */
+    private fun requireRoom(upload: Path) {
+        val size = Files.size(upload)
+        if (Files.getFileStore(upload).usableSpace / 2 > size) return // half, as the upload may not be counted yet
+        val spare = temporarySibling(upload)
+        try {
+            FileChannel.open(upload, READ).use { source ->
+                FileChannel.open(spare, CREATE_NEW, WRITE).use { cloneContent(source, it) }
+            }
+        } finally {
+            Files.deleteIfExists(spare)
         }
     }
 
@@ -286,8 +309,7 @@ public class ZfsStore(
                 reasonFor(e)
             }
             discard(copy)
-            val isDestination = reason == Reason.InsufficientStorage || reason == Reason.NameTooLong
-            val path = (if (isDestination) to else from) / member.name
+            val path = (if (reason in destinationFaults) to else from) / member.name
             failures += ResourceFailure(path, member.isDirectory, StoreException(reason))
         }
     }
@@ -708,7 +730,17 @@ public class ZfsStore(
             locks = directLocks(entry, attributes) + inheritedLocks,
             // One damaged attribute must not make a whole collection unlistable.
             properties = lazy { runCatching { properties(attributes) }.getOrDefault(emptyMap()) },
+            quota = lazy { if (entry.isDirectory) quota(entry.path) else null },
         )
+    }
+
+    /** The same figures as `df`, or null if [directory] has just been deleted. */
+    private fun quota(directory: Path): Quota? = try {
+        val store = Files.getFileStore(directory)
+        // Read separately, so a change in between can make the difference slightly wrong.
+        Quota(store.usableSpace, (store.totalSpace - store.unallocatedSpace).coerceAtLeast(0))
+    } catch (_: IOException) {
+        null
     }
 
     private fun attributeView(path: Path) =
@@ -804,22 +836,20 @@ public class ZfsStore(
         throw StoreException(reasonFor(e), e)
     } catch (e: IOException) {
         // Channels report a full disk as a plain IOException. Anything else is not ours to interpret.
-        if (reasonFor(e) != Reason.InsufficientStorage) throw e
-        throw StoreException(Reason.InsufficientStorage, e)
+        val reason = reasonFor(e)
+        if (reason != Reason.DiskFull && reason != Reason.QuotaExceeded) throw e
+        throw StoreException(reason, e)
     }
 
-    /** Java does not expose errno, so some cases can only be told apart by message. */
-    private fun reasonFor(e: IOException): Reason {
-        val message = (e as? FileSystemException)?.reason ?: e.message.orEmpty()
-        return when {
-            e is NoSuchFileException -> Reason.NotFound
-            e is FileAlreadyExistsException -> Reason.AlreadyExists
-            e is AccessDeniedException -> Reason.Forbidden
-            "No space left" in message || "quota exceeded" in message -> Reason.InsufficientStorage
-            "Argument list too long" in message -> Reason.InsufficientStorage // an attribute over 64K
-            "name too long" in message -> Reason.NameTooLong
-            else -> Reason.Forbidden
-        }
+    private fun reasonFor(e: IOException): Reason = when {
+        e is NoSuchFileException -> Reason.NotFound
+        e is FileAlreadyExistsException -> Reason.AlreadyExists
+        e is AccessDeniedException -> Reason.Forbidden
+        SystemError.QuotaExceeded.isCauseOf(e) -> Reason.QuotaExceeded
+        SystemError.NoSpaceLeft.isCauseOf(e) -> Reason.DiskFull
+        SystemError.ArgumentListTooLong.isCauseOf(e) -> Reason.InsufficientStorage // an attribute over 64K
+        SystemError.NameTooLong.isCauseOf(e) -> Reason.NameTooLong
+        else -> Reason.Forbidden
     }
 
     private companion object {
@@ -834,11 +864,18 @@ public class ZfsStore(
         const val LOCKS = "kdav.locks"
         val ATTRIBUTES_READ = setOf(CONTENT_TYPE, LANGUAGE, PROPERTIES, LOCKS)
 
+        /** Near a quota, ZFS makes every write wait for the disk, so many small ones would take minutes. */
+        const val WRITE_SIZE = 256 * 1024
+
         /** ZFS stores a bigger attribute as a hidden file, which it empties and then rewrites. */
         const val MAX_ATOMIC_ATTRIBUTE_SIZE = 32 * 1024
 
         /** Smaller, because it does the same if all of a file's attributes come to more than 64K. */
         const val MAX_LOCKS_SIZE = 16 * 1024
+
+        /** Problems with where a copy is going, not with what is being copied. */
+        val destinationFaults =
+            setOf(Reason.QuotaExceeded, Reason.DiskFull, Reason.InsufficientStorage, Reason.NameTooLong)
 
         val octalEscape = Regex("""\\(\d{3})""")
 

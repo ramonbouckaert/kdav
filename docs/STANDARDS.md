@@ -9,7 +9,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | Order | Standard | Track | Status |
 |---|---|---|---|
 | 1 | [RFC 4918](#rfc-4918-webdav) WebDAV (base) | Standards | 🟡 |
-| 2 | [RFC 4331](#rfc-4331-quota) Quota | Standards | ⬜ |
+| 2 | [RFC 4331](#rfc-4331-quota) Quota | Standards | ✅ |
 | 3 | [RFC 5689](#rfc-5689-extended-mkcol) Extended MKCOL | Standards | ⬜ |
 | 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | ⬜ |
 | 5 | [RFC 5995](#rfc-5995-post-to-add-members) POST to add members | Standards | ⬜ |
@@ -51,8 +51,8 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 
 ## RFC 4331: Quota
 
-- [ ] `quota-available-bytes` and `quota-used-bytes`
-- [ ] 507 with `quota-not-exceeded` or `sufficient-disk-space`
+- [x] `quota-available-bytes` and `quota-used-bytes`, on collections
+- [x] 507 with `quota-not-exceeded` or `sufficient-disk-space`
 
 ## RFC 5689: Extended MKCOL
 

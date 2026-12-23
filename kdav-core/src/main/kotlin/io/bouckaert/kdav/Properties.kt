@@ -37,7 +37,12 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     dav("getcontenttype") to { content(if (it.resource.isCollection) null else it.contentType.toString()) },
     dav("lockdiscovery") to { { activeLocks(it.resource.locks, it.target) } },
     dav("supportedlock") to { { supportedLocks() } },
+    dav("quota-available-bytes") to { content(it.resource.quota?.available?.toString()) },
+    dav("quota-used-bytes") to { content(it.resource.quota?.used?.toString()) },
 )
+
+/** Left out of `allprop`, as RFC 4331 section 2 asks. */
+private val quotaProperties = setOf(dav("quota-available-bytes"), dav("quota-used-bytes"))
 
 /** Properties that clients cannot change. */
 internal val protectedProperties: Set<QName> = computedProperties.keys
@@ -79,7 +84,9 @@ private fun Element.propertyNames(): Set<QName> = childElements.mapTo(LinkedHash
 internal fun XmlWriter.properties(request: PropertyRequest, target: LocatedResource) {
     val wanted = when (request) {
         is PropertyRequest.Only -> request.named
-        else -> computedProperties.keys + target.resource.properties.keys + request.named
+        is PropertyRequest.All ->
+            computedProperties.keys - quotaProperties + target.resource.properties.keys + request.named
+        PropertyRequest.Names -> computedProperties.keys + target.resource.properties.keys
     }
     val found = wanted.mapNotNull { name -> property(name, target)?.let { name to it } }.toMap()
     val missing = request.named - found.keys

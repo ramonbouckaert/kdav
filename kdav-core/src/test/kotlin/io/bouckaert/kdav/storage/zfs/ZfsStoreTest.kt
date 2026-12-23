@@ -16,7 +16,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.w3c.dom.Element
+import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.UserDefinedFileAttributeView
@@ -26,6 +28,7 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -417,5 +420,36 @@ class ZfsStoreTest {
         assertEquals(before.etag, after.etag)
         assertEquals(before.modified, after.modified)
         assertNull(attribute("kdav.locks"))
+    }
+
+    @Test
+    fun `quota figures are those of the file system`() = runBlocking<Unit> {
+        val quota = store.find(ResourcePath(emptyList()))!!.quota!!
+        val fileStore = Files.getFileStore(directory)
+        // Other tests are writing to the same dataset, so allow for some change.
+        val tolerance = 64L * 1024 * 1024
+        assertTrue(abs(quota.available - fileStore.usableSpace) < tolerance)
+        assertTrue(abs(quota.used - (fileStore.totalSpace - fileStore.usableSpace)) < tolerance)
+        put("x")
+        assertNull(store.find(file)!!.quota)
+    }
+
+    @Test
+    fun `a full disk and an exceeded quota are told apart`() = runBlocking<Unit> {
+        put("one")
+        val expected = mapOf(
+            "No space left on device" to StoreException.Reason.DiskFull,
+            "Disk quota exceeded" to StoreException.Reason.QuotaExceeded,
+        )
+        for ((message, reason) in expected) {
+            // Java reports these as one or the other, depending on the operation.
+            for (error in listOf(IOException(message), FileSystemException("a", null, message))) {
+                val thrown = assertFailsWith<StoreException> {
+                    store.put(file, null, emptyMap(), check = {}) { throw error }
+                }
+                assertEquals(reason, thrown.reason)
+            }
+        }
+        assertEquals("one", directory.resolve("a").readText())
     }
 }

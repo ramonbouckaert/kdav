@@ -4,7 +4,7 @@ kdav assumes it serves a directory on a ZFS dataset and keeps state in ZFS itsel
 database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.md).
 
 Implemented so far: collections and files, content type, dead properties, locks, replacing file
-contents, and copying and moving.
+contents, copying and moving, and quota.
 
 ## Mapping
 
@@ -20,7 +20,7 @@ contents, and copying and moving.
 | Access control (RFC 3744) | POSIX ACLs, `acltype=posix` | Reported with deny ACEs, as in RFC 3744 §6 |
 | Versions (RFC 3253) | `.zfs/snapshot/<name>/<path>` | Consecutive snapshots with the file unchanged count as one version |
 | Sync token (RFC 6578) | A snapshot, compared with `zfs diff` | Own name prefix, so sync snapshots are not listed as file versions |
-| Quota (RFC 4331) | `quota` and `refquota`, read through `statvfs` | Per dataset; no privileges needed |
+| Quota (RFC 4331) | `quota`, `refquota` and project quotas, read through `statvfs` | No privileges needed. [Details](#quota) |
 | MOVE | `rename(2)` | Keeps the inode, so properties, creation date and ACLs move too |
 | COPY | Block cloning through `copy_file_range(2)` | Needs the `block_cloning` pool feature, otherwise a normal copy |
 | Collection order (RFC 3648) | Extended attribute on the directory | The 64K cap limits very large ordered collections |
@@ -67,8 +67,12 @@ Other programs that write to the dataset are not stopped by it.
 Replacing a file by rename is atomic but creates a new inode, which would break its hard links and
 drop its extended attributes. PUT therefore uploads to a temporary file on the same dataset, then
 clones the result into the existing inode. An interrupted upload leaves the old contents intact, but
-the final clone is not atomic for concurrent readers. If the clone itself fails, for example because
-the disk is full, the file can be left partly overwritten.
+the final clone is not atomic for concurrent readers.
+
+The clone needs space of its own, and running out part way would destroy the file. If less than twice
+the size of the upload is free, kdav therefore makes a spare clone first, and refuses the PUT if that
+fails. The file can still be left partly overwritten if another program takes the space at that moment,
+or if kdav is killed during the clone.
 
 ### COPY and MOVE
 
@@ -88,6 +92,25 @@ RFC 4918 §9.9.3 requires, after checking that the rename is likely to work.
 
 If kdav is killed during a PUT or COPY, a hidden `.kdav-upload-*` file or directory can be left
 behind. Nothing removes these yet.
+
+### Quota
+
+`quota-available-bytes` and `quota-used-bytes` come from `statvfs`, so they match `df`:
+
+- Available is the smallest of the limits that apply: `quota`, `refquota`, those of parent datasets, and
+  free space in the pool.
+- Used is what the dataset refers to now. It leaves out snapshots and child datasets, although `quota`
+  counts them, so with `quota` the two figures do not add up to the limit. With `refquota` they do.
+- On a directory with a project quota, both are for the project.
+- User and group quotas are enforced but do not show in the figures.
+- ZFS rounds both to its record size, usually 128K, and a change can take a few seconds to show.
+
+Close to a quota, ZFS makes each write wait for the disk. kdav writes uploads in 256K pieces, because
+smaller ones could take minutes.
+
+ZFS reports an exceeded quota and a full pool as different errors, which become `quota-not-exceeded` and
+`sufficient-disk-space`. Java gives both only as text, in the system's language, so kdav asks the C
+library for the wording to look for.
 
 ## References
 

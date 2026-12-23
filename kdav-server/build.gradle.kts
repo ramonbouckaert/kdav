@@ -14,7 +14,7 @@ kotlin {
     jvmToolchain(27)
 }
 
-// Netty loads a native library, which a future Java release will block without this.
+// Netty and kdav-core call native code, which a future Java release will block without this.
 val nativeAccess = "--enable-native-access=ALL-UNNAMED"
 
 application {

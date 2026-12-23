@@ -69,6 +69,8 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   [docs/ZFS.md](docs/ZFS.md#dead-properties).
 - **A resource's locks can total 16K; more is refused with 507.** That is about 50 shared locks. The
   reason is the same.
+- **Quota properties are on collections only**, and give the same figures as `df`. RFC 4331 §2 to §4
+  allow this. What the figures leave out is listed in [docs/ZFS.md](docs/ZFS.md#quota).
 - **Locks last an hour by default and at most 7 days.** RFC 4918 §6.6 leaves the timeout to the server.
 - **A Depth infinity LOCK that a locked member prevents returns 207, with 423 for that member.** RFC
   4918 contradicts itself here: §7.4 asks for a 423 response and §9.10.3 for a 207. kdav follows
@@ -167,7 +169,8 @@ test. litmus must be installed: if it is missing the test fails, with instructio
 ### ZFS in tests
 
 Tests that touch storage run on a real ZFS dataset, not a substitute. If none is available they fail
-with a clear message instead of being skipped.
+with a clear message instead of being skipped. Quota tests need a second dataset with a small limit,
+because setting a quota takes root. [CLAUDE.md](CLAUDE.md) has the command that creates it.
 
 ## Order of work
 

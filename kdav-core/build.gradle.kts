@@ -16,4 +16,6 @@ kotlin {
 
 tasks.test {
     useJUnitPlatform()
+    maxParallelForks = 4 // every test class has its own directory
+    jvmArgs("--enable-native-access=ALL-UNNAMED") // for SystemError
 }

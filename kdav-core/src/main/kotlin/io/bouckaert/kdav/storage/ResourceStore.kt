@@ -20,10 +20,17 @@ public class Resource(
     /** Every lock that covers this resource, wherever it was taken out. */
     public val locks: List<Lock>,
     properties: Lazy<Map<QName, Element>>,
+    quota: Lazy<Quota?>,
 ) {
     /** Properties set by clients. Each element is the whole property, and means the same outside its document. */
     public val properties: Map<QName, Element> by properties
+
+    /** Known only for collections, and looked up when it is first read. */
+    public val quota: Quota? by quota
 }
+
+/** Storage in bytes, shared by everything under the same limit. */
+public class Quota(public val available: Long, public val used: Long)
 
 public class Member(public val name: String, public val resource: Resource)
 
@@ -50,6 +57,14 @@ public open class StoreException(public val reason: Reason, cause: Throwable? = 
         IsCollection,
         Forbidden,
         NameTooLong,
+
+        /** The storage has a limit, and it has been reached. */
+        QuotaExceeded,
+
+        /** The storage itself is full. */
+        DiskFull,
+
+        /** There is space, but this is more than can be recorded about one resource. */
         InsufficientStorage,
         Locked,
 

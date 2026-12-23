@@ -44,6 +44,8 @@ Java, Kotlin and Gradle versions depend on each other. Before changing one, chec
   assert what the RFC says and name the section.
 - All other tests go outside `standards/`.
 - `kdav-server` tests run the litmus WebDAV suite, which must be installed: `sudo apt install litmus`.
-- Storage tests need a writable directory on ZFS: `/kdavtest`, or set `KDAV_TEST_ROOT`.
+- Storage tests need a writable directory on ZFS: `/kdavtest`, or set `KDAV_TEST_ROOT`. Quota tests need
+  a dataset inside it called `quota`, with a small limit:
+  `sudo zfs create -o refquota=64M -o recordsize=4K kdavtest/quota && sudo chown $USER /kdavtest/quota`
 - In `standards/`, use `@Ignore("D-...: reason")` only for deviations recorded in PLAN.md, never for
   unfinished or failing work.
