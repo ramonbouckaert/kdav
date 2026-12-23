@@ -40,13 +40,32 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     dav("supportedlock") to { { supportedLocks() } },
     dav("quota-available-bytes") to { content(it.resource.quota?.available?.toString()) },
     dav("quota-used-bytes") to { content(it.resource.quota?.used?.toString()) },
+    dav("add-member") to { if (it.resource.isCollection) addMember(it) else null },
+    dav("supported-live-property-set") to { { supportedLiveProperties(it) } },
 )
 
-/** Left out of `allprop`, as RFC 4331 section 2 asks. */
-private val quotaProperties = setOf(dav("quota-available-bytes"), dav("quota-used-bytes"))
+/** Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1 and RFC 3253 section 3.11 ask. */
+private val propertiesNotInAll = setOf(
+    dav("quota-available-bytes"),
+    dav("quota-used-bytes"),
+    dav("add-member"),
+    dav("supported-live-property-set"),
+)
 
 /** Properties that clients cannot change. */
 internal val protectedProperties: Set<QName> = computedProperties.keys
+
+/** The URL to POST new members to, which is the collection's own (RFC 5995 section 3.2.1). */
+private fun addMember(collection: LocatedResource): Write =
+    { element(dav("href"), collection.target.href(collection.path, true)) }
+
+/** RFC 3253 section 3.1.4. */
+private fun XmlWriter.supportedLiveProperties(target: LocatedResource) {
+    val names = computedProperties.filterValues { it(target) != null }.keys
+    for (name in if (target.resource.isCollection) names else names + CONTENT_LANGUAGE) {
+        element(dav("supported-live-property")) { element(dav("prop")) { element(name) } }
+    }
+}
 
 private fun content(value: String?): Write? = value?.let { { text(it) } }
 
@@ -86,7 +105,7 @@ internal fun XmlWriter.properties(request: PropertyRequest, target: LocatedResou
     val wanted = when (request) {
         is PropertyRequest.Only -> request.named
         is PropertyRequest.All ->
-            computedProperties.keys - quotaProperties + target.resource.properties.keys + request.named
+            computedProperties.keys - propertiesNotInAll + target.resource.properties.keys + request.named
         PropertyRequest.Names -> computedProperties.keys + target.resource.properties.keys
     }
     val found = wanted.mapNotNull { name -> property(name, target)?.let { name to it } }.toMap()

@@ -115,6 +115,20 @@ public interface ResourceStore {
     ): PutResult
 
     /**
+     * Creates a non-collection in [collection], with the first of [names] that is free. Nothing changes if
+     * [write] fails. [check] is given the collection.
+     */
+    public suspend fun addMember(
+        collection: ResourcePath,
+        names: Sequence<String>,
+        contentType: String?,
+        properties: Map<QName, Element>,
+        lockTokens: Set<String> = emptySet(),
+        check: (Resource) -> Unit,
+        write: suspend (WritableByteChannel) -> Unit,
+    ): Member
+
+    /**
      * Replaces a resource's properties with the result of [update], all at once or not at all. [update]
      * is called with other changes through this store to that resource held off. Throwing cancels the change.
      */

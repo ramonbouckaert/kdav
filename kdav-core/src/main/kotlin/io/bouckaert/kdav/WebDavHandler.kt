@@ -31,6 +31,7 @@ import io.ktor.utils.io.discard
 import io.ktor.utils.io.readBuffer
 import kotlinx.io.readByteArray
 import org.w3c.dom.Element
+import java.nio.channels.WritableByteChannel
 import java.time.Duration
 import javax.xml.namespace.QName
 
@@ -42,7 +43,7 @@ private val MKCOL = HttpMethod("MKCOL")
 private val LOCK = HttpMethod("LOCK")
 private val UNLOCK = HttpMethod("UNLOCK")
 private val xmlContentType = ContentType.Application.Xml.withCharset(Charsets.UTF_8)
-private val collectionMethods =
+private val commonMethods =
     listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK)
 
 /** RFC 4918 section 18 and RFC 5689 section 3.1. */
@@ -60,6 +61,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         HttpMethod.Get to ::get,
         HttpMethod.Head to ::get,
         HttpMethod.Put to ::put,
+        HttpMethod.Post to ::post,
         HttpMethod.Delete to ::delete,
         MKCOL to ::mkcol,
         PROPFIND to ::propfind,
@@ -170,16 +172,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
     }
 
     private suspend fun put(call: ApplicationCall, target: Target) {
-        // Storing a fragment as if it were the whole would corrupt the resource (RFC 9110 section 14.5).
-        if (HttpHeaders.ContentRange in call.request.headers) throw DavException(HttpStatusCode.BadRequest)
-        val contentType = call.request.headers[HttpHeaders.ContentType]
-        if (contentType != null && runCatching { ContentType.parse(contentType) }.isFailure) {
-            throw DavException(HttpStatusCode.BadRequest)
-        }
-        val contentLanguage = call.request.headers[HttpHeaders.ContentLanguage]
-        if (contentLanguage != null && !isContentLanguage(contentLanguage)) {
-            throw DavException(HttpStatusCode.BadRequest)
-        }
+        val metadata = call.uploadMetadata()
         val existing = store.find(target.path)
         if (existing?.isCollection == true) return call.methodNotAllowed(existing)
         if (target.hasTrailingSlash) throw DavException(HttpStatusCode.Conflict)
@@ -189,19 +182,38 @@ internal class WebDavHandler(private val store: ResourceStore) {
         check(existing)
         val result = store.put(
             target.path,
-            contentType,
-            listOfNotNull(contentLanguage).associate { CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, it) },
+            metadata.contentType,
+            metadata.properties,
             call.lockTokens,
             check,
-        ) { sink ->
-            val received = call.receiveChannel().copyTo(sink)
-            val expected = call.request.contentLength()
-            if (expected != null && received != expected) throw DavException(HttpStatusCode.BadRequest)
-        }
+        ) { call.receiveUpload(it) }
         val status = if (result.created) HttpStatusCode.Created else HttpStatusCode.OK
         if (respondRepresentation(call, target, status, result.resource)) return
         result.resource.etag?.let { call.response.header(HttpHeaders.ETag, it) }
         call.respond(if (result.created) HttpStatusCode.Created else HttpStatusCode.NoContent)
+    }
+
+    /** Adds a member to a collection, under a name that kdav chooses (RFC 5995). */
+    private suspend fun post(call: ApplicationCall, target: Target) {
+        if (call.isFromAnotherSite) throw DavException(HttpStatusCode.Forbidden)
+        val metadata = call.uploadMetadata()
+        val collection = find(target)
+        if (!collection.isCollection) return call.methodNotAllowed(collection)
+        call.checkPreconditions(collection)
+        val member = store.addMember(
+            target.path,
+            memberNames(call.request.headers["Slug"]),
+            metadata.contentType,
+            metadata.properties,
+            call.lockTokens,
+            { call.checkPreconditions(it) },
+        ) { call.receiveUpload(it) }
+
+        val created = target.member(member.name)
+        call.response.header(HttpHeaders.Location, created.href(created.path, false))
+        if (respondRepresentation(call, created, HttpStatusCode.Created, member.resource)) return
+        member.resource.etag?.let { call.response.header(HttpHeaders.ETag, it) }
+        call.respond(HttpStatusCode.Created)
     }
 
     private suspend fun delete(call: ApplicationCall, target: Target) {
@@ -440,6 +452,35 @@ private fun StoreException.href(target: Target): String? = (this as? LockedExcep
 private val ApplicationCall.host: String
     get() = request.headers[HttpHeaders.Host] ?: request.origin.run { "$serverHost:$serverPort" }
 
+/**
+ * Whether a page on another website sent this. Browsers let any page send a POST to any server, although they
+ * ask the server first about the other methods that change things.
+ */
+private val ApplicationCall.isFromAnotherSite: Boolean
+    get() = request.headers[HttpHeaders.Origin]?.let { !isSameServer(it.substringAfter("://"), host) } ?: false
+
+private class UploadMetadata(val contentType: String?, val properties: Map<QName, Element>)
+
+/** What the headers of the request say about its body. */
+private fun ApplicationCall.uploadMetadata(): UploadMetadata {
+    // Storing a fragment as if it were the whole would corrupt the resource (RFC 9110 section 14.5).
+    if (HttpHeaders.ContentRange in request.headers) throw DavException(HttpStatusCode.BadRequest)
+    val contentType = request.headers[HttpHeaders.ContentType]
+    if (contentType != null && runCatching { ContentType.parse(contentType) }.isFailure) {
+        throw DavException(HttpStatusCode.BadRequest)
+    }
+    val language = request.headers[HttpHeaders.ContentLanguage]
+    if (language != null && !isContentLanguage(language)) throw DavException(HttpStatusCode.BadRequest)
+    val properties = listOfNotNull(language).associate { CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, it) }
+    return UploadMetadata(contentType, properties)
+}
+
+private suspend fun ApplicationCall.receiveUpload(sink: WritableByteChannel) {
+    val received = receiveChannel().copyTo(sink)
+    val expected = request.contentLength()
+    if (expected != null && received != expected) throw DavException(HttpStatusCode.BadRequest)
+}
+
 private fun ApplicationCall.validators(resource: Resource) {
     resource.etag?.let { response.header(HttpHeaders.ETag, it) }
     response.header(HttpHeaders.LastModified, resource.lastModified)
@@ -483,8 +524,8 @@ private val Reason.status: HttpStatusCode
 private fun ApplicationCall.allow(resource: Resource?) {
     val methods = when {
         resource == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL, LOCK)
-        resource.isCollection -> collectionMethods
-        else -> collectionMethods + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put)
+        resource.isCollection -> commonMethods + HttpMethod.Post
+        else -> commonMethods + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put)
     }
     response.header(HttpHeaders.Allow, methods.joinToString { it.value })
 }

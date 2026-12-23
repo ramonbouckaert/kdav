@@ -127,6 +127,14 @@ class PreferTest {
     }
 
     @Test
+    fun `3_1 POST returns the new representation`() = webDavTest {
+        val response = send("POST", "/", "x", "Prefer" to REPRESENTATION, "Content-Type" to "text/x-test")
+        assertEquals(HttpStatusCode.Created, response.status)
+        assertEquals("x", response.bodyAsText())
+        assertRepresents(response.headers["Location"]!!, response)
+    }
+
+    @Test
     fun `3_1 COPY and MOVE return the representation of the destination`() = webDavTest {
         for (method in listOf("COPY", "MOVE")) {
             for (status in listOf(HttpStatusCode.Created, HttpStatusCode.OK)) {

@@ -116,21 +116,50 @@ public class ZfsStore(
         val target = newMember(path)
         // Checked again when the upload is complete. Checking now saves a pointless upload.
         requireToken(stat(target) ?: statExisting(target.parent), lockTokens)
-        // In the target's own directory, so that it inherits the right default ACL and can be linked.
-        val upload = temporarySibling(target)
-        try {
-            FileChannel.open(upload, CREATE_NEW, WRITE).use { file ->
-                val buffered = Channels.newOutputStream(file).buffered(WRITE_SIZE)
-                write(Channels.newChannel(buffered))
-                buffered.flush()
+        val upload = Upload(temporarySibling(target), contentType, properties, lockTokens)
+        receive(upload, write) { commit(upload, target, check) }
+    }
+
+    override suspend fun addMember(
+        collection: ResourcePath,
+        names: Sequence<String>,
+        contentType: String?,
+        properties: Map<QName, Element>,
+        lockTokens: Set<String>,
+        check: (Resource) -> Unit,
+        write: suspend (WritableByteChannel) -> Unit,
+    ): Member = io {
+        val directory = resolve(collection) ?: throw StoreException(Reason.NotFound)
+        if (!directory.isDirectory) throw StoreException(Reason.ParentNotFound)
+        requireToken(directory, lockTokens)
+        val upload = Upload(temporaryMember(directory.path), contentType, properties, lockTokens)
+        receive(upload, write) {
+            names.filterNot { isReserved(it) }.firstNotNullOf { name ->
+                val target = directory.path.resolve((collection / name).name)
+                val isTaken = Files.exists(target, NOFOLLOW_LINKS)
+                val result = if (isTaken) null else create(upload, target) { check(resource(it)) }
+                result?.let { Member(name, it.resource) }
             }
-            commit(Upload(upload, contentType, properties, lockTokens), target, check)
-        } finally {
-            Files.deleteIfExists(upload)
         }
     }
 
-    /** A finished upload, the metadata to record with it, and the lock tokens submitted with it. */
+    /** Runs [commit] when the upload is complete. */
+    private suspend fun <T> receive(
+        upload: Upload,
+        write: suspend (WritableByteChannel) -> Unit,
+        commit: () -> T,
+    ): T = try {
+        FileChannel.open(upload.path, CREATE_NEW, WRITE).use { file ->
+            val buffered = Channels.newOutputStream(file).buffered(WRITE_SIZE)
+            write(Channels.newChannel(buffered))
+            buffered.flush()
+        }
+        commit()
+    } finally {
+        Files.deleteIfExists(upload.path)
+    }
+
+    /** An upload, the metadata to record with it, and the lock tokens submitted with it. */
     private class Upload(
         val path: Path,
         val contentType: String?,
@@ -141,16 +170,17 @@ public class ZfsStore(
     private fun commit(upload: Upload, target: Path, check: (Resource?) -> Unit): PutResult {
         while (true) {
             val existing = stat(target)
-            val result = if (existing == null) create(upload, target, check) else overwrite(upload, existing, check)
+            val result =
+                if (existing == null) create(upload, target) { check(null) } else overwrite(upload, existing, check)
             if (result != null) return result
         }
     }
 
     /** Returns null if something else has just taken the name. */
-    private fun create(upload: Upload, target: Path, check: (Resource?) -> Unit): PutResult? {
+    private fun create(upload: Upload, target: Path, check: (parent: Entry) -> Unit): PutResult? {
         val parent = statExisting(target.parent)
         change(parent) {
-            check(null)
+            check(parent)
             requireToken(parent, upload.lockTokens)
             writeAttributes(upload.path, upload)
             try {
@@ -726,7 +756,10 @@ public class ZfsStore(
         return parent.path.resolve(path.name)
     }
 
-    private fun temporarySibling(target: Path): Path = target.resolveSibling(UPLOAD_PREFIX + UUID.randomUUID())
+    /** In the target's own directory, so that it inherits the right default ACL and can be linked. */
+    private fun temporarySibling(target: Path): Path = temporaryMember(target.parent)
+
+    private fun temporaryMember(directory: Path): Path = directory.resolve(UPLOAD_PREFIX + UUID.randomUUID())
 
     private fun attributesOf(entry: Entry): Map<String, ByteArray> = try {
         readAttributes(entry.path)

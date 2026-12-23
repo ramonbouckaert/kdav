@@ -73,6 +73,13 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   methods ignore this one.
 - **`return=representation` is ignored when an upload is refused with more than 1 MiB still to come.** Many
   clients read nothing until they have sent everything, so sending the file would leave both sides waiting.
+- **POST to a collection uses the `Slug` header as the new file's name**, as RFC 5995 §3.3 allows. Slashes
+  and control characters become dashes, and dots and spaces are trimmed from both ends. If the name is
+  taken, a number up to 99 is added, and after that a random UUID. Without a `Slug`, the name is just a
+  UUID.
+- **POST from a page on another website is refused with 403.** Browsers let any page send a POST to any
+  server without asking it first, so a hostile page could otherwise add files. A website on a different
+  host cannot use POST even if the application that embeds kdav allows it through CORS.
 - **Extended MKCOL creates only plain collections.** Any other `resourcetype` gets `valid-resourcetype`,
   as RFC 5689 §3.3 requires, because kdav has no special kinds of collection yet.
 - **Quota properties are on collections only**, and give the same figures as `df`. RFC 4331 §2 to §4

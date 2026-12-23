@@ -83,7 +83,9 @@ class PropfindTest {
     fun `9_1 propname returns names without values`() = webDavTest {
         send("PUT", "/a", "x")
         val result = propfind("/a", body = """<D:propfind xmlns:D="DAV:"><D:propname/></D:propfind>""")
-        assertEquals(propfind("/a").properties("/a").keys, result.properties("/a").keys)
+        // RFC 3253 section 3.11 keeps this one out of allprop.
+        val expected = propfind("/a").properties("/a").keys + davName("supported-live-property-set")
+        assertEquals(expected, result.properties("/a").keys)
         assertTrue(result.properties("/a").values.all { !it.hasChildNodes() })
     }
 

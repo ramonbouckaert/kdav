@@ -16,6 +16,8 @@ internal class Target(private val prefix: String, val path: ResourcePath, val ha
         if (isCollection) append('/')
     }
 
+    fun member(name: String): Target = Target(prefix, path / name, false)
+
     /**
      * What a Simple-ref (RFC 4918 section 8.3) in a request header refers to, or null if that is outside
      * this WebDAV tree. [host] is the server's own host and port, as the client sees it.
@@ -30,7 +32,7 @@ internal class Target(private val prefix: String, val path: ResourcePath, val ha
         val isSimpleRef = uri.rawPath?.startsWith('/') == true && uri.rawFragment == null &&
             (uri.scheme == null) == (authority == null) && reference.all { it in '!'..'~' }
         if (!isSimpleRef) throw DavException(HttpStatusCode.BadRequest)
-        if (authority != null && authority.withoutDefaultPort() != host.withoutDefaultPort()) return null
+        if (authority != null && !isSameServer(authority, host)) return null
 
         val segments = segments(uri.rawPath)
         val root = segments(prefix)
@@ -54,4 +56,7 @@ private fun segments(path: String): List<String> = try {
 private val defaultPort = Regex(":(80|443)?$")
 
 /** HTTP and HTTPS count as the same server, because a proxy in front of kdav may be handling HTTPS. */
+internal fun isSameServer(authority: String, host: String): Boolean =
+    authority.withoutDefaultPort() == host.withoutDefaultPort()
+
 private fun String.withoutDefaultPort() = substringAfterLast('@').lowercase().replace(defaultPort, "")

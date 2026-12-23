@@ -12,7 +12,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 2 | [RFC 4331](#rfc-4331-quota) Quota | Standards | ✅ |
 | 3 | [RFC 5689](#rfc-5689-extended-mkcol) Extended MKCOL | Standards | ✅ |
 | 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | 🟡 |
-| 5 | [RFC 5995](#rfc-5995-post-to-add-members) POST to add members | Standards | ⬜ |
+| 5 | [RFC 5995](#rfc-5995-post-to-add-members) POST to add members | Standards | ✅ |
 | 6 | [RFC 5397](#rfc-5397-current-user-principal) Current user principal | Standards | ⬜ |
 | 7 | [RFC 5842](#rfc-5842-bindings) Bindings | Experimental | ⬜ |
 | 8 | [RFC 4437](#rfc-4437-redirect-references) Redirect references | Experimental | ⬜ |
@@ -64,15 +64,18 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 ## RFC 8144: Prefer
 
 - [x] `return=minimal` for PROPFIND, PROPPATCH and extended MKCOL
-- [x] `return=representation` for PUT, COPY and MOVE, and for failed conditions
+- [x] `return=representation` for PUT, POST, COPY and MOVE, and for failed conditions
 - [x] `depth-noroot` for PROPFIND
 - [x] `Preference-Applied` and `Vary`
-- [ ] The same for `REPORT` and POST, once kdav has them
+- [ ] `return=minimal` for `REPORT`, once kdav has it
 
 ## RFC 5995: POST to add members
 
-- [ ] `DAV:add-member` property
-- [ ] POST creates a member with a server-chosen name and returns `Location`
+- [x] `DAV:add-member` property
+- [x] `DAV:supported-live-property-set` property (RFC 3253 §3.1.4)
+- [x] POST creates a member with a server-chosen name and returns `Location`
+- [x] POST has the same preconditions as PUT
+- [x] `Slug` header (RFC 5023 §9.7)
 
 ## RFC 5397: Current user principal
 
@@ -134,7 +137,8 @@ Built on POSIX ACLs. Needs authentication first. Deviations: D-3744-1 to D-3744-
 - [ ] `owner`, `group`, `acl`, `acl-restrictions`, `inherited-acl-set`, `principal-collection-set`
 - [ ] `supported-privilege-set` and `current-user-privilege-set`
 - [ ] ACL method
-- [ ] Privileges enforced on every method, with `need-privileges` errors
+- [ ] Privileges enforced on every method, with `need-privileges` errors. POST needs `DAV:bind` on the
+      collection (RFC 5995 §5)
 - [ ] Reports: `acl-principal-prop-set`, `principal-match`, `principal-property-search`,
       `principal-search-property-set`, `expand-property`
 
@@ -144,7 +148,7 @@ The standard is split into optional features, each with its own `DAV` token.
 History comes from ZFS snapshots. Deviations: D-3253-1 to D-3253-11.
 
 - [ ] `version-control`: VERSION-CONTROL, REPORT, `version-tree`, `expand-property`,
-      `supported-method-set`, `supported-live-property-set`, `supported-report-set`
+      `supported-method-set`, `supported-report-set` (`supported-live-property-set` came with RFC 5995)
 - `checkout-in-place`: CHECKOUT, CHECKIN, UNCHECKOUT (left out: D-3253-5)
 - [ ] `version-history`
 - `label`: LABEL (left out: D-3253-6)

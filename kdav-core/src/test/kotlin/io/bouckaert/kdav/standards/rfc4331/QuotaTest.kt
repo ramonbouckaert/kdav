@@ -39,6 +39,16 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         write: suspend (WritableByteChannel) -> Unit,
     ) = throw StoreException(reason)
 
+    override suspend fun addMember(
+        collection: ResourcePath,
+        names: Sequence<String>,
+        contentType: String?,
+        properties: Map<QName, Element>,
+        lockTokens: Set<String>,
+        check: (Resource) -> Unit,
+        write: suspend (WritableByteChannel) -> Unit,
+    ) = throw StoreException(reason)
+
     override suspend fun updateProperties(
         path: ResourcePath,
         lockTokens: Set<String>,
@@ -122,9 +132,10 @@ class QuotaTest {
     @Test
     fun `6 a request that does not fit gets 507 with the limit that was reached`() {
         for ((reason, condition) in conditions) webDavTest(wrap = { FullStore(it, reason) }) {
-            for (method in listOf("PUT", "MKCOL", "LOCK", "MOVE")) {
+            for (method in listOf("PUT", "POST", "MKCOL", "LOCK", "MOVE")) {
                 val response = when (method) {
                     "PUT" -> send("PUT", "/a", "x")
+                    "POST" -> send("POST", "/", "x")
                     "LOCK" -> lock("/a")
                     "MOVE" -> transfer("MOVE", "/", "/b")
                     else -> send(method, "/a")

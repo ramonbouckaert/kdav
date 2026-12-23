@@ -5,17 +5,25 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.encodeURLPathPart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.w3c.dom.Element
 import java.nio.ByteBuffer
 import java.nio.channels.WritableByteChannel
 import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
 import javax.xml.namespace.QName
 import kotlin.io.path.createDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -25,7 +33,7 @@ class WebDavTest {
     fun `OPTIONS advertises only what works on the resource`() = webDavTest {
         send("PUT", "/a", "x")
         val expected = mapOf(
-            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK",
+            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, POST",
             "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, GET, HEAD, PUT",
             "/missing" to "OPTIONS, PUT, MKCOL, LOCK",
         )
@@ -184,6 +192,66 @@ class WebDavTest {
             val lock = activeLocks(lock("/a", *headers)).single()
             assertTrue(lock.seconds in (seconds - 5)..seconds, "$timeout gave ${lock.seconds}")
             unlock("/a", lock.token)
+        }
+    }
+
+    @Test
+    fun `POST tidies up the name that the client suggests`() = webDavTest {
+        val long = "\uD83D\uDE00".repeat(100)
+        val expected = mapOf(
+            "a%2Fb/../c%00d%0A" to "a-b-..-c-d-",
+            " .hidden. " to "hidden",
+            ".zfs" to "zfs",
+            ".kdav-upload-x" to "kdav-upload-x",
+            "100% done" to "100% done", // not encoded properly
+            long.encodeURLPathPart() + ".jpeg" to long.take(48 * 2) + ".jpeg",
+        )
+        for ((slug, name) in expected) {
+            assertEquals(HttpStatusCode.Created, send("POST", "/", "x") { headers["Slug"] = slug }.status, slug)
+            assertEquals("x", directory.resolve(name).readText(), slug)
+        }
+        for (slug in listOf("", "%20", "..", null)) {
+            val response = send("POST", "/", "x") { if (slug != null) headers["Slug"] = slug }
+            UUID.fromString(response.headers["Location"]!!.removePrefix("/"))
+        }
+    }
+
+    @Test
+    fun `POST adds a number to a name that is taken`() = webDavTest {
+        send("MKCOL", "/a.txt")
+        Files.createSymbolicLink(directory.resolve("a-2.txt"), Path.of("nowhere"))
+        // At the same time, so that some of them race for the same name.
+        val locations = coroutineScope {
+            (3..120).map { async { send("POST", "/", "$it") { headers["Slug"] = "a.txt" }.headers["Location"]!! } }
+                .awaitAll()
+        }
+        assertEquals((3..120).map { "$it" }, locations.map { text(it) })
+        val numbered = locations.filter { Regex("/a-\\d{1,2}\\.txt").matches(it) }
+        assertEquals((3..99).map { "/a-$it.txt" }.toSet(), numbered.toSet())
+        assertTrue((locations - numbered.toSet()).all { Regex("/a-[0-9a-f-]{36}\\.txt").matches(it) }, "$locations")
+    }
+
+    @Test
+    fun `POST works only on collections`() = webDavTest {
+        send("PUT", "/a", "x")
+        val response = send("POST", "/a", "y")
+        assertEquals(HttpStatusCode.MethodNotAllowed, response.status)
+        assertFalse("POST" in response.headers["Allow"]!!.split(", "))
+        assertEquals("x", text("/a"))
+        assertEquals(404, status("POST", "/unmapped/", body = "y"))
+        assertContains(send("OPTIONS", "/").headers["Allow"]!!.split(", "), "POST")
+    }
+
+    @Test
+    fun `POST from another website's page is refused`() = webDavTest {
+        val host = "Host" to "dav.example.com"
+        for (origin in listOf("https://example.org", "null", "http://dav.example.com:8080", "http://example.com")) {
+            assertEquals(403, status("POST", "/", host, "Origin" to origin, body = "x"), origin)
+        }
+        assertEquals(emptyList(), directory.listDirectoryEntries())
+        // Its own page, perhaps through a proxy that handles HTTPS.
+        for (origin in listOf("http://dav.example.com", "https://dav.example.com", "https://DAV.example.com:443")) {
+            assertEquals(201, status("POST", "/", host, "Origin" to origin, body = "x"), origin)
         }
     }
 
