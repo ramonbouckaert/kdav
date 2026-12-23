@@ -6,7 +6,8 @@ A WebDAV server for the JVM, written in Kotlin and backed by ZFS.
 - `kdav-server`: a runnable server configured with `KDAV_ROOT` (the directory to serve,
   on ZFS), `KDAV_HOST` (default `127.0.0.1`) and `KDAV_PORT` (default `8080`)
 
-It needs Java 27, and storage tests need a writable ZFS directory (see [CLAUDE.md](CLAUDE.md)).
+It needs Java 27. The tests also need a writable ZFS directory and the litmus WebDAV test suite (see
+[CLAUDE.md](CLAUDE.md)).
 
 ```
 ./gradlew build

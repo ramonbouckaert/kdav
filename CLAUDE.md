@@ -43,6 +43,7 @@ Java, Kotlin and Gradle versions depend on each other. Before changing one, chec
 - RFC conformance tests go in `kdav-core/src/test/kotlin/io/bouckaert/kdav/standards/rfcNNNN/`. They
   assert what the RFC says and name the section.
 - All other tests go outside `standards/`.
+- `kdav-server` tests run the litmus WebDAV suite, which must be installed: `sudo apt install litmus`.
 - Storage tests need a writable directory on ZFS: `/kdavtest`, or set `KDAV_TEST_ROOT`.
 - In `standards/`, use `@Ignore("D-...: reason")` only for deviations recorded in PLAN.md, never for
   unfinished or failing work.

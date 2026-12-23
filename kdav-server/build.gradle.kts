@@ -7,14 +7,22 @@ dependencies {
     implementation(project(":kdav-core"))
     implementation(libs.ktor.server.netty)
     runtimeOnly(libs.logback.classic)
+    testImplementation(kotlin("test"))
 }
 
 kotlin {
     jvmToolchain(27)
 }
 
+// Netty loads a native library, which a future Java release will block without this.
+val nativeAccess = "--enable-native-access=ALL-UNNAMED"
+
 application {
     mainClass = "io.bouckaert.kdav.server.MainKt"
-    // Netty loads a native library, which a future Java release will block without this.
-    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
+    applicationDefaultJvmArgs = listOf(nativeAccess)
+}
+
+tasks.test {
+    useJUnitPlatform()
+    jvmArgs(nativeAccess)
 }

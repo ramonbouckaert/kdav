@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
@@ -105,6 +106,83 @@ class ZfsStoreTest {
         Files.createSymbolicLink(collection.resolve("link"), directory.resolve("target"))
         assertEquals(emptyList(), store.delete(ResourcePath(listOf("c"))) {})
         assertEquals("x", directory.resolve("target").readText())
+    }
+
+    private fun path(name: String) = ResourcePath(name.split('/'))
+
+    @Test
+    fun `only one of several concurrent moves takes a free name`() = runBlocking<Unit> {
+        repeat(20) {
+            val sources = (1..8).map { "s$it" }
+            sources.forEach { directory.resolve(it).writeText(it) }
+            val winners = sources.map { source ->
+                async(Dispatchers.IO) {
+                    runCatching { store.move(path(source), path("t")) { _, existing -> check(existing == null) } }
+                }
+            }.awaitAll().withIndex().filter { it.value.isSuccess }.map { sources[it.index] }
+            assertEquals(directory.resolve("t").readText(), winners.single())
+            val remaining = directory.listDirectoryEntries().map { it.name }
+            assertEquals((sources - winners.toSet() + "t").toSet(), remaining.toSet())
+            directory.listDirectoryEntries().forEach { Files.delete(it) }
+        }
+    }
+
+    @Test
+    fun `crossing moves do not deadlock`() = runBlocking<Unit> {
+        val names = (1..6).map { "n$it" }
+        names.forEach { directory.resolve(it).writeText(it) }
+        withTimeout(30_000) {
+            (1..400).map { i ->
+                val from = path(names[i % names.size])
+                val to = path(names[(i * 5 + 1) % names.size])
+                async(Dispatchers.IO) { runCatching { store.move(from, to) { _, _ -> } } }
+            }.awaitAll()
+        }
+    }
+
+    @Test
+    fun `a copy has foreign attributes and is not a hard link`() = runBlocking<Unit> {
+        put("x")
+        Files.setAttribute(directory.resolve("a"), "user:other", ByteBuffer.wrap("kept".toByteArray()))
+        store.copy(file, path("b"), true) { _, _ -> }
+        assertEquals("kept", String(Files.getAttribute(directory.resolve("b"), "user:other") as ByteArray))
+        assertEquals(1, Files.getAttribute(directory.resolve("b"), "unix:nlink"))
+    }
+
+    @Test
+    fun `symlinks are not copied or replaced`() = runBlocking<Unit> {
+        Files.createDirectory(directory.resolve("c"))
+        directory.resolve("c/a").writeText("x")
+        Files.createSymbolicLink(directory.resolve("c/link"), directory.resolve("c/a"))
+        store.copy(path("c"), path("d"), true) { _, _ -> }
+        assertEquals(listOf("a"), directory.resolve("d").listDirectoryEntries().map { it.name })
+
+        val transfers = listOf<suspend () -> Unit>(
+            { store.copy(path("c/a"), path("c/link"), true) { _, _ -> } },
+            { store.move(path("c/a"), path("c/link")) { _, _ -> } },
+        )
+        for (transfer in transfers) {
+            assertEquals(StoreException.Reason.Forbidden, assertFailsWith<StoreException> { transfer() }.reason)
+        }
+        assertEquals(setOf("a", "link"), directory.resolve("c").listDirectoryEntries().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `moving a file onto its own hard link is forbidden`() = runBlocking<Unit> {
+        put("x")
+        Files.createLink(directory.resolve("b"), directory.resolve("a"))
+        assertFailsWith<StoreException> { store.move(file, path("b")) { _, _ -> } }
+        assertEquals("x", directory.resolve("a").readText())
+    }
+
+    @Test
+    fun `a refused copy leaves nothing behind`() = runBlocking<Unit> {
+        put("x")
+        var checks = 0
+        assertFailsWith<IllegalStateException> {
+            store.copy(file, path("b"), true) { _, _ -> check(++checks < 2) } // passes, then fails after copying
+        }
+        assertEquals(listOf("a"), directory.listDirectoryEntries().map { it.name })
     }
 
     @Test

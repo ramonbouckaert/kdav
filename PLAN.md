@@ -35,6 +35,7 @@ these requirements carry `@Ignore` with the ID (see [Testing](#testing)).
 | D-3744-1 | 3744 §5.7 | `DAV:inherited-acl-set` lists other resources that control access | Always empty, although POSIX also requires search permission on every parent directory | POSIX ACLs |
 | D-4918-1 | 4918 §9.2 | PROPPATCH makes all of its changes or none | Holds for every failure except a crash or power cut, which can separate a change to `getcontentlanguage` from the others. No test: it cannot be provoked over HTTP | The language has its own attribute, `user.xdg.language` |
 | D-4918-2 | 4918 §14.26 | `xml:lang` in scope is stored with a property | Dropped from `getcontentlanguage`, whose value is a language tag, not text in a language | The attribute is plain text |
+| D-4918-3 | 4918 §8.8 | `Last-Modified` at a URL increases whenever its content changes | Not after a MOVE of a file that is older than one deleted from the destination earlier, or in a replaced collection. The ETag still changes | A moved file keeps its modification time |
 | D-6578-1 | 6578 §3.5.2 | A member added and then removed between two sync requests must be reported as removed | Not reported: it is in neither snapshot, so `zfs diff` cannot see it | Snapshot sync |
 
 ### Optional features left out
@@ -68,10 +69,11 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   [docs/ZFS.md](docs/ZFS.md#dead-properties).
 - **`getcontenttype` and `creationdate` are protected.** RFC 4918 §15.1 and §15.5 allow this. PUT sets
   the content type.
+- **MOVE to another dataset returns 502.** RFC 4918 §9.9.4 allows this. COPY between datasets works.
 - **GET on a collection returns 405.** RFC 4918 §9.4 leaves the response open.
 - **Symlinks and special files are not served**, so nothing outside the served directory is reachable.
 - **The names `.zfs` and `.kdav-upload-*` are reserved** at every level, for snapshots and unfinished
-  uploads.
+  uploads and copies.
 - **Principals are system users and groups only.**
 - **ACLs are reported with deny ACEs.** RFC 3744 §6 models UNIX permissions this way: a grant, then
   deny-all, for each user or group. This matches POSIX, where the first matching entry decides.
@@ -147,6 +149,13 @@ kdav-core/src/test/kotlin/io/bouckaert/kdav/
 
 Anything not derived from an RFC lives outside `standards/`: ZFS storage, configuration, internal
 units, and kdav's own behaviour, such as the refusals chosen for deviations.
+
+### litmus
+
+`kdav-server` runs [litmus](https://github.com/notroj/litmus), an independent WebDAV conformance
+suite, against the real server as part of `./gradlew build`. Each litmus check is reported as its own
+test. Its lock checks are skipped until kdav advertises class 2. litmus must be installed: if it is
+missing the test fails, with instructions.
 
 ### ZFS in tests
 

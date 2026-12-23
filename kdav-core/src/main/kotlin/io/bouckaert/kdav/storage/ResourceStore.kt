@@ -29,8 +29,15 @@ public class Content(public val resource: Resource, public val stream: InputStre
 
 public class PutResult(public val created: Boolean, public val resource: Resource)
 
-/** A resource that could not be deleted. */
-public class DeleteFailure(public val path: ResourcePath, public val reason: StoreException.Reason)
+/** A resource that stopped part of an operation. */
+public class ResourceFailure(
+    public val path: ResourcePath,
+    public val isCollection: Boolean,
+    public val reason: StoreException.Reason,
+)
+
+/** The result of a copy or move. [created] is false if something was replaced. */
+public class TransferResult(public val created: Boolean, public val failures: List<ResourceFailure>)
 
 public class StoreException(public val reason: Reason, cause: Throwable? = null) : Exception(reason.name, cause) {
     public enum class Reason {
@@ -41,6 +48,9 @@ public class StoreException(public val reason: Reason, cause: Throwable? = null)
         Forbidden,
         NameTooLong,
         InsufficientStorage,
+
+        /** The resource cannot be moved, because the destination is on another dataset. */
+        DifferentDataset,
     }
 }
 
@@ -78,5 +88,27 @@ public interface ResourceStore {
     public suspend fun createCollection(path: ResourcePath)
 
     /** Deletes a resource and everything in it, returning what could not be deleted. */
-    public suspend fun delete(path: ResourcePath, check: (Resource?) -> Unit): List<DeleteFailure>
+    public suspend fun delete(path: ResourcePath, check: (Resource?) -> Unit): List<ResourceFailure>
+
+    /**
+     * Copies a resource and its properties, replacing anything already at [to]. With [recurse], the
+     * members of a collection are copied too, except for any reported as failures. If something at
+     * [to] could not be deleted, that is reported instead and nothing is copied.
+     */
+    public suspend fun copy(
+        from: ResourcePath,
+        to: ResourcePath,
+        recurse: Boolean,
+        check: (source: Resource, destination: Resource?) -> Unit,
+    ): TransferResult
+
+    /**
+     * Moves a resource and everything in it, replacing anything already at [to]. If something there
+     * could not be deleted, that is reported and nothing is moved.
+     */
+    public suspend fun move(
+        from: ResourcePath,
+        to: ResourcePath,
+        check: (source: Resource, destination: Resource?) -> Unit,
+    ): TransferResult
 }

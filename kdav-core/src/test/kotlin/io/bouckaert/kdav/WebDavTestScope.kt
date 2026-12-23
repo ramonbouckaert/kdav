@@ -7,6 +7,7 @@ import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
@@ -31,13 +32,27 @@ class WebDavTestScope(val client: HttpClient, val directory: Path) {
     }
 
     suspend fun propfind(path: String, depth: String? = "0", body: String? = null): MultiStatus {
-        val response = send("PROPFIND", path, body) { if (depth != null) headers["Depth"] = depth }
-        assertEquals(HttpStatusCode.MultiStatus, response.status)
-        return MultiStatus(parseXml(response.bodyAsBytes()))
+        return multiStatus(send("PROPFIND", path, body) { if (depth != null) headers["Depth"] = depth })
     }
 
-    suspend fun proppatch(path: String, body: String): MultiStatus {
-        val response = send("PROPPATCH", path, body)
+    suspend fun proppatch(path: String, body: String): MultiStatus = multiStatus(send("PROPPATCH", path, body))
+
+    /** A COPY or MOVE. */
+    suspend fun transfer(
+        method: String,
+        path: String,
+        destination: String,
+        vararg headers: Pair<String, String>,
+    ): HttpResponse = send(method, path) {
+        this.headers["Destination"] = destination
+        for ((name, value) in headers) this.headers[name] = value
+    }
+
+    suspend fun text(path: String): String = send("GET", path).bodyAsText()
+
+    suspend fun isMapped(path: String): Boolean = send("PROPFIND", path).status == HttpStatusCode.MultiStatus
+
+    suspend fun multiStatus(response: HttpResponse): MultiStatus {
         assertEquals(HttpStatusCode.MultiStatus, response.status)
         return MultiStatus(parseXml(response.bodyAsBytes()))
     }

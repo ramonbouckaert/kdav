@@ -5,11 +5,16 @@ import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.fromHttpToGmtDate
+import io.ktor.server.application.ApplicationCall
 
 private val entityTag = Regex("""(W/)?("[^"]*")""")
 
-/** Evaluates HTTP conditional headers in the order given by RFC 9110 section 13.2.2. */
-internal fun checkPreconditions(headers: Headers, resource: Resource?, isRead: Boolean = false) {
+/** Evaluates the `If` header, then HTTP's conditional headers in the order given by RFC 9110 section 13.2.2. */
+internal fun ApplicationCall.checkPreconditions(resource: Resource?, isRead: Boolean = false) {
+    val headers = request.headers
+    if (attributes.getOrNull(IfHeader.KEY)?.matches(resource) == false) {
+        throw DavException(HttpStatusCode.PreconditionFailed)
+    }
     if (!isExpectedVersion(headers, resource)) throw DavException(HttpStatusCode.PreconditionFailed)
     if (!isNewVersion(headers, resource, isRead)) {
         throw DavException(if (isRead) HttpStatusCode.NotModified else HttpStatusCode.PreconditionFailed)

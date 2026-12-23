@@ -12,5 +12,8 @@ public data class ResourcePath(val segments: List<String>) {
     public val name: String get() = segments.last()
     public val parent: ResourcePath get() = ResourcePath(segments.dropLast(1))
 
+    /** Whether this is [other], or somewhere beneath it. */
+    internal fun isWithin(other: ResourcePath): Boolean = segments.take(other.segments.size) == other.segments
+
     public operator fun div(name: String): ResourcePath = ResourcePath(segments + name)
 }

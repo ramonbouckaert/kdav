@@ -8,14 +8,15 @@ import io.bouckaert.kdav.isContentLanguage
 import io.bouckaert.kdav.parseDocument
 import io.bouckaert.kdav.qName
 import io.bouckaert.kdav.storage.Content
-import io.bouckaert.kdav.storage.DeleteFailure
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.PutResult
 import io.bouckaert.kdav.storage.Resource
+import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.TransferResult
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,6 +34,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
@@ -41,7 +43,6 @@ import java.nio.file.attribute.UserDefinedFileAttributeView
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 import javax.xml.namespace.QName
-import kotlin.concurrent.withLock
 
 /**
  * Serves a directory on a ZFS dataset. Collections are directories and other resources are regular
@@ -66,11 +67,14 @@ public class ZfsStore(
 
     override suspend fun members(path: ResourcePath): List<Member> = io {
         val directory = resolve(path) ?: throw StoreException(Reason.NotFound)
-        val names = Files.newDirectoryStream(directory.path).use { entries -> entries.map { it.fileName.toString() } }
-        names.sorted().mapNotNull { name ->
-            if (isReserved(name)) null else stat(directory.path.resolve(name))?.let { Member(name, resource(it)) }
-        }
+        membersOf(directory).map { Member(it.name, resource(it)) }
     }
+
+    private fun membersOf(directory: Entry): List<Entry> =
+        Files.newDirectoryStream(directory.path).use { it.toList() }
+            .filterNot { isReserved(it.fileName.toString()) }
+            .sorted()
+            .mapNotNull { stat(it) }
 
     override suspend fun open(path: ResourcePath): Content = io {
         val entry = resolve(path) ?: throw StoreException(Reason.NotFound)
@@ -92,7 +96,7 @@ public class ZfsStore(
     ): PutResult = io {
         val target = newMember(path)
         // In the target's own directory, so that it inherits the right default ACL and can be linked.
-        val upload = target.resolveSibling(UPLOAD_PREFIX + UUID.randomUUID())
+        val upload = temporarySibling(target)
         try {
             FileChannel.open(upload, CREATE_NEW, WRITE).use { write(it) }
             commit(Upload(upload, contentType, properties), target, check)
@@ -114,15 +118,17 @@ public class ZfsStore(
 
     /** Returns null if something else has just taken the name. */
     private fun create(upload: Upload, target: Path, check: (Resource?) -> Unit): PutResult? {
-        check(null)
-        writeAttributes(upload.path, upload)
-        try {
-            Files.createLink(target, upload.path) // unlike a rename, this fails if the target exists
-        } catch (e: FileAlreadyExistsException) {
-            if (stat(target) == null) throw StoreException(Reason.Forbidden, e) // a symlink or special file
-            return null
+        lock(statExisting(target.parent)) {
+            check(null)
+            writeAttributes(upload.path, upload)
+            try {
+                Files.createLink(target, upload.path) // unlike a rename, this fails if the target exists
+            } catch (e: FileAlreadyExistsException) {
+                if (stat(target) == null) throw StoreException(Reason.Forbidden, e) // a symlink or special file
+                return null
+            }
+            return PutResult(true, resource(statExisting(target)))
         }
-        return PutResult(true, resource(statExisting(target)))
     }
 
     /** Returns null if [existing] has just been deleted or replaced. */
@@ -144,21 +150,29 @@ public class ZfsStore(
     /** Overwrites in place, which keeps the inode and with it hard links, attributes and ACLs. */
     private fun replaceContent(upload: Path, target: Entry) {
         FileChannel.open(upload, READ).use { source ->
-            FileChannel.open(target.path, WRITE, NOFOLLOW_LINKS).use { sink ->
-                val size = source.size()
-                var position = 0L
-                // transferTo uses copy_file_range, which ZFS turns into a block clone.
-                while (position < size) {
-                    position += source.transferTo(position, size - position, sink.position(position))
-                }
-                sink.truncate(size)
-            }
+            FileChannel.open(target.path, WRITE, NOFOLLOW_LINKS).use { it.truncate(cloneContent(source, it)) }
         }
-        // The kernel clock is coarse. Two quick writes must still get different entity tags.
-        val previous = target.modified.toInstant()
-        if (Files.getLastModifiedTime(target.path, NOFOLLOW_LINKS).toInstant() <= previous) {
+        ensureNewer(target.path, target.modified) // the kernel clock is coarse, so two quick writes can tie
+    }
+
+    /** Returns the size. Uses copy_file_range, which ZFS turns into a block clone. */
+    private fun cloneContent(source: FileChannel, sink: FileChannel): Long {
+        val size = source.size()
+        var position = 0L
+        while (position < size) {
+            val count = source.transferTo(position, size - position, sink.position(position))
+            if (count == 0L) break // another program has just truncated the source
+            position += count
+        }
+        return position
+    }
+
+    /** Stops the modification time at a URL going backwards, or staying the same, when its content changes. */
+    private fun ensureNewer(path: Path, replaced: FileTime) {
+        val previous = replaced.toInstant()
+        if (Files.getLastModifiedTime(path, NOFOLLOW_LINKS).toInstant() <= previous) {
             try {
-                Files.setLastModifiedTime(target.path, FileTime.from(previous.plusNanos(1000)))
+                Files.setLastModifiedTime(path, FileTime.from(previous.plusNanos(1000)))
             } catch (_: FileSystemException) {
                 // Only the file's owner may do this. The content is already written, so carry on.
             }
@@ -177,13 +191,170 @@ public class ZfsStore(
 
     override suspend fun createCollection(path: ResourcePath): Unit = io {
         if (path.isRoot) throw StoreException(Reason.AlreadyExists)
-        Files.createDirectory(newMember(path))
+        val target = newMember(path)
+        lock(statExisting(target.parent)) { Files.createDirectory(target) }
     }
 
-    override suspend fun delete(path: ResourcePath, check: (Resource?) -> Unit): List<DeleteFailure> = io {
+    override suspend fun copy(
+        from: ResourcePath,
+        to: ResourcePath,
+        recurse: Boolean,
+        check: (source: Resource, destination: Resource?) -> Unit,
+    ): TransferResult = io {
+        val source = resolve(from) ?: throw StoreException(Reason.NotFound)
+        val target = transferTarget(from, to)
+        val existing = stat(target)
+        if (existing?.isSameFile(source) == true) throw StoreException(Reason.Forbidden)
+        // Checked again when the copy is complete. Checking now saves a pointless copy.
+        check(resource(source), existing?.let { resource(it) })
+
+        // A hidden copy, so that nobody sees half of it. Copying a collection into itself skips it.
+        val copy = temporarySibling(target)
+        try {
+            val failures = mutableListOf<ResourceFailure>()
+            copyTree(source, from, copy, to, recurse, failures)
+            val result = rename(copy, target, to) { _, replaced ->
+                check(resource(statExisting(source.path)), replaced?.let { resource(it) })
+            }
+            if (result.failures.isEmpty()) TransferResult(result.created, failures) else result
+        } finally {
+            discard(copy)
+        }
+    }
+
+    /** Members that cannot be copied are reported. Throws if [source] itself cannot be. */
+    private fun copyTree(
+        source: Entry,
+        from: ResourcePath,
+        target: Path,
+        to: ResourcePath,
+        recurse: Boolean,
+        failures: MutableList<ResourceFailure>,
+    ) {
+        if (!source.isDirectory) return copyFile(source, target)
+        val members = if (recurse) membersOf(source) else emptyList()
+        Files.createDirectory(target)
+        copyAttributes(source.path, target)
+        for (member in members) {
+            val copy = target.resolve(member.name)
+            val reason = try {
+                copyTree(member, from / member.name, copy, to / member.name, true, failures)
+                continue
+            } catch (e: StoreException) {
+                e.reason
+            } catch (e: IOException) {
+                reasonFor(e)
+            }
+            discard(copy)
+            val isDestination = reason == Reason.InsufficientStorage || reason == Reason.NameTooLong
+            failures += ResourceFailure((if (isDestination) to else from) / member.name, member.isDirectory, reason)
+        }
+    }
+
+    private fun copyFile(source: Entry, target: Path) = lock(source) {
+        FileChannel.open(source.path, READ, NOFOLLOW_LINKS).use { input ->
+            FileChannel.open(target, CREATE_NEW, WRITE).use { cloneContent(input, it) }
+        }
+        copyAttributes(source.path, target)
+    }
+
+    private fun copyAttributes(source: Path, target: Path) {
+        val from = attributeView(source)
+        val to = attributeView(target)
+        for (name in from.list()) to.write(name, ByteBuffer.wrap(from.readBytes(name)))
+    }
+
+    private fun discard(temporary: Path) {
+        stat(temporary)?.let { deleteTree(it, ResourcePath(emptyList()), it.device, mutableListOf()) }
+    }
+
+    override suspend fun move(
+        from: ResourcePath,
+        to: ResourcePath,
+        check: (source: Resource, destination: Resource?) -> Unit,
+    ): TransferResult = io {
+        val source = resolve(from) ?: throw StoreException(Reason.NotFound)
+        if (to.isWithin(from)) throw StoreException(Reason.Forbidden)
+        rename(source.path, transferTarget(from, to), to) { current, replaced ->
+            check(resource(current), replaced?.let { resource(it) })
+        }
+    }
+
+    /** The file system path for the destination of a copy or move. */
+    private fun transferTarget(from: ResourcePath, to: ResourcePath): Path {
+        if (from.isWithin(to)) throw StoreException(Reason.Forbidden) // replacing it would delete the source
+        return newMember(to)
+    }
+
+    /**
+     * Replaces [target] with [source]. A file replaces a file atomically. Otherwise what is there is
+     * deleted first, and if that fails nothing is renamed.
+     */
+    private fun rename(
+        source: Path,
+        target: Path,
+        path: ResourcePath,
+        check: (source: Entry, replaced: Entry?) -> Unit,
+    ): TransferResult = lockForRename(source, target) { rename ->
+        val replaced = rename.replaced
+        check(rename.source, replaced)
+        requirePossible(rename, target)
+        val replacesFile = replaced != null && !replaced.isDirectory && !rename.source.isDirectory
+        val failures = mutableListOf<ResourceFailure>()
+        if (replaced != null && !replacesFile) deleteTree(replaced, path, rename.parent.device, failures)
+        if (failures.isEmpty()) {
+            Files.move(source, target, ATOMIC_MOVE)
+            if (replaced != null && replacesFile) ensureNewer(target, replaced.modified)
+        }
+        TransferResult(replaced == null, failures)
+    }
+
+    /** Finds likely failures before anything is deleted to make way for the source. */
+    private fun requirePossible(rename: Rename, target: Path) {
+        val source = rename.source
+        val isForbidden = when (val replaced = rename.replaced) {
+            null -> Files.exists(target, NOFOLLOW_LINKS) // a symlink or special file
+            else -> replaced.isSameFile(source) // two hard links to one file, which a rename would leave alone
+        }
+        if (isForbidden || !Files.isWritable(source.path.parent)) throw StoreException(Reason.Forbidden)
+        if (source.device != rename.parent.device) throw StoreException(Reason.DifferentDataset)
+        if (source.isDirectory && (!Files.isWritable(source.path) || containsMount(source.path))) {
+            throw StoreException(Reason.Forbidden)
+        }
+    }
+
+    /** Whether a dataset is mounted beneath [directory]. A rename would move it only until it is next mounted. */
+    private fun containsMount(directory: Path): Boolean =
+        Files.readAllLines(Path.of("/proc/self/mountinfo")).any { line ->
+            val mountPoint = line.split(' ')[4].replace(octalEscape) { it.groupValues[1].toInt(8).toChar().toString() }
+            mountPoint.startsWith("$directory/")
+        }
+
+    /** The current state of everything that a rename affects. */
+    private class Rename(val source: Entry, val replaced: Entry?, val parent: Entry) {
+        val entries = listOfNotNull(source, replaced, parent)
+
+        fun hasSameFiles(other: Rename) =
+            entries.size == other.entries.size && entries.zip(other.entries).all { (a, b) -> a.isSameFile(b) }
+    }
+
+    private fun statForRename(source: Path, target: Path) =
+        Rename(statExisting(source), stat(target), statExisting(target.parent))
+
+    private inline fun <T> lockForRename(source: Path, target: Path, block: (Rename) -> T): T {
+        while (true) {
+            val found = statForRename(source, target)
+            lock(found.entries) {
+                val locked = statForRename(source, target)
+                if (locked.hasSameFiles(found)) return block(locked)
+            }
+        }
+    }
+
+    override suspend fun delete(path: ResourcePath, check: (Resource?) -> Unit): List<ResourceFailure> = io {
         if (path.isRoot) throw StoreException(Reason.Forbidden)
         val entry = resolve(path) ?: throw StoreException(Reason.NotFound)
-        val failures = mutableListOf<DeleteFailure>()
+        val failures = mutableListOf<ResourceFailure>()
         lock(entry) {
             val current = statExisting(entry.path)
             check(resource(current))
@@ -198,7 +369,7 @@ public class ZfsStore(
         entry: Entry,
         path: ResourcePath,
         device: Long,
-        failures: MutableList<DeleteFailure>,
+        failures: MutableList<ResourceFailure>,
     ): Boolean = try {
         // Never empty a dataset that is mounted inside this one: its mount point cannot be removed.
         if (entry.device != device) throw StoreException(Reason.Forbidden)
@@ -206,15 +377,15 @@ public class ZfsStore(
         if (empty) Files.deleteIfExists(entry.path)
         empty
     } catch (e: IOException) {
-        failures += DeleteFailure(path, reasonFor(e))
+        failures += ResourceFailure(path, entry.isDirectory, reasonFor(e))
         false
     } catch (e: StoreException) {
-        failures += DeleteFailure(path, e.reason)
+        failures += ResourceFailure(path, entry.isDirectory, e.reason)
         false
     }
 
     /** Returns whether everything in [directory] is gone. A failure does not stop the rest being deleted. */
-    private fun deleteMembers(directory: Entry, path: ResourcePath, failures: MutableList<DeleteFailure>): Boolean =
+    private fun deleteMembers(directory: Entry, path: ResourcePath, failures: MutableList<ResourceFailure>): Boolean =
         Files.newDirectoryStream(directory.path).use { it.toList() }
             .filter { it.fileName.toString() != SNAPSHOT_DIRECTORY } // removing entries in here destroys snapshots
             .map { child ->
@@ -237,6 +408,8 @@ public class ZfsStore(
         val modified: FileTime,
         val created: FileTime,
     ) {
+        val name: String get() = path.fileName.toString()
+
         fun isSameFile(other: Entry) = inode == other.inode && device == other.device
     }
 
@@ -280,6 +453,8 @@ public class ZfsStore(
         if (isReserved(path.name)) throw StoreException(Reason.Forbidden)
         return parent.path.resolve(path.name)
     }
+
+    private fun temporarySibling(target: Path): Path = target.resolveSibling(UPLOAD_PREFIX + UUID.randomUUID())
 
     private fun resource(entry: Entry): Resource {
         val attributes = try {
@@ -368,8 +543,18 @@ public class ZfsStore(
         return document
     }
 
-    private inline fun <T> lock(entry: Entry, block: () -> T): T =
-        locks[(entry.inode xor entry.device).hashCode().mod(locks.size)].withLock(block)
+    private inline fun <T> lock(entry: Entry, block: () -> T): T = lock(listOf(entry), block)
+
+    /** Never call this with a lock already held: always taking them in the same order prevents deadlock. */
+    private inline fun <T> lock(entries: List<Entry>, block: () -> T): T {
+        val stripes = entries.map { (it.inode xor it.device).hashCode().mod(locks.size) }.distinct().sorted()
+        stripes.forEach { locks[it].lock() }
+        try {
+            return block()
+        } finally {
+            stripes.forEach { locks[it].unlock() }
+        }
+    }
 
     private suspend fun <T> io(block: suspend () -> T): T = withContext(dispatcher) { translate { block() } }
 
@@ -410,6 +595,8 @@ public class ZfsStore(
 
         /** ZFS stores a bigger attribute as a hidden file, which it empties and then rewrites. */
         const val MAX_ATOMIC_ATTRIBUTE_SIZE = 32 * 1024
+
+        val octalEscape = Regex("""\\(\d{3})""")
 
         fun isReserved(name: String) = name == SNAPSHOT_DIRECTORY || name.startsWith(UPLOAD_PREFIX)
     }

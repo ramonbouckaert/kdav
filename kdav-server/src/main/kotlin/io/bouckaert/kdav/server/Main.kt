@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.server
 
+import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.zfs.ZfsStore
 import io.bouckaert.kdav.webDav
 import io.ktor.server.engine.embeddedServer
@@ -17,7 +18,9 @@ fun main() {
     val host = System.getenv("KDAV_HOST") ?: "127.0.0.1"
     val port = System.getenv("KDAV_PORT")?.toInt() ?: 8080
     val store = ZfsStore(Path.of(root))
-    embeddedServer(Netty, port = port, host = host) {
-        routing { webDav(store) }
-    }.start(wait = true)
+    server(store, host, port).start(wait = true)
+}
+
+internal fun server(store: ResourceStore, host: String, port: Int) = embeddedServer(Netty, port = port, host = host) {
+    routing { webDav(store) }
 }

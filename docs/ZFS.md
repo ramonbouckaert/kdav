@@ -3,7 +3,8 @@
 kdav assumes it serves a directory on a ZFS dataset and keeps state in ZFS itself, not a side
 database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.md).
 
-Implemented so far: collections and files, content type, dead properties, and replacing file contents.
+Implemented so far: collections and files, content type, dead properties, replacing file contents, and
+copying and moving.
 
 ## Mapping
 
@@ -20,6 +21,7 @@ Implemented so far: collections and files, content type, dead properties, and re
 | Versions (RFC 3253) | `.zfs/snapshot/<name>/<path>` | Consecutive snapshots with the file unchanged count as one version |
 | Sync token (RFC 6578) | A snapshot, compared with `zfs diff` | Own name prefix, so sync snapshots are not listed as file versions |
 | Quota (RFC 4331) | `quota` and `refquota`, read through `statvfs` | Per dataset; no privileges needed |
+| MOVE | `rename(2)` | Keeps the inode, so properties, creation date and ACLs move too |
 | COPY | Block cloning through `copy_file_range(2)` | Needs the `block_cloning` pool feature, otherwise a normal copy |
 | Collection order (RFC 3648) | Extended attribute on the directory | The 64K cap limits very large ordered collections |
 | Redirect references (RFC 4437) | Empty file with the target in an extended attribute | Not a symlink: Linux forbids user attributes on those, and targets can be any URL |
@@ -46,6 +48,25 @@ drop its extended attributes. PUT therefore uploads to a temporary file on the s
 clones the result into the existing inode. An interrupted upload leaves the old contents intact, but
 the final clone is not atomic for concurrent readers. If the clone itself fails, for example because
 the disk is full, the file can be left partly overwritten.
+
+### COPY and MOVE
+
+COPY builds the whole copy under a hidden temporary name next to the destination, then renames it
+into place, so a half-finished copy is never visible. The copy gets all of the source's extended
+attributes, but the ACL of a newly created file, as RFC 3744 §7.4 requires.
+
+MOVE is a single rename. Two things follow from that:
+
+- A resource cannot be moved to another dataset. The request fails with 502, and the client has to
+  COPY and DELETE instead.
+- A collection with another dataset mounted inside it cannot be moved, because the mount would go
+  back to its old place the next time it was mounted. The request fails with 403.
+
+A file replaces a file atomically. If either is a collection, the destination is deleted first, as
+RFC 4918 §9.9.3 requires, after checking that the rename is likely to work.
+
+If kdav is killed during a PUT or COPY, a hidden `.kdav-upload-*` file or directory can be left
+behind. Nothing removes these yet.
 
 ## References
 

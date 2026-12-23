@@ -17,14 +17,13 @@ class WebDavTest {
     fun `OPTIONS advertises only what works on the resource`() = webDavTest {
         send("PUT", "/a", "x")
         val expected = mapOf(
-            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH",
-            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, GET, HEAD, PUT",
+            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE",
+            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, GET, HEAD, PUT",
             "/missing" to "OPTIONS, PUT, MKCOL",
         )
         for ((path, allow) in expected) {
             val response = send("OPTIONS", path)
             assertEquals(allow, response.headers["Allow"], path)
-            assertNull(response.headers["DAV"], path)
         }
     }
 
@@ -102,7 +101,8 @@ class WebDavTest {
 
     @Test
     fun `entity expansion is refused`() = webDavTest {
-        val body = """<!DOCTYPE p [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><propfind xmlns="DAV:"><prop>&b;</prop></propfind>"""
+        val entities = """<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">"""
+        val body = "<!DOCTYPE p [$entities]><propfind xmlns='DAV:'><prop>&b;</prop></propfind>"
         assertEquals(HttpStatusCode.BadRequest, send("PROPFIND", "/", body).status)
     }
 
@@ -155,6 +155,15 @@ class WebDavTest {
         assertNull(propfind("/a").value("/a", "displayname"))
         assertEquals(207, send("PROPPATCH", "/a", body) { headers["If-Match"] = etag }.status.value)
         assertEquals("n", propfind("/a").value("/a", "displayname"))
+    }
+
+    @Test
+    fun `a file cannot be copied or moved to a new URL that ends in a slash`() = webDavTest {
+        send("PUT", "/a", "x")
+        for (method in listOf("COPY", "MOVE")) {
+            assertEquals(HttpStatusCode.Conflict, transfer(method, "/a", "/b/").status, method)
+        }
+        assertEquals(listOf("/", "/a"), propfind("/", "1").hrefs)
     }
 
     @Test

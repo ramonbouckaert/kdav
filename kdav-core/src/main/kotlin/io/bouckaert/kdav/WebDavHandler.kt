@@ -2,18 +2,20 @@ package io.bouckaert.kdav
 
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.Resource
+import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.TransferResult
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
-import io.ktor.http.encodeURLPathPart
 import io.ktor.http.withCharset
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.plugins.origin
 import io.ktor.server.request.contentLength
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
@@ -29,27 +31,18 @@ import javax.xml.namespace.QName
 
 private val PROPFIND = HttpMethod("PROPFIND")
 private val PROPPATCH = HttpMethod("PROPPATCH")
+private val COPY = HttpMethod("COPY")
+private val MOVE = HttpMethod("MOVE")
 private val MKCOL = HttpMethod("MKCOL")
 private val xmlContentType = ContentType.Application.Xml.withCharset(Charsets.UTF_8)
-private val collectionMethods = listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH)
+private val collectionMethods = listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH, COPY, MOVE)
+
+/** RFC 4918 section 18. Class 2 is locking. */
+private const val COMPLIANCE_CLASSES = "1, 3"
 private const val MAX_XML_BODY = 1024 * 1024L
 
-/** A request's target. [prefix] is the encoded URL path of the store's root, without a trailing slash. */
-private class Target(val prefix: String, val path: ResourcePath, val hasTrailingSlash: Boolean) {
-    val name: String get() = if (path.isRoot) "" else path.name
-
-    fun href(path: ResourcePath, isCollection: Boolean): String = buildString {
-        append(prefix)
-        path.segments.forEach { append('/').append(it.encodeURLPathPart()) }
-        if (isCollection) append('/')
-    }
-}
-
 internal class WebDavHandler(private val store: ResourceStore) {
-    /**
-     * Methods with a working implementation. There is no DAV header yet: it is a compliance claim, and
-     * RFC 4918 class 1 is not complete.
-     */
+    /** Methods with a working implementation. */
     private val methods: Map<HttpMethod, suspend (ApplicationCall, Target) -> Unit> = mapOf(
         HttpMethod.Options to ::options,
         HttpMethod.Get to ::get,
@@ -59,12 +52,16 @@ internal class WebDavHandler(private val store: ResourceStore) {
         MKCOL to ::mkcol,
         PROPFIND to ::propfind,
         PROPPATCH to ::proppatch,
+        COPY to ::copy,
+        MOVE to ::move,
     )
 
     suspend fun handle(call: ApplicationCall) {
         val method = methods[call.request.httpMethod] ?: return call.respond(HttpStatusCode.NotImplemented)
         try {
-            method(call, target(call))
+            val target = target(call)
+            checkIfHeader(call, target)
+            method(call, target)
         } catch (e: DavException) {
             call.respondError(e.status, e.condition)
         } catch (e: StoreException) {
@@ -74,14 +71,26 @@ internal class WebDavHandler(private val store: ResourceStore) {
 
     private fun target(call: ApplicationCall): Target {
         val segments = call.parameters.getAll(RESOURCE_PARAMETER).orEmpty().filter { it.isNotEmpty() }
-        val path = try {
-            ResourcePath(segments)
-        } catch (_: IllegalArgumentException) {
-            throw DavException(HttpStatusCode.BadRequest)
-        }
+        val path = resourcePath(segments)
         val raw = call.request.path()
         val prefix = raw.split('/').filter { it.isNotEmpty() }.dropLast(segments.size)
         return Target(prefix.joinToString("") { "/$it" }, path, raw.endsWith('/'))
+    }
+
+    /** Fails early if the `If` header is false, and keeps it to be checked again right before any change. */
+    private suspend fun checkIfHeader(call: ApplicationCall, target: Target) {
+        val values = call.request.headers.getAll(HttpHeaders.If) ?: return
+        val value = values.singleOrNull() ?: throw DavException(HttpStatusCode.BadRequest)
+        val header = IfHeader.parse(value) { tag ->
+            val tagged = target.resolve(tag, call.host)
+            if (tagged?.path == target.path) {
+                IfHeader.Subject.RequestUri
+            } else {
+                IfHeader.Subject.Other(tagged?.let { store.find(it.path) })
+            }
+        }
+        call.attributes.put(IfHeader.KEY, header)
+        if (!header.matches(store.find(target.path))) throw DavException(HttpStatusCode.PreconditionFailed)
     }
 
     /** The target, which must exist. A trailing slash is allowed only on collections. */
@@ -90,6 +99,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
             ?: throw DavException(HttpStatusCode.NotFound)
 
     private suspend fun options(call: ApplicationCall, target: Target) {
+        call.response.header(HttpHeaders.DAV, COMPLIANCE_CLASSES)
         call.allow(store.find(target.path))
         call.respond(HttpStatusCode.OK)
     }
@@ -103,7 +113,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
             val current = content.resource
             current.etag?.let { call.response.header(HttpHeaders.ETag, it) }
             call.response.header(HttpHeaders.LastModified, current.lastModified)
-            checkPreconditions(call.request.headers, current, isRead = true)
+            call.checkPreconditions(current, isRead = true)
             current.contentLanguage?.let { call.response.header(HttpHeaders.ContentLanguage, it) }
             val type = NamedResource(target.name, current).contentType
             if (call.request.httpMethod == HttpMethod.Head) {
@@ -133,7 +143,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         if (target.hasTrailingSlash) throw DavException(HttpStatusCode.Conflict)
 
         // Checked again when the upload is complete. Checking now saves a pointless upload.
-        val check = { resource: Resource? -> checkPreconditions(call.request.headers, resource) }
+        val check = { resource: Resource? -> call.checkPreconditions(resource) }
         check(existing)
         val result = store.put(
             target.path,
@@ -154,24 +164,60 @@ internal class WebDavHandler(private val store: ResourceStore) {
         if (find(target).isCollection && depth != null && !depth.equals("infinity", ignoreCase = true)) {
             throw DavException(HttpStatusCode.BadRequest)
         }
-        val failures = store.delete(target.path) { checkPreconditions(call.request.headers, it) }
-        val own = failures.singleOrNull()?.takeIf { it.path == target.path }
-        when {
-            failures.isEmpty() -> call.respond(HttpStatusCode.NoContent)
-            own != null -> throw StoreException(own.reason)
-            else -> call.respondMultiStatus {
-                for (failure in failures) {
-                    response(target.href(failure.path, false)) { status(failure.reason.status) }
-                }
+        val failures = store.delete(target.path) { call.checkPreconditions(it) }
+        if (failures.isEmpty()) call.respond(HttpStatusCode.NoContent) else call.respondFailures(target, failures)
+    }
+
+    private suspend fun copy(call: ApplicationCall, target: Target) {
+        val recurse = when (call.request.headers[HttpHeaders.Depth]?.lowercase()) {
+            null, "infinity" -> true
+            "0" -> false
+            else -> if (find(target).isCollection) throw DavException(HttpStatusCode.BadRequest) else true
+        }
+        transfer(call, target) { destination, check -> store.copy(target.path, destination, recurse, check) }
+    }
+
+    private suspend fun move(call: ApplicationCall, target: Target) {
+        val depth = call.request.headers[HttpHeaders.Depth]
+        if (depth != null && !depth.equals("infinity", ignoreCase = true) && find(target).isCollection) {
+            throw DavException(HttpStatusCode.BadRequest)
+        }
+        transfer(call, target) { destination, check -> store.move(target.path, destination, check) }
+    }
+
+    private suspend fun transfer(
+        call: ApplicationCall,
+        target: Target,
+        transfer: suspend (ResourcePath, check: (Resource, Resource?) -> Unit) -> TransferResult,
+    ) {
+        val overwrite = when (call.request.headers[HttpHeaders.Overwrite]?.uppercase()) {
+            null, "T" -> true
+            "F" -> false
+            else -> throw DavException(HttpStatusCode.BadRequest)
+        }
+        val reference = call.request.headers[HttpHeaders.Destination] ?: throw DavException(HttpStatusCode.BadRequest)
+        val destination = target.resolve(reference, call.host) ?: throw DavException(HttpStatusCode.BadGateway)
+        val isCollection = find(target).isCollection
+        val result = transfer(destination.path) { source, replaced ->
+            call.checkPreconditions(source)
+            if (replaced != null && !overwrite) throw DavException(HttpStatusCode.PreconditionFailed)
+            // A URL that ends in a slash can only name a collection.
+            if (destination.hasTrailingSlash && !source.isCollection && replaced?.isCollection != true) {
+                throw DavException(HttpStatusCode.Conflict)
             }
         }
+        if (result.failures.isNotEmpty()) return call.respondFailures(destination, result.failures)
+        if (result.created) {
+            call.response.header(HttpHeaders.Location, destination.href(destination.path, isCollection))
+        }
+        call.respond(if (result.created) HttpStatusCode.Created else HttpStatusCode.NoContent)
     }
 
     private suspend fun mkcol(call: ApplicationCall, target: Target) {
         val existing = store.find(target.path)
         if (existing != null) return call.methodNotAllowed(existing)
         if (!call.receiveChannel().readBuffer(1L).exhausted()) throw DavException(HttpStatusCode.UnsupportedMediaType)
-        checkPreconditions(call.request.headers, null)
+        call.checkPreconditions(null)
         store.createCollection(target.path)
         call.respond(HttpStatusCode.Created)
     }
@@ -198,7 +244,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
     private suspend fun proppatch(call: ApplicationCall, target: Target) {
         val changes = parseProppatch(call.receiveXml())
         val resource = find(target)
-        checkPreconditions(call.request.headers, resource)
+        call.checkPreconditions(resource)
         val refusals = changes.mapNotNull { change -> change.refusal()?.let { change.name to it } }.toMap()
             .ifEmpty { update(call, target, changes) }
         call.contentLocation(target, resource)
@@ -214,7 +260,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         changes: List<PropertyChange>,
     ): Map<QName, Refusal> = try {
         store.updateProperties(target.path) { current ->
-            checkPreconditions(call.request.headers, current)
+            call.checkPreconditions(current)
             current.properties.after(changes)
         }
         emptyMap()
@@ -248,6 +294,10 @@ internal class WebDavHandler(private val store: ResourceStore) {
     }
 }
 
+/** The host and port that the client used. HTTP/2 has no Host header. */
+private val ApplicationCall.host: String
+    get() = request.headers[HttpHeaders.Host] ?: request.origin.run { "$serverHost:$serverPort" }
+
 private fun ApplicationCall.propfindDepth(): Int = when (request.headers[HttpHeaders.Depth]?.lowercase()) {
     "0" -> 0
     "1" -> 1
@@ -263,6 +313,7 @@ private val Reason.status: HttpStatusCode
         Reason.Forbidden -> HttpStatusCode.Forbidden
         Reason.NameTooLong -> HttpStatusCode.RequestURITooLong
         Reason.InsufficientStorage -> HttpStatusCode.InsufficientStorage
+        Reason.DifferentDataset -> HttpStatusCode.BadGateway
     }
 
 private fun ApplicationCall.allow(resource: Resource?) {
@@ -283,6 +334,16 @@ private suspend fun ApplicationCall.respondError(status: HttpStatusCode, conditi
     if (condition == null) return respond(status)
     val body = buildString { XmlWriter(this).document("error") { element(dav(condition)) } }
     respondBytes(body.toByteArray(), xmlContentType, status)
+}
+
+/** Reports a failure of [target] itself as the status of the response, and anything else in a multistatus. */
+private suspend fun ApplicationCall.respondFailures(target: Target, failures: List<ResourceFailure>) {
+    failures.singleOrNull()?.takeIf { it.path == target.path }?.let { throw StoreException(it.reason) }
+    respondMultiStatus {
+        for (failure in failures) {
+            response(target.href(failure.path, failure.isCollection)) { status(failure.reason.status) }
+        }
+    }
 }
 
 private suspend fun ApplicationCall.respondMultiStatus(content: suspend XmlWriter.() -> Unit) =
