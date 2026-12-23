@@ -297,7 +297,7 @@ public class ZfsStore(
             val result = rename(copy, target, to, lockTokens, isMove = false) { _, replaced ->
                 check(resource(statExisting(source.path)), replaced?.let { resource(it) })
             }
-            if (result.failures.isEmpty()) TransferResult(result.created, failures) else result
+            if (result.failures.isEmpty()) TransferResult(result.created, failures, result.resource) else result
         } finally {
             discard(copy)
         }
@@ -397,7 +397,7 @@ public class ZfsStore(
             // The source's own locks have stopped counting, but must not come back if it is moved back.
             if (isMove) removeLocks(source, target, lockedMembers.map { it.first }, keptLocks)
         }
-        TransferResult(replaced == null, failures)
+        TransferResult(replaced == null, failures, if (failures.isEmpty()) resource(statExisting(target)) else null)
     }
 
     /** Fails if the source or destination needs a lock token. Returns any members that need one. */

@@ -82,7 +82,7 @@ internal fun parsePropfind(body: ByteArray): PropertyRequest {
 private fun Element.propertyNames(): Set<QName> = childElements.mapTo(LinkedHashSet()) { it.qName }
 
 /** Writes the `DAV:propstat` elements answering [request] for one resource. */
-internal fun XmlWriter.properties(request: PropertyRequest, target: LocatedResource) {
+internal fun XmlWriter.properties(request: PropertyRequest, target: LocatedResource, omitMissing: Boolean) {
     val wanted = when (request) {
         is PropertyRequest.Only -> request.named
         is PropertyRequest.All ->
@@ -90,7 +90,7 @@ internal fun XmlWriter.properties(request: PropertyRequest, target: LocatedResou
         PropertyRequest.Names -> computedProperties.keys + target.resource.properties.keys
     }
     val found = wanted.mapNotNull { name -> property(name, target)?.let { name to it } }.toMap()
-    val missing = request.named - found.keys
+    val missing = if (omitMissing) emptySet() else request.named - found.keys
 
     if (found.isNotEmpty() || missing.isEmpty()) {
         propstat(HttpStatusCode.OK) {

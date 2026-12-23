@@ -12,12 +12,10 @@ private val entityTag = Regex("""(W/)?("[^"]*")""")
 /** Evaluates the `If` header, then HTTP's conditional headers in the order given by RFC 9110 section 13.2.2. */
 internal fun ApplicationCall.checkPreconditions(resource: Resource?, isRead: Boolean = false) {
     val headers = request.headers
-    if (attributes.getOrNull(IfHeader.KEY)?.matches(resource) == false) {
-        throw DavException(HttpStatusCode.PreconditionFailed)
-    }
-    if (!isExpectedVersion(headers, resource)) throw DavException(HttpStatusCode.PreconditionFailed)
+    if (attributes.getOrNull(IfHeader.KEY)?.matches(resource) == false) throw ConditionFailedException()
+    if (!isExpectedVersion(headers, resource)) throw ConditionFailedException()
     if (!isNewVersion(headers, resource, isRead)) {
-        throw DavException(if (isRead) HttpStatusCode.NotModified else HttpStatusCode.PreconditionFailed)
+        throw if (isRead) DavException(HttpStatusCode.NotModified) else ConditionFailedException()
     }
 }
 

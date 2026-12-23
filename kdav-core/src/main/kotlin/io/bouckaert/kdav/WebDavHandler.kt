@@ -1,5 +1,6 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.Resource
@@ -26,6 +27,7 @@ import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondOutputStream
 import io.ktor.utils.io.copyTo
+import io.ktor.utils.io.discard
 import io.ktor.utils.io.readBuffer
 import kotlinx.io.readByteArray
 import org.w3c.dom.Element
@@ -46,8 +48,10 @@ private val collectionMethods =
 /** RFC 4918 section 18 and RFC 5689 section 3.1. */
 private const val COMPLIANCE_CLASSES = "1, 2, 3, extended-mkcol"
 private const val NOT_IN_SCOPE = "lock-token-matches-request-uri"
+private val readMethods = setOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, PROPFIND)
 private val codedUrl = Regex("<([^<>\\s]+)>")
 private const val MAX_XML_BODY = 1024 * 1024L
+private const val MAX_DISCARDED_BODY = 1024 * 1024L
 
 internal class WebDavHandler(private val store: ResourceStore) {
     /** Methods with a working implementation. */
@@ -75,6 +79,9 @@ internal class WebDavHandler(private val store: ResourceStore) {
                 method(call, target)
             } catch (e: StoreException) {
                 throw DavException(e.reason.status, e.condition, e.href(target))
+            } catch (e: ConditionFailedException) {
+                val hasOtherBody = e.condition != null || call.request.httpMethod in readMethods
+                if (hasOtherBody || !respondRepresentation(call, target, e.status)) throw e
             }
         } catch (e: DavException) {
             call.respondError(e)
@@ -105,7 +112,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         if (!header.matches(store.find(target.path))) {
             // In a LOCK, the token is for the lock to refresh.
             val isRefresh = call.request.httpMethod == LOCK && header.lockTokens.isNotEmpty()
-            throw DavException(HttpStatusCode.PreconditionFailed, if (isRefresh) NOT_IN_SCOPE else null)
+            throw ConditionFailedException(if (isRefresh) NOT_IN_SCOPE else null)
         }
     }
 
@@ -125,22 +132,41 @@ internal class WebDavHandler(private val store: ResourceStore) {
         if (resource.isCollection) return call.methodNotAllowed(resource)
 
         val content = store.open(target.path)
-        content.stream.use { stream ->
-            val current = content.resource
-            current.etag?.let { call.response.header(HttpHeaders.ETag, it) }
-            call.response.header(HttpHeaders.LastModified, current.lastModified)
-            call.checkPreconditions(current, isRead = true)
-            current.contentLanguage?.let { call.response.header(HttpHeaders.ContentLanguage, it) }
-            val type = LocatedResource(target, target.path, current).contentType
-            if (call.request.httpMethod == HttpMethod.Head) {
-                call.respond(object : OutgoingContent.NoContent() {
-                    override val contentLength = current.length
-                    override val contentType = type
-                })
-            } else {
-                call.respondOutputStream(type, contentLength = current.length) { stream.copyTo(this) }
-            }
+        content.stream.use {
+            call.validators(content.resource)
+            call.checkPreconditions(content.resource, isRead = true)
+            call.respondContent(HttpStatusCode.OK, target, content)
         }
+    }
+
+    /**
+     * Answers a request that was not a GET as if it were one for [target], if the client prefers that (RFC
+     * 8144 section 3). Returns false if there is nothing to send, or if another client has already replaced
+     * the [expected] resource, because the client would take that for the result of its own request.
+     */
+    private suspend fun respondRepresentation(
+        call: ApplicationCall,
+        target: Target,
+        status: HttpStatusCode,
+        expected: Resource? = null,
+    ): Boolean {
+        if (!call.preferences.wantsRepresentation) return false
+        // Many clients read nothing until they have sent everything. Sending them a large file before then would
+        // leave both sides waiting, so a long upload that has been refused gets only the status.
+        if (call.request.receiveChannel().discard(MAX_DISCARDED_BODY + 1) > MAX_DISCARDED_BODY) return false
+        val content = try {
+            store.open(target.path)
+        } catch (_: StoreException) {
+            return false // a collection, or there is nothing there
+        }
+        content.stream.use {
+            if (expected != null && expected.etag != content.resource.etag) return false
+            call.preferencesApplied(REPRESENTATION)
+            call.response.header(HttpHeaders.ContentLocation, target.href(target.path, false))
+            call.validators(content.resource)
+            call.respondContent(status, target, content)
+        }
+        return true
     }
 
     private suspend fun put(call: ApplicationCall, target: Target) {
@@ -172,6 +198,8 @@ internal class WebDavHandler(private val store: ResourceStore) {
             val expected = call.request.contentLength()
             if (expected != null && received != expected) throw DavException(HttpStatusCode.BadRequest)
         }
+        val status = if (result.created) HttpStatusCode.Created else HttpStatusCode.OK
+        if (respondRepresentation(call, target, status, result.resource)) return
         result.resource.etag?.let { call.response.header(HttpHeaders.ETag, it) }
         call.respond(if (result.created) HttpStatusCode.Created else HttpStatusCode.NoContent)
     }
@@ -229,6 +257,8 @@ internal class WebDavHandler(private val store: ResourceStore) {
         if (result.created) {
             call.response.header(HttpHeaders.Location, destination.href(destination.path, isCollection))
         }
+        val status = if (result.created) HttpStatusCode.Created else HttpStatusCode.OK
+        if (respondRepresentation(call, destination, status, result.resource)) return
         call.respond(if (result.created) HttpStatusCode.Created else HttpStatusCode.NoContent)
     }
 
@@ -242,7 +272,10 @@ internal class WebDavHandler(private val store: ResourceStore) {
 
         val refusals = changes.mapNotNull { change -> change.refusalInMkcol()?.let { change.name to it } }.toMap()
             .ifEmpty { createCollection(call, target, changes) }
-        if (refusals.isEmpty()) return call.respond(HttpStatusCode.Created)
+        if (refusals.isEmpty()) {
+            if (call.preferences.isMinimal) call.preferencesApplied(MINIMAL)
+            return call.respond(HttpStatusCode.Created)
+        }
         call.respondXml(refusals.values.first().status, "mkcol-response") { outcome(changes, refusals) }
     }
 
@@ -261,6 +294,8 @@ internal class WebDavHandler(private val store: ResourceStore) {
     }
 
     private suspend fun propfind(call: ApplicationCall, target: Target) {
+        // For caches, whether or not there are any preferences (RFC 7240 section 2).
+        call.response.header(HttpHeaders.Vary, PREFER)
         val depth = call.propfindDepth()
         val request = parsePropfind(call.receiveXml())
         val resource = find(target)
@@ -268,12 +303,15 @@ internal class WebDavHandler(private val store: ResourceStore) {
         val members = if (resource.isCollection && depth > 0) store.members(target.path) else emptyList()
         call.contentLocation(target, resource)
 
+        val isMinimal = call.preferences.isMinimal
+        val excludesRoot = depth > 0 && call.preferences.excludesRoot
+        call.preferencesApplied(MINIMAL.takeIf { isMinimal }, DEPTH_NOROOT.takeIf { excludesRoot })
         call.respondMultiStatus {
             fun write(path: ResourcePath, resource: Resource) = response(target.href(path, resource.isCollection)) {
-                properties(request, LocatedResource(target, path, resource))
+                properties(request, LocatedResource(target, path, resource), omitMissing = isMinimal)
             }
 
-            write(target.path, resource)
+            if (!excludesRoot) write(target.path, resource)
             walk(target.path, members, recurse = depth > 1) { path, member -> write(path, member.resource) }
         }
     }
@@ -284,6 +322,10 @@ internal class WebDavHandler(private val store: ResourceStore) {
         call.checkPreconditions(resource)
         val refusals = changes.mapNotNull { change -> change.refusal()?.let { change.name to it } }.toMap()
             .ifEmpty { update(call, target, changes) }
+        if (refusals.isEmpty() && call.preferences.isMinimal) {
+            call.preferencesApplied(MINIMAL)
+            return call.respond(HttpStatusCode.NoContent)
+        }
         call.contentLocation(target, resource)
         call.respondMultiStatus {
             response(target.href(target.path, resource.isCollection)) { outcome(changes, refusals) }
@@ -397,6 +439,27 @@ private fun StoreException.href(target: Target): String? = (this as? LockedExcep
 /** The host and port that the client used. HTTP/2 has no Host header. */
 private val ApplicationCall.host: String
     get() = request.headers[HttpHeaders.Host] ?: request.origin.run { "$serverHost:$serverPort" }
+
+private fun ApplicationCall.validators(resource: Resource) {
+    resource.etag?.let { response.header(HttpHeaders.ETag, it) }
+    response.header(HttpHeaders.LastModified, resource.lastModified)
+}
+
+/** Sends [content], or for a HEAD request only what describes it. */
+private suspend fun ApplicationCall.respondContent(status: HttpStatusCode, target: Target, content: Content) {
+    val resource = content.resource
+    resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
+    val type = LocatedResource(target, target.path, resource).contentType
+    if (request.httpMethod == HttpMethod.Head) {
+        respond(object : OutgoingContent.NoContent() {
+            override val status = status
+            override val contentLength = resource.length
+            override val contentType = type
+        })
+    } else {
+        respondOutputStream(type, status, resource.length) { content.stream.copyTo(this) }
+    }
+}
 
 private fun ApplicationCall.propfindDepth(): Int = when (request.headers[HttpHeaders.Depth]?.lowercase()) {
     "0" -> 0

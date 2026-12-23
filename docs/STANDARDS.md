@@ -11,7 +11,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 1 | [RFC 4918](#rfc-4918-webdav) WebDAV (base) | Standards | 🟡 |
 | 2 | [RFC 4331](#rfc-4331-quota) Quota | Standards | ✅ |
 | 3 | [RFC 5689](#rfc-5689-extended-mkcol) Extended MKCOL | Standards | ✅ |
-| 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | ⬜ |
+| 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | 🟡 |
 | 5 | [RFC 5995](#rfc-5995-post-to-add-members) POST to add members | Standards | ⬜ |
 | 6 | [RFC 5397](#rfc-5397-current-user-principal) Current user principal | Standards | ⬜ |
 | 7 | [RFC 5842](#rfc-5842-bindings) Bindings | Experimental | ⬜ |
@@ -63,10 +63,11 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 
 ## RFC 8144: Prefer
 
-- [ ] `return=minimal`
-- [ ] `return=representation`
-- [ ] `depth-noroot`
-- [ ] `Preference-Applied` and `Vary`
+- [x] `return=minimal` for PROPFIND, PROPPATCH and extended MKCOL
+- [x] `return=representation` for PUT, COPY and MOVE, and for failed conditions
+- [x] `depth-noroot` for PROPFIND
+- [x] `Preference-Applied` and `Vary`
+- [ ] The same for `REPORT` and POST, once kdav has them
 
 ## RFC 5995: POST to add members
 

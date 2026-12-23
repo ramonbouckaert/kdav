@@ -1,8 +1,15 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.storage.Resource
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.ResourceStore
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import org.w3c.dom.Element
+import java.nio.ByteBuffer
+import java.nio.channels.WritableByteChannel
 import java.nio.file.Files
+import javax.xml.namespace.QName
 import kotlin.io.path.createDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
@@ -177,6 +184,63 @@ class WebDavTest {
             val lock = activeLocks(lock("/a", *headers)).single()
             assertTrue(lock.seconds in (seconds - 5)..seconds, "$timeout gave ${lock.seconds}")
             unlock("/a", lock.token)
+        }
+    }
+
+    @Test
+    fun `a collection has no representation to return`() = webDavTest {
+        send("MKCOL", "/c")
+        val response = transfer("COPY", "/c", "/d", "Prefer" to "return=representation")
+        assertEquals(HttpStatusCode.Created, response.status)
+        assertEquals("", response.bodyAsText())
+        assertNull(response.headers["Preference-Applied"])
+    }
+
+    @Test
+    fun `a long upload that is refused gets only the status`() = webDavTest {
+        send("PUT", "/a", "current")
+        for ((size, expected) in listOf(1024 * 1024 to "current", 1024 * 1024 + 1 to "")) {
+            val response = send("PUT", "/a", ByteArray(size)) {
+                headers["If-Match"] = "\"other\""
+                headers["Prefer"] = "return=representation"
+            }
+            assertEquals(HttpStatusCode.PreconditionFailed, response.status)
+            assertEquals(expected, response.bodyAsText())
+            assertEquals(expected.isNotEmpty(), "Preference-Applied" in response.headers)
+        }
+    }
+
+    @Test
+    fun `another client's content is not returned as the result of a request`() {
+        /** Another client overwrites everything as soon as it is written. */
+        class ContestedStore(private val store: ResourceStore) : ResourceStore by store {
+            private suspend fun overwrite(path: ResourcePath) =
+                store.put(path, null, emptyMap(), check = {}) { it.write(ByteBuffer.wrap("theirs".toByteArray())) }
+
+            override suspend fun put(
+                path: ResourcePath,
+                contentType: String?,
+                properties: Map<QName, Element>,
+                lockTokens: Set<String>,
+                check: (Resource?) -> Unit,
+                write: suspend (WritableByteChannel) -> Unit,
+            ) = store.put(path, contentType, properties, lockTokens, check, write).also { overwrite(path) }
+
+            override suspend fun move(
+                from: ResourcePath,
+                to: ResourcePath,
+                lockTokens: Set<String>,
+                check: (source: Resource, destination: Resource?) -> Unit,
+            ) = store.move(from, to, lockTokens, check).also { overwrite(to) }
+        }
+        webDavTest(wrap = { ContestedStore(it) }) {
+            val prefer = "Prefer" to "return=representation"
+            val put = send("PUT", "/a", "mine") { headers["Prefer"] = "return=representation" }
+            for (response in listOf(put, transfer("MOVE", "/a", "/b", prefer))) {
+                assertEquals(HttpStatusCode.Created, response.status)
+                assertEquals("", response.bodyAsText())
+                assertNull(response.headers["Preference-Applied"])
+            }
         }
     }
 

@@ -46,8 +46,14 @@ public class ResourceFailure(
     public val cause: StoreException,
 )
 
-/** The result of a copy or move. [created] is false if something was replaced. */
-public class TransferResult(public val created: Boolean, public val failures: List<ResourceFailure>)
+/** The result of a copy or move. */
+public class TransferResult(
+    /** False if something was replaced. */
+    public val created: Boolean,
+    public val failures: List<ResourceFailure>,
+    /** What is now at the destination, or null if the copy or move did not happen. */
+    public val resource: Resource? = null,
+)
 
 public open class StoreException(public val reason: Reason, cause: Throwable? = null) : Exception(reason.name, cause) {
     public enum class Reason {
