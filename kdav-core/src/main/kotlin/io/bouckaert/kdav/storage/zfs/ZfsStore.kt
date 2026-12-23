@@ -246,13 +246,31 @@ public class ZfsStore(
         }
     }
 
-    override suspend fun createCollection(path: ResourcePath, lockTokens: Set<String>): Unit = io {
+    override suspend fun createCollection(
+        path: ResourcePath,
+        properties: Map<QName, Element>,
+        lockTokens: Set<String>,
+    ): Unit = io {
         if (path.isRoot) throw StoreException(Reason.AlreadyExists)
         val target = newMember(path)
         val parent = statExisting(target.parent)
         change(parent) {
             requireToken(parent, lockTokens)
-            Files.createDirectory(target)
+            if (properties.isEmpty()) Files.createDirectory(target) else createWithProperties(target, properties)
+        }
+    }
+
+    /** Renames a hidden directory into place, so that nobody sees it without its properties. */
+    private fun createWithProperties(target: Path, properties: Map<QName, Element>) {
+        // A rename would replace an empty directory.
+        if (Files.exists(target, NOFOLLOW_LINKS)) throw StoreException(Reason.AlreadyExists)
+        val directory = temporarySibling(target)
+        try {
+            Files.createDirectory(directory)
+            writeProperties(directory, properties)
+            Files.move(directory, target, ATOMIC_MOVE)
+        } finally {
+            Files.deleteIfExists(directory)
         }
     }
 

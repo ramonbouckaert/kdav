@@ -28,6 +28,7 @@ import io.ktor.server.response.respondOutputStream
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readBuffer
 import kotlinx.io.readByteArray
+import org.w3c.dom.Element
 import java.time.Duration
 import javax.xml.namespace.QName
 
@@ -42,8 +43,8 @@ private val xmlContentType = ContentType.Application.Xml.withCharset(Charsets.UT
 private val collectionMethods =
     listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK)
 
-/** RFC 4918 section 18. */
-private const val COMPLIANCE_CLASSES = "1, 2, 3"
+/** RFC 4918 section 18 and RFC 5689 section 3.1. */
+private const val COMPLIANCE_CLASSES = "1, 2, 3, extended-mkcol"
 private const val NOT_IN_SCOPE = "lock-token-matches-request-uri"
 private val codedUrl = Regex("<([^<>\\s]+)>")
 private const val MAX_XML_BODY = 1024 * 1024L
@@ -234,10 +235,29 @@ internal class WebDavHandler(private val store: ResourceStore) {
     private suspend fun mkcol(call: ApplicationCall, target: Target) {
         val existing = store.find(target.path)
         if (existing != null) return call.methodNotAllowed(existing)
-        if (!call.receiveChannel().readBuffer(1L).exhausted()) throw DavException(HttpStatusCode.UnsupportedMediaType)
+        val body = call.receiveXml()
+        if (body.isNotEmpty() && !call.hasXmlBody) throw DavException(HttpStatusCode.UnsupportedMediaType)
+        val changes = if (body.isEmpty()) emptyList() else parseMkcol(body)
         call.checkPreconditions(null)
-        store.createCollection(target.path, call.lockTokens)
-        call.respond(HttpStatusCode.Created)
+
+        val refusals = changes.mapNotNull { change -> change.refusalInMkcol()?.let { change.name to it } }.toMap()
+            .ifEmpty { createCollection(call, target, changes) }
+        if (refusals.isEmpty()) return call.respond(HttpStatusCode.Created)
+        call.respondXml(refusals.values.first().status, "mkcol-response") { outcome(changes, refusals) }
+    }
+
+    /** Creates a collection with all of its properties, or returns why they could not be stored. */
+    private suspend fun createCollection(
+        call: ApplicationCall,
+        target: Target,
+        changes: List<PropertyChange>,
+    ): Map<QName, Refusal> = try {
+        val properties = emptyMap<QName, Element>().after(changes) - RESOURCE_TYPE
+        store.createCollection(target.path, properties, call.lockTokens)
+        emptyMap()
+    } catch (e: StoreException) {
+        if (changes.isEmpty() || e.reason.status != HttpStatusCode.InsufficientStorage) throw e
+        changes.associate { it.name to Refusal(e.reason.status, e.condition) }
     }
 
     private suspend fun propfind(call: ApplicationCall, target: Target) {
@@ -454,6 +474,15 @@ private fun ApplicationCall.contentLocation(target: Target, resource: Resource) 
         response.header(HttpHeaders.ContentLocation, target.href(target.path, true))
     }
 }
+
+/** Whether the body is declared to be XML. One that is not declared to be anything gets the benefit of the doubt. */
+private val ApplicationCall.hasXmlBody: Boolean
+    get() {
+        val header = request.headers[HttpHeaders.ContentType] ?: return true
+        val type = runCatching { ContentType.parse(header) }.getOrNull() ?: return false
+        return type.match(ContentType.Application.Xml) || type.match(ContentType.Text.Xml) ||
+            type.contentSubtype.endsWith("+xml", ignoreCase = true)
+    }
 
 private suspend fun ApplicationCall.receiveXml(): ByteArray {
     val body = receiveChannel().readBuffer(MAX_XML_BODY + 1).readByteArray()

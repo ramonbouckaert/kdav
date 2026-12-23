@@ -21,21 +21,40 @@ internal fun parseProppatch(body: ByteArray): List<PropertyChange> {
     val root = parseXml(body)
     if (root.qName != dav("propertyupdate")) throw DavException(HttpStatusCode.BadRequest)
     val changes = root.childElements.flatMap { instruction ->
-        val properties = instruction.childElements.filter { it.qName == dav("prop") }.flatMap { it.childElements }
         when (instruction.qName) {
-            dav("set") -> properties.map { PropertyChange(it.qName, it.detached()) }
-            dav("remove") -> properties.map { PropertyChange(it.qName, null) }
+            dav("set") -> instruction.properties().map { PropertyChange(it.qName, it.detached()) }
+            dav("remove") -> instruction.properties().map { PropertyChange(it.qName, null) }
             else -> emptyList()
         }
     }
     return changes.ifEmpty { throw DavException(HttpStatusCode.BadRequest) }
 }
 
+/** The properties to set in the body of an extended MKCOL (RFC 5689), in document order. */
+internal fun parseMkcol(body: ByteArray): List<PropertyChange> {
+    val root = parseXml(body)
+    // Section 3 reserves other root elements for the future.
+    if (root.qName != dav("mkcol")) throw DavException(HttpStatusCode.UnsupportedMediaType)
+    return root.childElements.filter { it.qName == dav("set") }
+        .flatMap { it.properties() }
+        .map { PropertyChange(it.qName, it.detached()) }
+}
+
+private fun Element.properties(): List<Element> =
+    childElements.filter { it.qName == dav("prop") }.flatMap { it.childElements }
+
 internal fun PropertyChange.refusal(): Refusal? = when {
     name in protectedProperties -> Refusal(HttpStatusCode.Forbidden, "cannot-modify-protected-property")
     name == CONTENT_LANGUAGE && value != null && !isContentLanguage(value.textContent.trim()) ->
         Refusal(HttpStatusCode.Conflict)
     else -> null
+}
+
+/** Like [refusal], for a new collection. Its type can be set, but only to that of a plain collection. */
+internal fun PropertyChange.refusalInMkcol(): Refusal? {
+    if (name != RESOURCE_TYPE) return refusal()
+    val types = value?.childElements.orEmpty().map { it.qName }.toSet()
+    return if (types == setOf(dav("collection"))) null else Refusal(HttpStatusCode.Forbidden, "valid-resourcetype")
 }
 
 /** These properties after [changes] are made in order. */

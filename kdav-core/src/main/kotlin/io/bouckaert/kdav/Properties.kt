@@ -15,6 +15,7 @@ import javax.xml.namespace.QName
 internal class LocatedResource(val target: Target, val path: ResourcePath, val resource: Resource)
 
 internal val CONTENT_LANGUAGE = dav("getcontentlanguage")
+internal val RESOURCE_TYPE = dav("resourcetype")
 
 /** The media type sent by GET, which `getcontenttype` must agree with. */
 internal val LocatedResource.contentType: ContentType
@@ -29,7 +30,7 @@ private typealias Write = XmlWriter.() -> Unit
 
 /** Properties whose content the server works out. The result is null where one is not defined on the resource. */
 private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
-    dav("resourcetype") to { { if (it.resource.isCollection) element(dav("collection")) } },
+    RESOURCE_TYPE to { { if (it.resource.isCollection) element(dav("collection")) } },
     dav("creationdate") to { content(it.resource.created.truncatedTo(ChronoUnit.SECONDS).toString()) },
     dav("getlastmodified") to { content(it.resource.lastModified) },
     dav("getetag") to { content(it.resource.etag) },

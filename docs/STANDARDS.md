@@ -10,7 +10,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 |---|---|---|---|
 | 1 | [RFC 4918](#rfc-4918-webdav) WebDAV (base) | Standards | 🟡 |
 | 2 | [RFC 4331](#rfc-4331-quota) Quota | Standards | ✅ |
-| 3 | [RFC 5689](#rfc-5689-extended-mkcol) Extended MKCOL | Standards | ⬜ |
+| 3 | [RFC 5689](#rfc-5689-extended-mkcol) Extended MKCOL | Standards | ✅ |
 | 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | ⬜ |
 | 5 | [RFC 5995](#rfc-5995-post-to-add-members) POST to add members | Standards | ⬜ |
 | 6 | [RFC 5397](#rfc-5397-current-user-principal) Current user principal | Standards | ⬜ |
@@ -58,8 +58,8 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 
 `DAV: extended-mkcol`
 
-- [ ] MKCOL with an XML body, atomic
-- [ ] `mkcol-response` and `valid-resourcetype` errors
+- [x] MKCOL with an XML body, atomic
+- [x] `mkcol-response` and `valid-resourcetype` errors
 
 ## RFC 8144: Prefer
 

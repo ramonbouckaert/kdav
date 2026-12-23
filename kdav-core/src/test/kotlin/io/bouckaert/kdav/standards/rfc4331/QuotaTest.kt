@@ -45,7 +45,11 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         update: (Resource) -> Map<QName, Element>,
     ) = throw StoreException(reason)
 
-    override suspend fun createCollection(path: ResourcePath, lockTokens: Set<String>) = throw StoreException(reason)
+    override suspend fun createCollection(
+        path: ResourcePath,
+        properties: Map<QName, Element>,
+        lockTokens: Set<String>,
+    ) = throw StoreException(reason)
 
     /** Reports that a member did not fit. */
     override suspend fun copy(

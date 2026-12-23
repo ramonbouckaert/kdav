@@ -118,7 +118,12 @@ public interface ResourceStore {
         update: (Resource) -> Map<QName, Element>,
     )
 
-    public suspend fun createCollection(path: ResourcePath, lockTokens: Set<String> = emptySet())
+    /** Creates a collection with all of its [properties], or not at all. */
+    public suspend fun createCollection(
+        path: ResourcePath,
+        properties: Map<QName, Element> = emptyMap(),
+        lockTokens: Set<String> = emptySet(),
+    )
 
     /** Deletes a resource and everything in it, returning what could not be deleted. */
     public suspend fun delete(

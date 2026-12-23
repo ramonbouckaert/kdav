@@ -90,7 +90,10 @@ MOVE is a single rename. Two things follow from that:
 A file replaces a file atomically. If either is a collection, the destination is deleted first, as
 RFC 4918 §9.9.3 requires, after checking that the rename is likely to work.
 
-If kdav is killed during a PUT or COPY, a hidden `.kdav-upload-*` file or directory can be left
+MKCOL with properties (RFC 5689) also builds the directory under a hidden name and renames it, so it
+never appears without its properties.
+
+If kdav is killed during a PUT, COPY or extended MKCOL, a hidden `.kdav-upload-*` file or directory can be left
 behind. Nothing removes these yet.
 
 ### Quota

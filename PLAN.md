@@ -69,6 +69,8 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   [docs/ZFS.md](docs/ZFS.md#dead-properties).
 - **A resource's locks can total 16K; more is refused with 507.** That is about 50 shared locks. The
   reason is the same.
+- **Extended MKCOL creates only plain collections.** Any other `resourcetype` gets `valid-resourcetype`,
+  as RFC 5689 §3.3 requires, because kdav has no special kinds of collection yet.
 - **Quota properties are on collections only**, and give the same figures as `df`. RFC 4331 §2 to §4
   allow this. What the figures leave out is listed in [docs/ZFS.md](docs/ZFS.md#quota).
 - **Locks last an hour by default and at most 7 days.** RFC 4918 §6.6 leaves the timeout to the server.
