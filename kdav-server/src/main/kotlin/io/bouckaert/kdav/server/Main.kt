@@ -8,8 +8,11 @@ import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.zfs.ZfsStore
 import io.bouckaert.kdav.webDav
+import io.ktor.server.application.createApplicationPlugin
+import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
@@ -58,7 +61,22 @@ internal fun server(
     port: Int,
     isSecure: Boolean = false,
 ) = embeddedServer(Netty, port = port, host = host) {
+    install(fullUrls)
     routing { if (authentication == null) webDav(store, isSecure = isSecure) else webDav(store, authentication) }
+}
+
+private val serverPart = Regex("^https?://[^/?]*", RegexOption.IGNORE_CASE)
+
+/**
+ * Lets clients put a whole URL in the request line, as they do for a proxy (RFC 9112 section 3.2.2). Ktor would take
+ * that for a path.
+ */
+private val fullUrls = createApplicationPlugin("FullUrls") {
+    onCall { call ->
+        val uri = call.request.local.uri
+        val path = uri.replace(serverPart, "")
+        if (path != uri) call.mutableOriginConnectionPoint.uri = if (path.startsWith('/')) path else "/$path"
+    }
 }
 
 /** Asks for a password and prints what `config.json` needs to check it. */

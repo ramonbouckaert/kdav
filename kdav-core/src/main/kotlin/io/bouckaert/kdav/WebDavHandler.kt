@@ -719,9 +719,16 @@ internal fun StoreException.href(target: Target): String? = when (this) {
     else -> null
 }
 
-/** The host and port that the client used. HTTP/2 has no Host header. */
+private val fullUrl = Regex("^https?://([^/?]*)", RegexOption.IGNORE_CASE)
+
+/**
+ * The host and port that the client used. If there is a whole URL in the request line, that counts and the Host header
+ * does not (RFC 9112 section 3.2.2). HTTP/2 has no Host header.
+ */
 private val ApplicationCall.host: String
-    get() = request.headers[HttpHeaders.Host] ?: request.origin.run { "$serverHost:$serverPort" }
+    get() = fullUrl.find(request.local.uri)?.groupValues?.get(1)
+        ?: request.headers[HttpHeaders.Host]
+        ?: request.origin.run { "$serverHost:$serverPort" }
 
 /**
  * Whether a page on another website sent this. Browsers let any page send a POST to any server, although they
