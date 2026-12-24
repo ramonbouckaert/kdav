@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.storage.zfs
 
 import io.bouckaert.kdav.CONTENT_LANGUAGE
+import io.bouckaert.kdav.User
 import io.bouckaert.kdav.XmlWriter
 import io.bouckaert.kdav.childElements
 import io.bouckaert.kdav.davElement
@@ -21,6 +22,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.SystemUser
 import io.bouckaert.kdav.storage.TransferResult
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -56,28 +58,50 @@ import kotlin.concurrent.write
 
 /**
  * Serves a directory on a ZFS dataset. Collections are directories and other resources are regular
- * files. Symlinks and special files are not served, so nothing outside [root] is reachable.
+ * files. Symlinks and special files are not served, so nothing outside [root] is reachable. To act as other
+ * Linux users, the dispatcher must not use virtual threads.
  */
-public class ZfsStore(
-    root: Path,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val clock: InstantSource = InstantSource.system(),
-) : ResourceStore {
-    private val root: Path = root.toRealPath()
-
+public class ZfsStore private constructor(
+    private val root: Path,
+    private val dispatcher: CoroutineDispatcher,
+    private val clock: InstantSource,
     /** Striped by inode, so all hard links to a file share a lock. */
-    private val mutexes = Array(64) { ReentrantLock() }
-
+    private val mutexes: Array<ReentrantLock>,
     /**
      * Held for reading during any change to a resource, and for writing while WebDAV locks change. Without
      * it, a lock could be granted between a change being allowed and being made.
      */
-    private val changes = ReentrantReadWriteLock()
-
-    init {
+    private val changes: ReentrantReadWriteLock,
+    /** The name of the user that this acts for. */
+    private val user: String?,
+    /** The Linux user to act as, unless that is the one that runs this process. */
+    private val systemUser: SystemUser?,
+) : ResourceStore {
+    public constructor(
+        root: Path,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        clock: InstantSource = InstantSource.system(),
+    ) : this(
+        root.toRealPath(),
+        dispatcher,
+        clock,
+        mutexes = Array(64) { ReentrantLock() },
+        changes = ReentrantReadWriteLock(),
+        user = null,
+        systemUser = null,
+    ) {
         require(Files.isDirectory(this.root)) { "$root is not a directory" }
         val type = Files.getFileStore(this.root).type()
         require(type == "zfs") { "$root is on $type, not ZFS" }
+    }
+
+    override fun actingAs(user: User): ZfsStore {
+        val systemUser = user.systemUser
+        require(systemUser == null || ThreadUser.canBe(systemUser)) {
+            "kdav must be run by root to act as other Linux users"
+        }
+        val other = systemUser?.takeIf { it.id != ThreadUser.process.id }
+        return ZfsStore(root, dispatcher, clock, mutexes, changes, user.name, other)
     }
 
     override suspend fun find(path: ResourcePath): Resource? = io { resolve(path)?.let { resource(it) } }
@@ -112,12 +136,15 @@ public class ZfsStore(
         lockTokens: Set<String>,
         check: (Resource?) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
-    ): PutResult = io {
-        val target = newMember(path)
-        // Checked again when the upload is complete. Checking now saves a pointless upload.
-        requireToken(stat(target) ?: statExisting(target.parent), lockTokens)
+    ): PutResult {
+        val target = io {
+            newMember(path).also {
+                // Checked again when the upload is complete. Checking now saves a pointless upload.
+                requireToken(stat(it) ?: statExisting(it.parent), lockTokens)
+            }
+        }
         val upload = Upload(temporarySibling(target), contentType, properties, lockTokens)
-        receive(upload, write) { commit(upload, target, check) }
+        return receive(upload, write) { commit(upload, target, check) }
     }
 
     override suspend fun addMember(
@@ -128,12 +155,14 @@ public class ZfsStore(
         lockTokens: Set<String>,
         check: (Resource) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
-    ): Member = io {
-        val directory = resolve(collection) ?: throw StoreException(Reason.NotFound)
-        if (!directory.isDirectory) throw StoreException(Reason.ParentNotFound)
-        requireToken(directory, lockTokens)
+    ): Member {
+        val directory = io {
+            val directory = resolve(collection) ?: throw StoreException(Reason.NotFound)
+            if (!directory.isDirectory) throw StoreException(Reason.ParentNotFound)
+            directory.also { requireToken(it, lockTokens) }
+        }
         val upload = Upload(temporaryMember(directory.path), contentType, properties, lockTokens)
-        receive(upload, write) {
+        return receive(upload, write) {
             names.filterNot { isReserved(it) }.firstNotNullOf { name ->
                 val target = directory.path.resolve((collection / name).name)
                 val isTaken = Files.exists(target, NOFOLLOW_LINKS)
@@ -143,20 +172,27 @@ public class ZfsStore(
         }
     }
 
-    /** Runs [commit] when the upload is complete. */
+    /**
+     * Runs [commit] when the upload is complete. [write] can move to another thread while it waits for the
+     * client, so it must not run inside [asUser]. The file is already open by then.
+     */
     private suspend fun <T> receive(
         upload: Upload,
         write: suspend (WritableByteChannel) -> Unit,
         commit: () -> T,
-    ): T = try {
-        FileChannel.open(upload.path, CREATE_NEW, WRITE).use { file ->
-            val buffered = Channels.newOutputStream(file).buffered(WRITE_SIZE)
-            write(Channels.newChannel(buffered))
-            buffered.flush()
+    ): T = withContext(dispatcher) {
+        translate {
+            try {
+                asUser { FileChannel.open(upload.path, CREATE_NEW, WRITE) }.use { file ->
+                    val buffered = Channels.newOutputStream(file).buffered(WRITE_SIZE)
+                    write(Channels.newChannel(buffered))
+                    buffered.flush()
+                }
+                asUser(commit)
+            } finally {
+                asUser { Files.deleteIfExists(upload.path) }
+            }
         }
-        commit()
-    } finally {
-        Files.deleteIfExists(upload.path)
     }
 
     /** An upload, the metadata to record with it, and the lock tokens submitted with it. */
@@ -445,7 +481,7 @@ public class ZfsStore(
         // Copying over a file changes the file, not the collection that it is in.
         if (isMove || !rename.replacesFile) requireToken(rename.parent, lockTokens)
         return (lockedMembers + rename.replaced?.let { locksWithin(it) }.orEmpty())
-            .filter { (_, locks) -> locks.none { it.token in lockTokens } }
+            .filter { (_, locks) -> locks.none { it.isUsable(lockTokens) } }
             .map { (entry, locks) ->
                 ResourceFailure(pathOf(entry), entry.isDirectory, LockedException(locks.first(), isConflict = false))
             }
@@ -467,12 +503,37 @@ public class ZfsStore(
             null -> Files.exists(target, NOFOLLOW_LINKS) // a symlink or special file
             else -> replaced.isSameFile(source) // two hard links to one file, which a rename would leave alone
         }
-        if (isForbidden || !Files.isWritable(source.path.parent)) throw StoreException(Reason.Forbidden)
+        val isStuck = listOfNotNull(source, rename.replaced).any { isStuck(it) }
+        if (isForbidden || isStuck || !isWritable(source.path.parent)) throw StoreException(Reason.Forbidden)
         if (source.device != rename.parent.device) throw StoreException(Reason.DifferentDataset)
-        if (source.isDirectory && (!Files.isWritable(source.path) || containsMount(source.path))) {
+        if (source.isDirectory && (!isWritable(source.path) || containsMount(source.path))) {
             throw StoreException(Reason.Forbidden)
         }
     }
+
+    /** Whether members can be added to [directory]. */
+    private fun isWritable(directory: Path): Boolean {
+        if (systemUser == null) return Files.isWritable(directory)
+        // Java can only ask this about the user that runs the process, so try it.
+        val probe = temporaryMember(directory)
+        return try {
+            Files.createFile(probe)
+            Files.delete(probe)
+            true
+        } catch (_: AccessDeniedException) {
+            false
+        }
+    }
+
+    /** Whether [entry] is in a directory like `/tmp`, where users can move and delete only what is their own. */
+    private fun isStuck(entry: Entry): Boolean {
+        val directory = entry.path.parent
+        val mode = Files.getAttribute(directory, "unix:mode", NOFOLLOW_LINKS) as Int
+        val user = systemUser?.id ?: ownerOf(Path.of("/proc/self/"))
+        return mode and STICKY != 0 && user != 0 && user != ownerOf(directory) && user != ownerOf(entry.path)
+    }
+
+    private fun ownerOf(path: Path) = Files.getAttribute(path, "unix:uid") as Int
 
     /** Whether a dataset is mounted beneath [directory]. A rename would move it only until it is next mounted. */
     private fun containsMount(directory: Path): Boolean =
@@ -612,6 +673,7 @@ public class ZfsStore(
         isExclusive = request.isExclusive,
         isInfinite = request.isInfinite,
         owner = request.owner,
+        creator = user,
         expires = clock.instant() + request.timeout,
         remaining = request.timeout,
     )
@@ -630,6 +692,7 @@ public class ZfsStore(
     private suspend fun updateLock(path: ResourcePath, token: String, update: (Lock) -> Lock?): Boolean = io {
         changes.write {
             val lock = resolve(path)?.let { locksOn(it) }.orEmpty().find { it.token == token }
+            if (lock != null && lock.creator != user) throw StoreException(Reason.Forbidden)
             val root = lock?.let { resolve(it.root) }
             if (root != null) {
                 writeLocks(root.path, directLocks(root).mapNotNull { if (it.token == token) update(it) else it })
@@ -642,10 +705,13 @@ public class ZfsStore(
     private fun requireToken(entry: Entry, tokens: Set<String>) = requireToken(locksOn(entry), tokens)
 
     private fun requireToken(locks: List<Lock>, tokens: Set<String>) {
-        if (locks.isNotEmpty() && locks.none { it.token in tokens }) {
+        if (locks.isNotEmpty() && locks.none { it.isUsable(tokens) }) {
             throw LockedException(locks.first(), isConflict = false)
         }
     }
+
+    /** Only the creator of a lock can use its token (RFC 4918 section 6.4). */
+    private fun Lock.isUsable(tokens: Set<String>) = token in tokens && creator == user
 
     /** Every lock that covers [entry]. */
     private fun locksOn(entry: Entry): List<Lock> = directLocks(entry) + inheritedLocks(entry)
@@ -658,8 +724,8 @@ public class ZfsStore(
             .filter { it.isInfinite }
             .toList()
 
-    /** The members of [directory], at any depth, that have locks of their own. */
-    private fun locksWithin(directory: Entry): List<Pair<Entry, List<Lock>>> {
+    /** The members of [directory], at any depth, that have locks of their own, even if the user cannot see them. */
+    private fun locksWithin(directory: Entry): List<Pair<Entry, List<Lock>>> = asServer {
         val found = mutableListOf<Pair<Entry, List<Lock>>>()
         val pending = ArrayDeque(listOf(directory).filter { it.isDirectory })
         while (pending.isNotEmpty()) {
@@ -674,7 +740,7 @@ public class ZfsStore(
                 if (member.isDirectory) pending += member
             }
         }
-        return found
+        found
     }
 
     /**
@@ -764,7 +830,12 @@ public class ZfsStore(
     private fun attributesOf(entry: Entry): Map<String, ByteArray> = try {
         readAttributes(entry.path)
     } catch (_: FileSystemException) {
-        emptyMap() // unreadable, or just deleted: the resource itself can still be listed
+        // Unreadable, or just deleted. The resource itself can still be listed, but its locks always count.
+        try {
+            asServer { readAttributes(entry.path).filterKeys { it == LOCKS } }
+        } catch (_: FileSystemException) {
+            emptyMap()
+        }
     }
 
     private fun resource(entry: Entry, inheritedLocks: List<Lock> = inheritedLocks(entry)): Resource {
@@ -781,7 +852,7 @@ public class ZfsStore(
             locks = directLocks(entry, attributes) + inheritedLocks,
             // One damaged attribute must not make a whole collection unlistable.
             properties = lazy { runCatching { properties(attributes) }.getOrDefault(emptyMap()) },
-            quota = lazy { if (entry.isDirectory) quota(entry.path) else null },
+            quota = lazy { if (entry.isDirectory) asUser { quota(entry.path) } else null },
         )
     }
 
@@ -879,7 +950,14 @@ public class ZfsStore(
         }
     }
 
-    private suspend fun <T> io(block: suspend () -> T): T = withContext(dispatcher) { translate { block() } }
+    private suspend fun <T> io(block: () -> T): T = withContext(dispatcher) { translate { asUser(block) } }
+
+    /** Runs [block], which must stay on this thread, with the user's own file permissions. */
+    private fun <T> asUser(block: () -> T): T = if (systemUser == null) block() else ThreadUser.run(systemUser, block)
+
+    /** Runs [block] with the file permissions of the server instead. */
+    private fun <T> asServer(block: () -> T): T =
+        if (systemUser == null) block() else ThreadUser.run(ThreadUser.process, block)
 
     private inline fun <T> translate(block: () -> T): T = try {
         block()
@@ -906,6 +984,9 @@ public class ZfsStore(
     private companion object {
         const val UPLOAD_PREFIX = ".kdav-upload-"
         const val SNAPSHOT_DIRECTORY = ".zfs"
+
+        /** The bit in a directory's mode that restricts deletion. */
+        const val STICKY = 0x200
         const val ATTRIBUTES = "unix:isDirectory,isRegularFile,dev,ino,size,lastModifiedTime,creationTime"
 
         // Extended attributes, in Linux's "user." namespace. The first two are freedesktop.org conventions.

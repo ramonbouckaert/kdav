@@ -1,5 +1,9 @@
 package io.bouckaert.kdav.server
 
+import io.bouckaert.kdav.Account
+import io.bouckaert.kdav.Authentication
+import io.bouckaert.kdav.PasswordHash
+import io.bouckaert.kdav.User
 import io.bouckaert.kdav.storage.zfs.ZfsStore
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions
@@ -15,31 +19,41 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.readText
 import kotlin.test.fail
 
+private const val USER = "alice"
+private const val PASSWORD = "secret"
 private val name = Regex("""^\s*(\d+\. \w+)""")
 private val outcome = Regex("""\. (pass|FAIL|SKIPPED)\b(.*)""")
 
-/** Runs litmus, an independent WebDAV conformance suite, against a real server. */
+/** Runs litmus, an independent WebDAV conformance suite, against a real server that it has to log in to. */
 class LitmusTest {
     @TestFactory
     fun litmus(): List<DynamicContainer> {
-        val directory = Files.createTempDirectory(Path.of(System.getenv("KDAV_TEST_ROOT") ?: "/kdavtest"), "litmus-")
-        val server = server(ZfsStore(directory), "127.0.0.1", port = 0).start()
+        val directory = Files.createTempDirectory(testRoot, "litmus-")
+        val account = Account(User(USER), PasswordHash.of(USER, PASSWORD))
+        val server = server(ZfsStore(directory), Authentication(listOf(account)), "127.0.0.1", port = 0).start()
         try {
             val port = runBlocking { server.engine.resolvedConnectors().single().port }
-            return listOf("basic", "copymove", "props", "locks", "http").map { suite ->
-                dynamicContainer(suite, results(run(suite, "http://127.0.0.1:$port/")))
-            }
+            return suites("http://127.0.0.1:$port/")
         } finally {
             server.stop(gracePeriodMillis = 0, timeoutMillis = 0)
             directory.toFile().deleteRecursively()
         }
     }
 
+    @TestFactory
+    fun `litmus as another Linux user`(): List<DynamicContainer> =
+        LinuxServer(LinuxServer.user(USER, PASSWORD, "daemon")).use { server ->
+            suites(server.url).also { server.send("DELETE", "/litmus/", USER, PASSWORD) }
+        }
+
+    private fun suites(url: String): List<DynamicContainer> =
+        listOf("basic", "copymove", "props", "locks", "http").map { dynamicContainer(it, results(run(it, url))) }
+
     private fun run(suite: String, url: String): String {
         val work = Files.createTempDirectory("litmus-") // litmus leaves its logs in the current directory
         try {
             val output = work.resolve("output")
-            val process = ProcessBuilder("litmus", url)
+            val process = ProcessBuilder("litmus", url, USER, PASSWORD)
                 .apply { environment()["TESTS"] = suite }
                 .directory(work.toFile())
                 .redirectErrorStream(true)

@@ -54,31 +54,15 @@ private val codedUrl = Regex("<([^<>\\s]+)>")
 private const val MAX_XML_BODY = 1024 * 1024L
 private const val MAX_DISCARDED_BODY = 1024 * 1024L
 
-internal class WebDavHandler(private val store: ResourceStore) {
-    /** Methods with a working implementation. */
-    private val methods: Map<HttpMethod, suspend (ApplicationCall, Target) -> Unit> = mapOf(
-        HttpMethod.Options to ::options,
-        HttpMethod.Get to ::get,
-        HttpMethod.Head to ::get,
-        HttpMethod.Put to ::put,
-        HttpMethod.Post to ::post,
-        HttpMethod.Delete to ::delete,
-        MKCOL to ::mkcol,
-        PROPFIND to ::propfind,
-        PROPPATCH to ::proppatch,
-        COPY to ::copy,
-        MOVE to ::move,
-        LOCK to ::lock,
-        UNLOCK to ::unlock,
-    )
-
+/** Answers requests from one [user], if it is known who they are. */
+internal class WebDavHandler(private val store: ResourceStore, private val user: User?) {
     suspend fun handle(call: ApplicationCall) {
         val method = methods[call.request.httpMethod] ?: return call.respond(HttpStatusCode.NotImplemented)
         try {
             val target = target(call)
             try {
                 checkIfHeader(call, target)
-                method(call, target)
+                method(this, call, target)
             } catch (e: StoreException) {
                 throw DavException(e.reason.status, e.condition, e.href(target))
             } catch (e: ConditionFailedException) {
@@ -89,6 +73,13 @@ internal class WebDavHandler(private val store: ResourceStore) {
             call.respondError(e)
         }
     }
+
+    /** Applies the restrictions on the user, following RFC 3744 appendix B. The store applies file permissions. */
+    private fun require(vararg privileges: Privilege) {
+        if (privileges.any { it.isDenied }) throw DavException(HttpStatusCode.Forbidden)
+    }
+
+    private val Privilege.isDenied: Boolean get() = user != null && this in user.denied
 
     private fun target(call: ApplicationCall): Target {
         val segments = call.parameters.getAll(RESOURCE_PARAMETER).orEmpty().filter { it.isNotEmpty() }
@@ -124,12 +115,14 @@ internal class WebDavHandler(private val store: ResourceStore) {
             ?: throw DavException(HttpStatusCode.NotFound)
 
     private suspend fun options(call: ApplicationCall, target: Target) {
+        require(Privilege.Read)
         call.response.header(HttpHeaders.DAV, COMPLIANCE_CLASSES)
         call.allow(store.find(target.path))
         call.respond(HttpStatusCode.OK)
     }
 
     private suspend fun get(call: ApplicationCall, target: Target) {
+        require(Privilege.Read)
         val resource = find(target)
         if (resource.isCollection) return call.methodNotAllowed(resource)
 
@@ -152,7 +145,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
         status: HttpStatusCode,
         expected: Resource? = null,
     ): Boolean {
-        if (!call.preferences.wantsRepresentation) return false
+        if (!call.preferences.wantsRepresentation || Privilege.Read.isDenied) return false
         // Many clients read nothing until they have sent everything. Sending them a large file before then would
         // leave both sides waiting, so a long upload that has been refused gets only the status.
         if (call.request.receiveChannel().discard(MAX_DISCARDED_BODY + 1) > MAX_DISCARDED_BODY) return false
@@ -178,7 +171,10 @@ internal class WebDavHandler(private val store: ResourceStore) {
         if (target.hasTrailingSlash) throw DavException(HttpStatusCode.Conflict)
 
         // Checked again when the upload is complete. Checking now saves a pointless upload.
-        val check = { resource: Resource? -> call.checkPreconditions(resource) }
+        val check = { resource: Resource? ->
+            require(if (resource == null) Privilege.Bind else Privilege.WriteContent)
+            call.checkPreconditions(resource)
+        }
         check(existing)
         val result = store.put(
             target.path,
@@ -196,6 +192,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
     /** Adds a member to a collection, under a name that kdav chooses (RFC 5995). */
     private suspend fun post(call: ApplicationCall, target: Target) {
         if (call.isFromAnotherSite) throw DavException(HttpStatusCode.Forbidden)
+        require(Privilege.Bind)
         val metadata = call.uploadMetadata()
         val collection = find(target)
         if (!collection.isCollection) return call.methodNotAllowed(collection)
@@ -217,6 +214,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
     }
 
     private suspend fun delete(call: ApplicationCall, target: Target) {
+        require(Privilege.Unbind)
         val depth = call.request.headers[HttpHeaders.Depth]
         if (find(target).isCollection && depth != null && !depth.equals("infinity", ignoreCase = true)) {
             throw DavException(HttpStatusCode.BadRequest)
@@ -226,17 +224,25 @@ internal class WebDavHandler(private val store: ResourceStore) {
     }
 
     private suspend fun copy(call: ApplicationCall, target: Target) {
+        require(Privilege.Read)
         val recurse = when (call.request.headers[HttpHeaders.Depth]?.lowercase()) {
             null, "infinity" -> true
             "0" -> false
             else -> if (find(target).isCollection) throw DavException(HttpStatusCode.BadRequest) else true
         }
         transfer(call, target) { destination, check ->
-            store.copy(target.path, destination, recurse, call.lockTokens, check)
+            store.copy(target.path, destination, recurse, call.lockTokens) { source, replaced ->
+                if (replaced != null) require(Privilege.WriteContent, Privilege.WriteProperties)
+                // Members of a collection are replaced one by one.
+                if (replaced?.isCollection != false || source.isCollection) require(Privilege.Bind)
+                if (replaced != null && (replaced.isCollection || source.isCollection)) require(Privilege.Unbind)
+                check(source, replaced)
+            }
         }
     }
 
     private suspend fun move(call: ApplicationCall, target: Target) {
+        require(Privilege.Unbind, Privilege.Bind)
         val depth = call.request.headers[HttpHeaders.Depth]
         if (depth != null && !depth.equals("infinity", ignoreCase = true) && find(target).isCollection) {
             throw DavException(HttpStatusCode.BadRequest)
@@ -275,6 +281,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
     }
 
     private suspend fun mkcol(call: ApplicationCall, target: Target) {
+        require(Privilege.Bind)
         val existing = store.find(target.path)
         if (existing != null) return call.methodNotAllowed(existing)
         val body = call.receiveXml()
@@ -306,6 +313,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
     }
 
     private suspend fun propfind(call: ApplicationCall, target: Target) {
+        require(Privilege.Read)
         // For caches, whether or not there are any preferences (RFC 7240 section 2).
         call.response.header(HttpHeaders.Vary, PREFER)
         val depth = call.propfindDepth()
@@ -329,6 +337,7 @@ internal class WebDavHandler(private val store: ResourceStore) {
     }
 
     private suspend fun proppatch(call: ApplicationCall, target: Target) {
+        require(Privilege.WriteProperties)
         val changes = parseProppatch(call.receiveXml())
         val resource = find(target)
         call.checkPreconditions(resource)
@@ -376,7 +385,10 @@ internal class WebDavHandler(private val store: ResourceStore) {
             throw DavException(HttpStatusCode.Conflict)
         }
         val result = try {
-            store.lock(target.path, request, call.lockTokens) { call.checkPreconditions(it) }
+            store.lock(target.path, request, call.lockTokens) {
+                require(if (it == null) Privilege.Bind else Privilege.WriteContent)
+                call.checkPreconditions(it)
+            }
         } catch (e: LockedException) {
             val isMember = e.lock.root != target.path && e.lock.root.isWithin(target.path)
             if (!e.isConflict || !isMember) throw e
@@ -430,6 +442,25 @@ internal class WebDavHandler(private val store: ResourceStore) {
         store.members(path)
     } catch (_: StoreException) {
         emptyList() // unreadable, or deleted since it was listed
+    }
+
+    private companion object {
+        /** Methods with a working implementation. */
+        val methods: Map<HttpMethod, suspend WebDavHandler.(ApplicationCall, Target) -> Unit> = mapOf(
+            HttpMethod.Options to WebDavHandler::options,
+            HttpMethod.Get to WebDavHandler::get,
+            HttpMethod.Head to WebDavHandler::get,
+            HttpMethod.Put to WebDavHandler::put,
+            HttpMethod.Post to WebDavHandler::post,
+            HttpMethod.Delete to WebDavHandler::delete,
+            MKCOL to WebDavHandler::mkcol,
+            PROPFIND to WebDavHandler::propfind,
+            PROPPATCH to WebDavHandler::proppatch,
+            COPY to WebDavHandler::copy,
+            MOVE to WebDavHandler::move,
+            LOCK to WebDavHandler::lock,
+            UNLOCK to WebDavHandler::unlock,
+        )
     }
 }
 

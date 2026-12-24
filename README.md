@@ -3,19 +3,82 @@
 A WebDAV server for the JVM, written in Kotlin and backed by ZFS.
 
 - `kdav-core`: the protocol, embeddable in any Ktor application with `routing { webDav(store) }`
-- `kdav-server`: a runnable server configured with `KDAV_ROOT` (the directory to serve,
-  on ZFS), `KDAV_HOST` (default `127.0.0.1`) and `KDAV_PORT` (default `8080`)
+- `kdav-server`: a runnable server, configured with a [`config.json`](#configuration) file
 
 An application that embeds `kdav-core` should run with `--enable-native-access=ALL-UNNAMED`. Without it,
-Java prints a warning, and may in future refuse. kdav would then recognise a full disk or an exceeded
-quota only if the system's messages are in English.
+Java prints a warning, and may in future refuse. kdav would then be unable to act as other Linux users, and
+would recognise a full disk or an exceeded quota only if the system's messages are in English.
 
 It needs Java 27. The tests also need two small ZFS datasets and the litmus WebDAV test suite (see
 [CLAUDE.md](CLAUDE.md)).
 
 ```
 ./gradlew build
-KDAV_ROOT=/kdavtest ./gradlew :kdav-server:run
+./gradlew :kdav-server:installDist
+kdav-server/build/install/kdav-server/bin/kdav-server config.json
+```
+
+## Configuration
+
+`kdav-server` reads the file given as its argument, or `config.json` in the current directory:
+
+```json
+{
+  "root": "/tank/files",
+  "host": "127.0.0.1",
+  "port": 8080,
+  "behindHttpsProxy": true,
+  "users": [
+    {
+      "name": "alice",
+      "linuxUser": "alice",
+      "authentication": ["digest", "basic"],
+      "password": {
+        "SHA-256": "(from kdav-server password alice)",
+        "MD5": "(from kdav-server password alice)"
+      }
+    },
+    {
+      "name": "alice-phone",
+      "linuxUser": "alice",
+      "password": { "SHA-256": "(from kdav-server password alice-phone)" },
+      "deny": ["write"]
+    }
+  ]
+}
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `root` | | The directory to serve, on ZFS |
+| `host` | `127.0.0.1` | The address to listen on |
+| `port` | `8080` | |
+| `behindHttpsProxy` | `false` | Say `true` only if clients can reach kdav in no other way than through a proxy that uses HTTPS |
+| `users` | none | Without any, nobody has to log in, and kdav listens only on its own computer |
+
+Each user has:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `name` | | What they log in with |
+| `linuxUser` | | The Linux user whose file permissions they have, and who will own the files they create |
+| `password` | | Run `kdav-server password <name>` to make this. Leave out `MD5` to refuse older clients that support nothing better |
+| `authentication` | `["digest"]` | How they can log in: `digest`, `basic` or both. `basic` sends the password itself, so it needs `behindHttpsProxy` |
+| `deny` | `[]` | What they may not do, even if their Linux user can: `read`, `write`, or a part of `write`, which is `write-content`, `write-properties`, `bind` (add to a directory) or `unbind` (remove from one) |
+
+The password hashes are enough to log in with, so kdav insists that other Linux users cannot read the file.
+kdav reads it, and looks up the Linux users and their groups, only when it starts.
+
+### Acting as Linux users
+
+kdav must be started by root to act as other Linux users. Otherwise `linuxUser` can only be the one that runs
+it. Root needs only three of its powers for this, so a systemd service can take away the rest:
+
+```ini
+[Service]
+ExecStart=/opt/kdav-server/bin/kdav-server /etc/kdav/config.json
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_DAC_READ_SEARCH
+NoNewPrivileges=true
 ```
 
 - [PLAN.md](PLAN.md): decisions, deviations from the RFCs, test strategy and order of work

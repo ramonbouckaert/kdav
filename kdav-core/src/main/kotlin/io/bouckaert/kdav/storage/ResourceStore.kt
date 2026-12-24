@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage
 
+import io.bouckaert.kdav.User
 import org.w3c.dom.Element
 import java.io.InputStream
 import java.nio.channels.WritableByteChannel
@@ -95,6 +96,12 @@ public class LockedException(public val lock: Lock, public val isConflict: Boole
  * [LockedException] unless they include a token for it.
  */
 public interface ResourceStore {
+    /**
+     * This store as [user] sees it: with their file permissions, and able to use only their own locks.
+     * Fails if this process may not act as their Linux user.
+     */
+    public fun actingAs(user: User): ResourceStore
+
     public suspend fun find(path: ResourcePath): Resource?
 
     public suspend fun members(path: ResourcePath): List<Member>

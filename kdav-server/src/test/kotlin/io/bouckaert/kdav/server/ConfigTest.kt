@@ -1,0 +1,99 @@
+package io.bouckaert.kdav.server
+
+import io.bouckaert.kdav.LoginMethod
+import io.bouckaert.kdav.PasswordHash
+import io.bouckaert.kdav.Privilege
+import io.bouckaert.kdav.storage.SystemUser
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import kotlin.io.path.createDirectory
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+
+class ConfigTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private val self = System.getProperty("user.name")
+    private val hash = PasswordHash.of("alice", "secret")
+    private val password = """"password": { "SHA-256": "${hash.sha256}" }"""
+
+    private fun read(content: String, permissions: String = "rw-r-----"): Config {
+        val root = directory.resolve("root")
+        if (!Files.exists(root)) root.createDirectory()
+        val file = directory.resolve("config.json")
+        file.writeText(content.replace("ROOT", "$root"))
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString(permissions))
+        return Config.read(file)
+    }
+
+    private fun users(vararg users: String, more: String = "") =
+        """{ "root": "ROOT", "users": [${users.joinToString()}] $more }"""
+
+    @Test
+    fun `only the root is needed`() {
+        val config = read("""{ "root": "ROOT" }""", "rw-r--r--")
+        assertEquals("127.0.0.1" to 8080, config.host to config.port)
+        assertEquals(emptyList(), config.accounts())
+    }
+
+    @Test
+    fun `a user has a Linux user, authentication methods and restrictions`() {
+        val more = """, "authentication": ["basic", "digest"], "deny": ["write", "read"]"""
+        val content = users(
+            """{ "name": "alice", "linuxUser": "$self", $password }""",
+            """{ "name": "bob", "linuxUser": "root", $password $more }""",
+            more = """, "behindHttpsProxy": true""",
+        )
+        val (alice, bob) = read(content).accounts()
+        assertEquals("alice", alice.user.name)
+        assertEquals(SystemUser.find(self).id, alice.user.systemUser!!.id)
+        assertEquals(setOf(LoginMethod.Digest), alice.methods)
+        assertEquals(emptySet(), alice.user.denied)
+        assertEquals(hash.sha256, alice.password.sha256)
+        assertEquals(0, bob.user.systemUser!!.id)
+        assertEquals(LoginMethod.entries.toSet(), bob.methods)
+        assertEquals(Privilege.entries.toSet(), bob.user.denied)
+    }
+
+    @Test
+    fun `mistakes are explained`() {
+        fun user(name: String = "alice", linuxUser: String = self, more: String = "") =
+            """{ "name": "$name", "linuxUser": "$linuxUser", $password $more }"""
+
+        val mistakes = mapOf(
+            "" to "is not valid",
+            "{}" to "root",
+            """{ "root": "ROOT", "prot": 80 }""" to "prot",
+            """{ "root": "/nonexistent" }""" to "/nonexistent",
+            """{ "root": "ROOT/.." }""" to "must not be inside",
+            """{ "root": "ROOT", "host": "0.0.0.0" }""" to "Without \"users\"",
+            users(user(), user()) to "two users called alice",
+            users(user(name = "a:b")) to "a:b",
+            users(user(more = """, "nme": 1""")) to "nme",
+            users(user(linuxUser = "no-such-user")) to "no Linux user called no-such-user",
+            users(user(more = """, "deny": ["everything"]""")) to "everything",
+            users(user(more = """, "authentication": []""")) to "\"authentication\" is empty",
+            users(user(more = """, "authentication": ["basic"]""")) to "HTTPS",
+            users("""{ "name": "a", "linuxUser": "$self", "password": { "SHA-256": "secret" } }""") to "64 characters",
+        )
+        for ((content, explanation) in mistakes) {
+            val e = assertFailsWith<ConfigException>(content) { read(content).accounts() }
+            assertContains(e.message!!, explanation)
+            assertFalse(hash.sha256.take(8) in e.message!!, "It shows the password: ${e.message}")
+        }
+    }
+
+    @Test
+    fun `passwords must be kept private`() {
+        val content = users("""{ "name": "alice", "linuxUser": "$self", $password }""")
+        val e = assertFailsWith<ConfigException> { read(content, "rw-r--r--") }
+        assertContains(e.message!!, "chmod")
+    }
+}

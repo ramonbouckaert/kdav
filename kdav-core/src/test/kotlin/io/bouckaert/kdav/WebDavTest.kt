@@ -1,5 +1,10 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.Privilege.Bind
+import io.bouckaert.kdav.Privilege.Read
+import io.bouckaert.kdav.Privilege.Unbind
+import io.bouckaert.kdav.Privilege.WriteContent
+import io.bouckaert.kdav.Privilege.WriteProperties
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
@@ -252,6 +257,59 @@ class WebDavTest {
         // Its own page, perhaps through a proxy that handles HTTPS.
         for (origin in listOf("http://dav.example.com", "https://dav.example.com", "https://DAV.example.com:443")) {
             assertEquals(201, status("POST", "/", host, "Origin" to origin, body = "x"), origin)
+        }
+    }
+
+    @Test
+    fun `a user cannot do what is denied to them`() {
+        val setup = mapOf("/a" to "PUT", "/b" to "PUT", "/c" to "MKCOL", "/d" to "MKCOL")
+        val patch = "<propertyupdate xmlns='DAV:'><set><prop><x/></prop></set></propertyupdate>"
+        val isDenied: Map<String, Pair<Set<Privilege>, suspend WebDavTestScope.() -> Int>> = mapOf(
+            "OPTIONS" to (setOf(Read) to { status("OPTIONS", "/a") }),
+            "GET" to (setOf(Read) to { status("GET", "/a") }),
+            "PROPFIND" to (setOf(Read) to { status("PROPFIND", "/") }),
+            "PUT over a file" to (setOf(WriteContent) to { status("PUT", "/a", body = "new") }),
+            "PUT" to (setOf(Bind) to { status("PUT", "/new", body = "new") }),
+            "POST" to (setOf(Bind) to { status("POST", "/", body = "new") }),
+            "MKCOL" to (setOf(Bind) to { status("MKCOL", "/new") }),
+            "DELETE" to (setOf(Unbind) to { status("DELETE", "/a") }),
+            "PROPPATCH" to (setOf(WriteProperties) to { status("PROPPATCH", "/a", body = patch) }),
+            "LOCK of a file" to (setOf(WriteContent) to { status("LOCK", "/a", body = lockInfo()) }),
+            "LOCK" to (setOf(Bind) to { status("LOCK", "/new", body = lockInfo()) }),
+            "COPY" to (setOf(Read, Bind) to { transfer("COPY", "/a", "/new").status.value }),
+            "COPY over a file" to
+                (setOf(Read, WriteContent, WriteProperties) to { transfer("COPY", "/a", "/b").status.value }),
+            "COPY over a collection" to (Privilege.entries.toSet() to { transfer("COPY", "/c", "/d").status.value }),
+            "MOVE" to (setOf(Bind, Unbind) to { transfer("MOVE", "/a", "/new").status.value }),
+            "MOVE over a file" to (setOf(Bind, Unbind) to { transfer("MOVE", "/a", "/b").status.value }),
+        )
+        for (denied in Privilege.entries) for ((name, request) in isDenied) {
+            var restricted = emptySet<Privilege>()
+            webDavTest(user = { User("a", denied = restricted) }) {
+                for ((path, method) in setup) send(method, path, if (method == "PUT") "old" else null)
+                restricted = setOf(denied)
+                val (needed, send) = request
+                val status = send()
+                assertEquals(denied in needed, status == 403, "$name without $denied got $status")
+                if (status != 403) return@webDavTest
+                restricted = emptySet()
+                assertEquals(setup.keys + "/", propfind("/", "1").hrefs.map { it.trimEnd('/').ifEmpty { "/" } }.toSet())
+                assertEquals(listOf("old", "old"), listOf(text("/a"), text("/b")))
+            }
+        }
+    }
+
+    @Test
+    fun `a user who cannot read is not sent content in other responses`() {
+        webDavTest(user = { User("a", denied = setOf(Read)) }) {
+            for (etag in listOf("*", "\"other\"")) {
+                directory.resolve("a").writeText("secret")
+                val response = send("PUT", "/a", "x") {
+                    headers["If-Match"] = etag
+                    headers["Prefer"] = "return=representation"
+                }
+                assertEquals("", response.bodyAsText())
+            }
         }
     }
 

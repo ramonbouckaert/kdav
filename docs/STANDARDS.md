@@ -8,7 +8,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 
 | Order | Standard | Track | Status |
 |---|---|---|---|
-| 1 | [RFC 4918](#rfc-4918-webdav) WebDAV (base) | Standards | 🟡 |
+| 1 | [RFC 4918](#rfc-4918-webdav) WebDAV (base) | Standards | ✅ |
 | 2 | [RFC 4331](#rfc-4331-quota) Quota | Standards | ✅ |
 | 3 | [RFC 5689](#rfc-5689-extended-mkcol) Extended MKCOL | Standards | ✅ |
 | 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | 🟡 |
@@ -47,7 +47,8 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 - [x] `If` header, with ETags and lock tokens
 - [x] LOCK and UNLOCK: exclusive, shared, Depth infinity, refresh, `Timeout`, unmapped URLs
 - [x] `lockdiscovery` and `supportedlock`
-- [ ] Only the creator of a lock can use it (§6.4), which needs authentication
+- [x] Only the creator of a lock can use it (§6.4)
+- [x] Digest authentication, and Basic only over a secure connection (§20.1)
 
 ## RFC 4331: Quota
 

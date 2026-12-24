@@ -28,6 +28,7 @@ internal fun lockAttribute(locks: List<Lock>): ByteArray = buildString {
                 element(dav("depth"), if (lock.isInfinite) INFINITY else "0")
                 element(dav("timeout"), lock.expires.toString())
                 lock.owner?.let { copy(it) }
+                lock.creator?.let { element(dav("principal"), it) }
             }
         }
     }
@@ -44,6 +45,7 @@ internal fun parseLockAttribute(content: ByteArray, isCollection: Boolean, now: 
             isExclusive = lock.text("lockscope") == EXCLUSIVE,
             isInfinite = lock.text("depth") == INFINITY,
             owner = lock.child(dav("owner")),
+            creator = lock.child(dav("principal"))?.textContent,
             expires = expires,
             remaining = Duration.between(now, expires),
         )

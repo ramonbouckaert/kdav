@@ -8,7 +8,7 @@ starting work: it holds the decisions, RFC deviations, open questions and order 
 ```
 ./gradlew build                                      # compile and run all tests
 ./gradlew :kdav-core:test --tests '*standards.rfc4918*'   # one RFC
-KDAV_ROOT=/kdavtest ./gradlew :kdav-server:run       # http://127.0.0.1:8080
+./gradlew :kdav-server:run --args=/path/to/config.json    # see README.md
 ```
 
 The build uses Java 27. If `java` is not on the PATH, set `JAVA_HOME` to a JDK that Gradle supports
@@ -47,5 +47,7 @@ Java, Kotlin and Gradle versions depend on each other. Before changing one, chec
 - Storage tests need a writable directory on ZFS: `/kdavtest`, or set `KDAV_TEST_ROOT`. Quota tests need
   a dataset inside it called `quota`, with a small limit:
   `sudo zfs create -o refquota=64M -o recordsize=4K kdavtest/quota && sudo chown $USER /kdavtest/quota`
+- `kdav-server` tests also run the server in a user namespace, where it can act as several Linux users. This
+  needs the `uidmap` package, and a range for the current user in `/etc/subuid` and `/etc/subgid`.
 - In `standards/`, use `@Ignore("D-...: reason")` only for deviations recorded in PLAN.md, never for
   unfinished or failing work.

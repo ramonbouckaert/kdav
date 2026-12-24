@@ -16,7 +16,9 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 | Platform | Linux with stock OpenZFS |
 | Access control (RFC 3744) | The files' own POSIX ACLs (`acltype=posix`) |
 | Versioning (RFC 3253) | History is read from ZFS snapshots, with no extra metadata |
-| Authentication | kdav has its own passwords, separate from system accounts, so Digest (RFC 4918 §20.1) can be supported. Deferred: until then the server listens on localhost only by default |
+| Configuration | `kdav-server` reads a `config.json` file: users, the Linux user each maps to, how they can log in, and what they are denied. [README.md](README.md#configuration) describes it |
+| Authentication | kdav has its own passwords, separate from system accounts, so Digest (RFC 4918 §20.1) can be supported. Basic is allowed only over HTTPS |
+| Users | kdav accesses files as the Linux user of whoever sent the request, so the kernel checks permissions. Root has to start it |
 | Sync (RFC 6578) | Snapshots as sync tokens and `zfs diff` for changes, with a 7-day expiry. |
 
 ## Deviations from the RFCs
@@ -80,6 +82,11 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **POST from a page on another website is refused with 403.** Browsers let any page send a POST to any
   server without asking it first, so a hostile page could otherwise add files. A website on a different
   host cannot use POST even if the application that embeds kdav allows it through CORS.
+- **PUT needs permission to add to the collection, even to replace a file.** The upload is stored next to the
+  file until it is complete.
+- **Password guessing is not slowed down.** Each failed login is logged with the address it came from.
+- **Changing a file's locks or properties needs permission to read it too.** Java opens a file for reading to
+  set its extended attributes.
 - **Extended MKCOL creates only plain collections.** Any other `resourcetype` gets `valid-resourcetype`,
   as RFC 5689 §3.3 requires, because kdav has no special kinds of collection yet.
 - **Quota properties are on collections only**, and give the same figures as `df`. RFC 4331 §2 to §4
@@ -109,9 +116,6 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 |---|---|
 | RFC 3253 | When are version snapshots taken: on every write, or only on request? |
 | RFC 3253 | Which of `version-history`, `update`, `baseline` and `version-controlled-collection` are wanted? |
-| RFC 3744 | Does kdav evaluate ACLs itself, or access files through a helper running as each user? The JVM cannot safely switch user per request |
-| Authentication | RFC 4918 §6.4 lets only the creator of a lock use it. Until there are users to tell apart, anyone who has the token can. The creator must be stored with each lock once authentication exists |
-| Authentication | Where are kdav passwords stored, and how does a kdav account map to the system user that POSIX ACLs refer to? |
 | RFC 5842 §3.1 | `DAV:resource-id` must be unique for all time. A UUID in an extended attribute is duplicated by `cp -a`. Use dataset GUID, inode and generation number instead? |
 | RFC 5842 §3.2 | `DAV:parent-set` is optional, and finding all hard links needs a full scan. Support it? |
 

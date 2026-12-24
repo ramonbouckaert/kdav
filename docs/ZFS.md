@@ -4,7 +4,7 @@ kdav assumes it serves a directory on a ZFS dataset and keeps state in ZFS itsel
 database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.md).
 
 Implemented so far: collections and files, content type, dead properties, locks, replacing file
-contents, copying and moving, and quota.
+contents, copying and moving, quota, and Linux users.
 
 ## Mapping
 
@@ -25,6 +25,20 @@ contents, copying and moving, and quota.
 | COPY | Block cloning through `copy_file_range(2)` | Needs the `block_cloning` pool feature, otherwise a normal copy |
 | Collection order (RFC 3648) | Extended attribute on the directory | The 64K cap limits very large ordered collections |
 | Redirect references (RFC 4437) | Empty file with the target in an extended attribute | Not a symlink: Linux forbids user attributes on those, and targets can be any URL |
+
+### Linux users
+
+Each user of kdav maps to a Linux user. Whenever kdav touches the file system for a request, it first calls
+`setfsuid`, `setfsgid` and `setgroups` for the current thread only, as Samba does, and switches back
+afterwards. The kernel and ZFS then do the rest: they check permissions and POSIX ACLs, set the owner of new
+files, and count them towards that user's quota.
+
+- The user ID for file access is the only one that changes. If the others did too, the Linux user could send
+  signals to kdav.
+- Linux takes away root's power to ignore file permissions while a thread's file access user is not root.
+- A coroutine can continue on a different thread, so nothing that waits may run while switched. An upload is
+  received into a file that is already open.
+- kdav reads locks as root if the user cannot, because a lock counts whether or not the user can see it.
 
 ### Dead properties
 

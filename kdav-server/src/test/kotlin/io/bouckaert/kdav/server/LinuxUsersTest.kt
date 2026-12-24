@@ -1,0 +1,199 @@
+package io.bouckaert.kdav.server
+
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.AfterEach
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import kotlin.io.path.createDirectory
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+
+/** Each user of kdav has the file permissions of their own Linux user, because the kernel checks them. */
+class LinuxUsersTest {
+    private fun send(
+        user: String,
+        method: String,
+        path: String,
+        vararg headers: Pair<String, String>,
+        body: String = "",
+    ) = server.send(method, path, user, "secret", *headers, body = body)
+
+    private fun status(
+        user: String,
+        method: String,
+        path: String,
+        vararg headers: Pair<String, String>,
+        body: String = "",
+    ) = send(user, method, path, *headers, body = body).statusCode()
+
+    /** A directory that belongs to the user running the tests, who is root as far as the server can tell. */
+    private fun directory(name: String, permissions: String): Path = server.directory.resolve(name).createDirectory()
+        .also { Files.setPosixFilePermissions(it, PosixFilePermissions.fromString(permissions)) }
+
+    private fun owner(path: String) = Files.getAttribute(server.directory.resolve(path), "unix:uid") as Int
+
+    private val lockInfo = "<lockinfo xmlns='DAV:'><lockscope><exclusive/></lockscope>" +
+        "<locktype><write/></locktype></lockinfo>"
+
+    @AfterEach
+    fun deleteEverything() {
+        // Only its owner can empty a directory, so the server has to do that.
+        for (user in listOf("alice", "bob")) {
+            for (path in server.directory.listDirectoryEntries()) send(user, "DELETE", "/${path.fileName}")
+        }
+        for (path in server.directory.listDirectoryEntries()) path.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `what a user creates belongs to their Linux user`() {
+        for (user in listOf("alice", "bob")) {
+            assertEquals(201, status(user, "PUT", "/$user-put", body = "x"))
+            assertEquals(201, status(user, "MKCOL", "/$user-mkcol"))
+            assertEquals(201, status(user, "POST", "/", "Slug" to "$user-post", body = "x"))
+            assertEquals(201, status(user, "LOCK", "/$user-lock", body = lockInfo))
+            assertEquals(201, status(user, "COPY", "/$user-put", "Destination" to "/$user-copy"))
+        }
+        val created = listOf("put", "mkcol", "post", "lock", "copy")
+        val (alice, bob) = listOf("alice", "bob").map { user -> created.map { owner("$user-$it") }.toSet().single() }
+        assertNotEquals(alice, bob)
+        assertFalse(owner(".") in setOf(alice, bob))
+    }
+
+    @Test
+    fun `a user cannot read what their Linux user cannot`() {
+        directory("private", "rwx------").resolve("a").writeText("secret")
+        val file = server.directory.resolve("file").apply { writeText("secret") }
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
+        for (path in listOf("/private/a", "/file")) {
+            assertEquals(403, status("alice", "GET", path), path)
+            assertEquals(403, status("alice", "COPY", path, "Destination" to "/copy"), path)
+        }
+        assertEquals(403, status("alice", "PROPFIND", "/private/", "Depth" to "1"))
+        val listing = send("alice", "PROPFIND", "/", "Depth" to "infinity").body()
+        assertContains(listing, "<D:href>/private/</D:href>")
+        assertFalse("/private/a" in listing)
+    }
+
+    @Test
+    fun `a user cannot change what their Linux user cannot`() {
+        assertEquals(201, status("alice", "MKCOL", "/c"))
+        assertEquals(201, status("alice", "PUT", "/c/a", body = "alice"))
+        val patch = "<propertyupdate xmlns='DAV:'><set><prop><x/></prop></set></propertyupdate>"
+        assertEquals("alice", send("bob", "GET", "/c/a").body())
+        assertEquals(403, status("bob", "PUT", "/c/a", body = "bob"))
+        assertEquals(403, status("bob", "PUT", "/c/new", body = "bob"))
+        assertEquals(403, status("bob", "POST", "/c/", body = "bob"))
+        assertEquals(403, status("bob", "MKCOL", "/c/new"))
+        assertEquals(403, status("bob", "DELETE", "/c/a"))
+        assertEquals(403, status("bob", "MOVE", "/c/a", "Destination" to "/a"))
+        assertEquals(403, status("bob", "LOCK", "/c/a", body = lockInfo))
+        assertContains(send("bob", "PROPPATCH", "/c/a", body = patch).body(), "403 Forbidden")
+        assertEquals("alice", server.directory.resolve("c/a").readText())
+        assertEquals(1, server.directory.resolve("c").listDirectoryEntries().size)
+    }
+
+    @Test
+    fun `nothing is deleted for a move that is not allowed`() {
+        assertEquals(201, status("alice", "MKCOL", "/from"))
+        assertEquals(201, status("alice", "MKCOL", "/from/c"))
+        assertEquals(201, status("bob", "MKCOL", "/to"))
+        assertEquals(201, status("bob", "PUT", "/to/a", body = "bob"))
+        assertEquals(403, status("bob", "MOVE", "/from/c/", "Destination" to "/to/"))
+        assertEquals("bob", send("bob", "GET", "/to/a").body())
+        assertEquals(201, status("alice", "MOVE", "/from/c/", "Destination" to "/from/d/"))
+    }
+
+    @Test
+    fun `nothing is deleted for a move that a sticky directory does not allow`() {
+        directory("shared", "rwxrwxrwx")
+        server.chmod("1777", "shared") // like /tmp
+        assertEquals(201, status("alice", "PUT", "/shared/a", body = "alice"))
+        assertEquals(201, status("alice", "MKCOL", "/shared/c"))
+        assertEquals(201, status("alice", "PUT", "/shared/c/a", body = "alice"))
+        server.chmod("777", "shared/c")
+        assertEquals(201, status("bob", "MKCOL", "/to"))
+        assertEquals(201, status("bob", "PUT", "/to/a", body = "bob"))
+        assertEquals(403, status("bob", "MOVE", "/shared/a", "Destination" to "/to/"))
+        assertEquals(403, status("bob", "MOVE", "/to/", "Destination" to "/shared/c/"))
+        assertEquals("bob", send("bob", "GET", "/to/a").body())
+        assertEquals("alice", send("bob", "GET", "/shared/c/a").body())
+        assertEquals(201, status("alice", "MOVE", "/shared/a", "Destination" to "/shared/b"))
+        assertEquals(204, status("alice", "MOVE", "/shared/b", "Destination" to "/shared/c/"))
+    }
+
+    @Test
+    fun `locks count even where a user cannot see them`() {
+        assertEquals(201, status("alice", "MKCOL", "/drop"))
+        server.chmod("733", "drop") // others can add to it, but not read it
+        val lock = send("alice", "LOCK", "/drop/", body = lockInfo)
+        assertEquals(200, lock.statusCode())
+        assertContains(lock.body(), "locktoken")
+        val token = lock.headers().firstValue("Lock-Token").get()
+        assertEquals(423, status("bob", "PUT", "/drop/a", body = "bob"))
+        assertEquals(423, status("bob", "PUT", "/drop/a", "If" to "</drop/> ($token)", body = "bob"))
+        assertEquals(201, status("alice", "PUT", "/drop/a", "If" to "</drop/> ($token)", body = "alice"))
+        assertEquals(204, status("alice", "UNLOCK", "/drop/", "Lock-Token" to token))
+        assertEquals(201, status("bob", "PUT", "/drop/b", body = "bob"))
+    }
+
+    @Test
+    fun `restrictions apply on top of file permissions`() {
+        assertEquals(201, status("alice", "PUT", "/a", body = "x"))
+        assertEquals("x", send("reader", "GET", "/a").body()) // has the same Linux user as alice
+        assertEquals(403, status("reader", "PUT", "/a", body = "y"))
+        assertEquals(403, status("reader", "PUT", "/b", body = "y"))
+        assertEquals(403, status("reader", "DELETE", "/a"))
+    }
+
+    @Test
+    fun `users do not get mixed up when they are busy at the same time`() {
+        directory("private", "rwx------").resolve("a").writeText("secret")
+        val users = mapOf("alice" to "alice-", "bob" to "bob-")
+        Executors.newFixedThreadPool(16).use { pool ->
+            val results = (1..600).map { i ->
+                pool.submit(
+                    Callable {
+                        val user = if (i % 2 == 0) "alice" else "bob"
+                        val path = "/${users[user]}$i"
+                        // Big enough to arrive in pieces, so that the server has to wait for the rest.
+                        val statuses = listOf(
+                            status(user, "PUT", path, body = "$user ".repeat(20_000)),
+                            status(user, "GET", "/private/a"),
+                            status(user, "GET", path),
+                        )
+                        Triple(user, path, statuses)
+                    },
+                )
+            }.map { it.get() }
+            assertEquals(setOf(listOf(201, 403, 200)), results.map { it.third }.toSet())
+            val owners = results.groupBy({ it.first }, { owner(it.second.drop(1)) }).mapValues { it.value.toSet() }
+            assertEquals(1, owners.getValue("alice").size)
+            assertEquals(1, owners.getValue("bob").size)
+            assertNotEquals(owners["alice"], owners["bob"])
+        }
+    }
+
+    companion object {
+        // Every Linux system has these two.
+        private val server by lazy {
+            LinuxServer(
+                LinuxServer.user("alice", "secret", "daemon"),
+                LinuxServer.user("bob", "secret", "bin"),
+                LinuxServer.user("reader", "secret", "daemon", """, "deny": ["write"]"""),
+            )
+        }
+
+        @AfterAll
+        @JvmStatic
+        fun stop() = server.close()
+    }
+}

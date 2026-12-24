@@ -12,6 +12,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.testing.testApplication
 import org.w3c.dom.Element
 import java.nio.file.Files
@@ -180,12 +181,17 @@ fun createTestDirectory(): Path {
 fun webDavTest(
     mount: String = "/",
     wrap: (ResourceStore) -> ResourceStore = { it },
+    user: (ApplicationCall) -> User? = { null },
+    authentication: Authentication? = null,
     test: suspend WebDavTestScope.() -> Unit,
 ) {
     val directory = createTestDirectory()
     try {
         testApplication {
-            routing { webDav(wrap(ZfsStore(directory)), mount) }
+            val store = wrap(ZfsStore(directory))
+            routing {
+                if (authentication == null) webDav(store, mount, user) else webDav(store, authentication, mount)
+            }
             WebDavTestScope(createClient { followRedirects = false; expectSuccess = false }, directory).test()
         }
     } finally {
