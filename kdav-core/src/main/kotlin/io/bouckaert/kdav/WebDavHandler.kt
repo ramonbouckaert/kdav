@@ -64,7 +64,7 @@ private const val COMPLIANCE_CLASSES = "1, 2, 3, extended-mkcol, $BINDINGS, redi
 private const val NOT_IN_SCOPE = "lock-token-matches-request-uri"
 private val readMethods = setOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, PROPFIND)
 private val codedUrl = Regex("<([^<>\\s]+)>")
-private const val MAX_XML_BODY = 1024 * 1024L
+internal const val MAX_XML_BODY = 1024 * 1024L
 private const val MAX_DISCARDED_BODY = 1024 * 1024L
 
 /** Answers requests from one [user], if it is known who they are. With [isSecure], they are using HTTPS. */

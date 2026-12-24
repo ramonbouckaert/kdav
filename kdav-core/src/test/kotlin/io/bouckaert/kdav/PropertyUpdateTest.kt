@@ -1,7 +1,9 @@
 package io.bouckaert.kdav
 
+import io.ktor.http.HttpStatusCode
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -97,6 +99,23 @@ class PropertyUpdateTest {
     fun `a value too long to store is not checked`() {
         assertEquals("language", property("xs:language", "a" + "-a".repeat(16_000)).datatype)
         assertNull(property("xs:language", "a" + "-a".repeat(500_000)).datatype)
+    }
+
+    private fun changes(root: String, namespaces: Int, properties: Int): ByteArray {
+        val declarations = (1..namespaces).joinToString(" ") { "xmlns:n$it='u'" }
+        val content = "<D:set><D:prop>${"<p/>".repeat(properties)}</D:prop></D:set>"
+        return "<D:$root xmlns:D='DAV:' $declarations>$content</D:$root>".toByteArray()
+    }
+
+    @Test
+    fun `many namespaces and many properties are refused together, but not separately`() {
+        for ((root, parse) in listOf("propertyupdate" to ::parseProppatch, "mkcol" to ::parseMkcol)) {
+            assertEquals(1, parse(changes(root, 50_000, 1)).size)
+            assertEquals(50_000, parse(changes(root, 0, 50_000)).size)
+            assertEquals(1000, parse(changes(root, 50, 1000)).size)
+            val e = assertFailsWith<DavException> { parse(changes(root, 1000, 1000)) }
+            assertEquals(HttpStatusCode.InsufficientStorage, e.status)
+        }
     }
 
     @Test

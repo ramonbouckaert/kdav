@@ -25,9 +25,10 @@ internal fun isContentLanguage(value: String): Boolean = languageTags.matches(va
 internal fun parseProppatch(body: ByteArray): List<PropertyChange> {
     val root = parseXml(body)
     if (root.qName != dav("propertyupdate")) throw DavException(HttpStatusCode.BadRequest)
+    val detacher = Detacher()
     val changes = root.childElements.flatMap { instruction ->
         when (instruction.qName) {
-            dav("set") -> instruction.properties().map { PropertyChange(it.qName, it.detached()) }
+            dav("set") -> instruction.properties().map { PropertyChange(it.qName, detacher.detach(it)) }
             dav("remove") -> instruction.properties().map { PropertyChange(it.qName, null) }
             else -> emptyList()
         }
@@ -40,9 +41,10 @@ internal fun parseMkcol(body: ByteArray): List<PropertyChange> {
     val root = parseXml(body)
     // Section 3 reserves other root elements for the future.
     if (root.qName != dav("mkcol")) throw DavException(HttpStatusCode.UnsupportedMediaType)
+    val detacher = Detacher()
     return root.childElements.filter { it.qName == dav("set") }
         .flatMap { it.properties() }
-        .map { PropertyChange(it.qName, it.detached()) }
+        .map { PropertyChange(it.qName, detacher.detach(it)) }
 }
 
 private fun Element.properties(): List<Element> =

@@ -82,16 +82,29 @@ internal fun davElement(name: QName, text: String): Element =
     }
 
 /** A copy that means the same outside its document: it declares every namespace and `xml:lang` in scope. */
-internal fun Element.detached(): Element {
-    fun isInherited(attribute: Attr) = attribute.namespaceURI == XMLNS_ATTRIBUTE_NS_URI || attribute.name == "xml:lang"
+internal fun Element.detached(): Element = Detacher().detach(this)
 
-    val copy = cloneNode(true) as Element
-    generateSequence(parentNode as? Element) { it.parentNode as? Element }
-        .flatMap { it.attributeList }
-        .filter { isInherited(it) }
-        .filterNot { copy.hasAttributeNS(it.namespaceURI, it.localName) } // the nearest ancestor wins
-        .forEach { copy.setAttributeNS(it.namespaceURI, it.name, it.value) }
-    return copy
+/**
+ * Makes [detached] copies of the elements in one request. It refuses to add more to them than a request can hold,
+ * because each copy gets every declaration: a small request with many of both could otherwise use up all memory.
+ */
+internal class Detacher {
+    private var room = MAX_XML_BODY
+
+    fun detach(element: Element): Element {
+        val copy = element.cloneNode(true) as Element
+        generateSequence(element.parentNode as? Element) { it.parentNode as? Element }
+            .flatMap { it.attributeList }
+            .filter { it.namespaceURI == XMLNS_ATTRIBUTE_NS_URI || it.name == "xml:lang" }
+            // The nearest ancestor wins. Looking these up by namespace would be slow if there are many.
+            .filterNot { copy.hasAttribute(it.name) }
+            .forEach {
+                room -= it.name.length + it.value.length
+                if (room < 0) throw DavException(HttpStatusCode.InsufficientStorage)
+                copy.setAttributeNode(it.cloneNode(true) as Attr)
+            }
+        return copy
+    }
 }
 
 /**
