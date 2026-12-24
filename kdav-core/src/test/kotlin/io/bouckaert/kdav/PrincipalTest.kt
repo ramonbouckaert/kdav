@@ -42,7 +42,8 @@ class PrincipalTest {
         assertEquals(200, response.status.value)
         assertEquals("OPTIONS, PROPFIND", response.headers["Allow"])
         assertEquals("bind", response.headers["DAV"])
-        val others = "GET HEAD PUT POST DELETE PROPPATCH MKCOL COPY MOVE LOCK UNLOCK BIND UNBIND REBIND"
+        val others = "GET HEAD PUT POST DELETE PROPPATCH MKCOL COPY MOVE LOCK UNLOCK BIND UNBIND REBIND " +
+            "MKREDIRECTREF UPDATEREDIRECTREF"
         for (method in others.split(' ')) assertEquals(405, status("alice", method, alice), method)
         send("PUT", "/a", "x")
         for (method in listOf("COPY", "MOVE")) {

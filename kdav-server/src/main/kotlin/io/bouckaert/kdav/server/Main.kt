@@ -37,7 +37,7 @@ private fun serve(file: Path) {
         throw ConfigException(e.message.orEmpty(), e)
     }
     val authentication = if (accounts.isEmpty()) null else Authentication(accounts, config.behindHttpsProxy)
-    server(store, authentication, config.host, config.port).start(wait = true)
+    server(store, authentication, config.host, config.port, config.behindHttpsProxy).start(wait = true)
 }
 
 /** Finds problems with acting as a Linux user now, not when they first log in. */
@@ -51,10 +51,15 @@ private fun requireAccess(store: ResourceStore, user: User) {
     }
 }
 
-internal fun server(store: ResourceStore, authentication: Authentication?, host: String, port: Int) =
-    embeddedServer(Netty, port = port, host = host) {
-        routing { if (authentication == null) webDav(store) else webDav(store, authentication) }
-    }
+internal fun server(
+    store: ResourceStore,
+    authentication: Authentication?,
+    host: String,
+    port: Int,
+    isSecure: Boolean = false,
+) = embeddedServer(Netty, port = port, host = host) {
+    routing { if (authentication == null) webDav(store, isSecure = isSecure) else webDav(store, authentication) }
+}
 
 /** Asks for a password and prints what `config.json` needs to check it. */
 private fun printPassword(user: String) {

@@ -131,6 +131,33 @@ class WebDavTestScope(val client: HttpClient, val directory: Path) {
         assertEquals(HttpStatusCode.Created, response.status, "BIND $segment to $href in $collection")
     }
 
+    /** A MKREDIRECTREF or UPDATEREDIRECTREF. */
+    suspend fun changeRedirect(
+        method: String,
+        path: String,
+        target: String? = null,
+        lifetime: String? = null,
+        vararg headers: Pair<String, String>,
+    ): HttpResponse {
+        val content = (if (target == null) "" else "<D:reftarget><D:href>$target</D:href></D:reftarget>") +
+            if (lifetime == null) "" else "<D:redirect-lifetime><D:$lifetime/></D:redirect-lifetime>"
+        val root = "D:${method.lowercase()}"
+        return send(method, path, "<$root xmlns:D='DAV:'>$content</$root>") {
+            headers.forEach { (name, value) -> this.headers[name] = value }
+        }
+    }
+
+    /** Creates a redirect reference, which must succeed. */
+    suspend fun redirect(
+        path: String,
+        target: String,
+        lifetime: String? = null,
+        vararg headers: Pair<String, String>,
+    ) {
+        val response = changeRedirect("MKREDIRECTREF", path, target, lifetime, *headers)
+        assertEquals(HttpStatusCode.Created, response.status, "MKREDIRECTREF $path to $target")
+    }
+
     suspend fun resourceId(path: String): String {
         val result = propfind(path, body = "<propfind xmlns='DAV:'><prop><resource-id/></prop></propfind>")
         val property = result.properties(result.hrefs.single()).getValue(dav("resource-id"))
@@ -178,6 +205,11 @@ class MultiStatus(root: Element) {
     private fun response(href: String) =
         assertNotNull(responses.find { it.child(dav("href"))!!.textContent == href }, "no response for $href in $hrefs")
 
+    /** Where a response without properties says that the resource is. */
+    fun location(href: String): String? =
+        response(href).child(dav("location"))?.childElements?.single()?.also { assertEquals(dav("href"), it.qName) }
+            ?.textContent
+
     /** The status of a response that has no properties. */
     fun status(href: String): String? = response(href).child(dav("status"))?.textContent
 
@@ -219,6 +251,7 @@ fun webDavTest(
     wrap: (ResourceStore) -> ResourceStore = { it },
     user: (ApplicationCall) -> User? = { null },
     authentication: Authentication? = null,
+    isSecure: Boolean = false,
     test: suspend WebDavTestScope.() -> Unit,
 ) {
     val directory = createTestDirectory()
@@ -226,7 +259,11 @@ fun webDavTest(
         testApplication {
             val store = wrap(ZfsStore(directory))
             routing {
-                if (authentication == null) webDav(store, mount, user) else webDav(store, authentication, mount)
+                if (authentication == null) {
+                    webDav(store, mount, isSecure, user)
+                } else {
+                    webDav(store, authentication, mount)
+                }
             }
             WebDavTestScope(createClient { followRedirects = false; expectSuccess = false }, directory).test()
         }

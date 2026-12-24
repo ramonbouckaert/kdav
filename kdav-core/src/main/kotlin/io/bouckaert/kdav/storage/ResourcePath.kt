@@ -3,9 +3,7 @@ package io.bouckaert.kdav.storage
 /** The decoded path of a resource, relative to the root of the store. The root has no segments. */
 public data class ResourcePath(val segments: List<String>) {
     init {
-        require(segments.none { it.isEmpty() || it == "." || it == ".." || '/' in it || '\u0000' in it }) {
-            "Illegal path segment"
-        }
+        require(segments.all { isLegal(it) }) { "Illegal path segment" }
     }
 
     public val isRoot: Boolean get() = segments.isEmpty()
@@ -20,4 +18,9 @@ public data class ResourcePath(val segments: List<String>) {
         ResourcePath(to.segments + segments.drop(from.segments.size))
 
     public operator fun div(name: String): ResourcePath = ResourcePath(segments + name)
+
+    internal companion object {
+        fun isLegal(segment: String): Boolean =
+            segment.isNotEmpty() && segment != "." && segment != ".." && '/' !in segment && '\u0000' !in segment
+    }
 }

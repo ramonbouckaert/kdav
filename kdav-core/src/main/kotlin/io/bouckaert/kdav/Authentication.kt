@@ -26,7 +26,7 @@ public class Authentication(
      * Whether every connection uses HTTPS, perhaps through a proxy. Basic sends the password as it is, so it is
      * neither offered nor accepted otherwise (RFC 4918 section 20.1).
      */
-    private val isSecure: Boolean = false,
+    internal val isSecure: Boolean = false,
     clock: InstantSource = InstantSource.system(),
 ) {
     private val accounts = accounts.associateBy { it.user.name }

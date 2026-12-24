@@ -5,6 +5,7 @@ import io.bouckaert.kdav.Privilege.Read
 import io.bouckaert.kdav.Privilege.Unbind
 import io.bouckaert.kdav.Privilege.WriteContent
 import io.bouckaert.kdav.Privilege.WriteProperties
+import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
@@ -40,10 +41,12 @@ class WebDavTest {
         val expected = mapOf(
             "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, POST, BIND, UNBIND, REBIND",
             "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, GET, HEAD, PUT",
-            "/missing" to "OPTIONS, PUT, MKCOL, LOCK",
+            "/missing" to "OPTIONS, PUT, MKCOL, LOCK, MKREDIRECTREF",
+            "/ref" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, UPDATEREDIRECTREF",
         )
+        redirect("/ref", "/a")
         for ((path, allow) in expected) {
-            val response = send("OPTIONS", path)
+            val response = send("OPTIONS", path) { headers["Apply-To-Redirect-Ref"] = "T" }
             assertEquals(allow, response.headers["Allow"], path)
         }
     }
@@ -202,6 +205,114 @@ class WebDavTest {
     }
 
     @Test
+    fun `a redirect says which scheme the client is using`() {
+        for ((isSecure, scheme) in listOf(false to "http", true to "https")) webDavTest(isSecure = isSecure) {
+            redirect("/ref", "/target")
+            redirect("/elsewhere", "http://example.com/")
+            val response = send("GET", "/ref") { headers["Host"] = "localhost" }
+            assertEquals("$scheme://localhost/target", response.headers["Location"])
+            assertEquals("http://example.com/", send("GET", "/elsewhere").headers["Location"])
+            assertEquals("$scheme://localhost:80/target", propfind("/", "1").location("/ref"))
+        }
+    }
+
+    @Test
+    fun `a redirect works whatever characters the client leaves unencoded`() = webDavTest {
+        for (name in listOf("a|b", "é", "[x]", "a^b", "p%25q")) {
+            redirect("/$name", "target")
+            val response = send("GET", "/$name/c|d") { headers["Host"] = "example.com" }
+            assertEquals(302, response.status.value, name)
+            assertTrue(response.headers["Location"]!!.startsWith("http://example.com/target/"), name)
+        }
+        for (host in listOf("bad host", "a/b", "a?b")) {
+            assertEquals(400, status("GET", "/p%25q", "Host" to host))
+            assertEquals(400, status("PROPFIND", "/", "Host" to host))
+        }
+    }
+
+    @Test
+    fun `a redirect does not look at the conditions of the request`() = webDavTest {
+        redirect("/ref", "/target")
+        val conditions =
+            listOf("If" to "(<urn:x:y>)", "If" to "junk", "If-Match" to "\"x\"", "If-None-Match" to "*")
+        for (condition in conditions) {
+            assertEquals(302, status("PUT", "/ref", condition, body = "x"), "$condition")
+        }
+        assertEquals(412, status("DELETE", "/ref", conditions[0], "Apply-To-Redirect-Ref" to "T"))
+        assertEquals("Apply-To-Redirect-Ref", send("GET", "/ref").headers["Vary"])
+    }
+
+    @Test
+    fun `a redirect has no content to return`() = webDavTest {
+        redirect("/ref", "/target")
+        val prefer = "Prefer" to "return=representation"
+        val toReference = "Apply-To-Redirect-Ref" to "T"
+        val refused = transfer("MOVE", "/ref", "/new", prefer, toReference, "If-Match" to "\"x\"")
+        val moved = transfer("MOVE", "/ref", "/new", prefer, toReference)
+        for ((status, response) in listOf(412 to refused, 201 to moved)) {
+            assertEquals(status, response.status.value)
+            assertNull(response.headers["Preference-Applied"])
+        }
+        val names = propfind("/", "1", "<propfind xmlns='DAV:'><propname/></propfind>").properties("/").keys
+        assertFalse(davName("reftarget") in names)
+        val properties = multiStatus(send("PROPFIND", "/new") { headers["Apply-To-Redirect-Ref"] = "T" })
+        val content = listOf("getetag", "getcontentlength", "getcontenttype").map { davName(it) }.toSet()
+        assertEquals(emptySet(), properties.properties("/new").keys intersect content)
+    }
+
+    @Test
+    fun `a copy over a redirect replaces it, and the other way round`() = webDavTest {
+        send("PUT", "/a", "x")
+        send("PUT", "/b", "y")
+        redirect("/ref", "/target")
+        assertEquals(204, transfer("COPY", "/a", "/ref").status.value)
+        assertEquals("x", text("/ref"))
+        redirect("/ref2", "/target")
+        assertEquals(204, transfer("COPY", "/ref2", "/b", "Apply-To-Redirect-Ref" to "T").status.value)
+        assertEquals("/target", send("GET", "/b").headers["Redirect-Ref"])
+        assertEquals(409, transfer("COPY", "/a", "/ref2/a").status.value)
+    }
+
+    @Test
+    fun `an upload does not replace a redirect that was created in the meantime`() {
+        class ContestedStore(private val store: ResourceStore) : ResourceStore by store {
+            override suspend fun put(
+                path: ResourcePath,
+                contentType: String?,
+                properties: Map<QName, Element>,
+                lockTokens: Set<String>,
+                check: (Resource?) -> Unit,
+                write: suspend (WritableByteChannel) -> Unit,
+            ) = store.put(path, contentType, properties, lockTokens, check) {
+                write(it)
+                store.createRedirect(path, Redirect("/target", isPermanent = false))
+            }
+        }
+        webDavTest(wrap = { ContestedStore(it) }) {
+            assertEquals(403, status("PUT", "/a", body = "x"))
+            assertEquals("/target", send("GET", "/a").headers["Redirect-Ref"])
+        }
+    }
+
+    @Test
+    fun `reserved names cannot be redirects`() = webDavTest {
+        for (name in listOf(".kdav-upload-x", ".zfs")) {
+            val response = changeRedirect("MKREDIRECTREF", "/$name", "/target")
+            assertEquals(403 to setOf("name-allowed"), response.status.value to conditions(response))
+        }
+    }
+
+    @Test
+    fun `a target that is too long for a header is refused`() = webDavTest {
+        redirect("/long", "/" + "x".repeat(8000))
+        assertEquals(8001, send("GET", "/long").headers["Redirect-Ref"]!!.length)
+        for (length in listOf(9000, 900_000)) {
+            assertEquals(507, changeRedirect("MKREDIRECTREF", "/new", "/" + "x".repeat(length)).status.value)
+        }
+        assertEquals(listOf("/", "/long"), propfind("/", "1").hrefs)
+    }
+
+    @Test
     fun `parent-set is not supported`() = webDavTest {
         send("PUT", "/a", "x")
         val result = propfind("/a", body = "<propfind xmlns='DAV:'><prop><parent-set/></prop></propfind>")
@@ -311,6 +422,7 @@ class WebDavTest {
     @Test
     fun `a user cannot do what is denied to them`() {
         val setup = mapOf("/a" to "PUT", "/b" to "PUT", "/c" to "MKCOL", "/d" to "MKCOL")
+        val toReference = "Apply-To-Redirect-Ref" to "T"
         val patch = "<propertyupdate xmlns='DAV:'><set><prop><x/></prop></set></propertyupdate>"
         val isDenied: Map<String, Pair<Set<Privilege>, suspend WebDavTestScope.() -> Int>> = mapOf(
             "OPTIONS" to (setOf(Read) to { status("OPTIONS", "/a") }),
@@ -334,18 +446,26 @@ class WebDavTest {
             "BIND over a file" to (setOf(Bind, Unbind) to { changeBinding("BIND", "/", "b", "/a").status.value }),
             "REBIND" to (setOf(Bind, Unbind) to { changeBinding("REBIND", "/", "new", "/a").status.value }),
             "UNBIND" to (setOf(Unbind) to { changeBinding("UNBIND", "/", "a").status.value }),
+            "any method on a reference" to (setOf(Read) to { status("DELETE", "/ref") }),
+            "MKREDIRECTREF" to (setOf(Bind) to { changeRedirect("MKREDIRECTREF", "/new", "/a").status.value }),
+            "UPDATEREDIRECTREF" to (setOf(WriteProperties) to {
+                changeRedirect("UPDATEREDIRECTREF", "/ref", "/b", null, toReference).status.value
+            }),
         )
         for (denied in Privilege.entries) for ((name, request) in isDenied) {
             var restricted = emptySet<Privilege>()
             webDavTest(user = { User("a", denied = restricted) }) {
                 for ((path, method) in setup) send(method, path, if (method == "PUT") "old" else null)
+                redirect("/ref", "/a")
                 restricted = setOf(denied)
                 val (needed, send) = request
                 val status = send()
                 assertEquals(denied in needed, status == 403, "$name without $denied got $status")
                 if (status != 403) return@webDavTest
                 restricted = emptySet()
-                assertEquals(setup.keys + "/", propfind("/", "1").hrefs.map { it.trimEnd('/').ifEmpty { "/" } }.toSet())
+                assertEquals("/a", send("GET", "/ref").headers["Redirect-Ref"])
+                val paths = propfind("/", "1").hrefs.map { it.trimEnd('/').ifEmpty { "/" } }.toSet()
+                assertEquals(setup.keys + "/ref" + "/", paths)
                 assertEquals(listOf("old", "old"), listOf(text("/a"), text("/b")))
             }
         }

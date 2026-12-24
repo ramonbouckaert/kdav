@@ -9,6 +9,7 @@ import io.bouckaert.kdav.isContentLanguage
 import io.bouckaert.kdav.parseDocument
 import io.bouckaert.kdav.qName
 import io.bouckaert.kdav.storage.Content
+import io.bouckaert.kdav.storage.FoundRedirect
 import io.bouckaert.kdav.storage.Lock
 import io.bouckaert.kdav.storage.LockRequest
 import io.bouckaert.kdav.storage.LockResult
@@ -18,6 +19,7 @@ import io.bouckaert.kdav.storage.MemberException
 import io.bouckaert.kdav.storage.PutResult
 import io.bouckaert.kdav.storage.RESERVED_PREFIX
 import io.bouckaert.kdav.storage.Quota
+import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
@@ -111,6 +113,79 @@ public class ZfsStore private constructor(
     }
 
     override suspend fun find(path: ResourcePath): Resource? = io { resolve(path)?.let { resource(it) } }
+
+    override suspend fun findRedirect(path: ResourcePath): FoundRedirect? = io {
+        try {
+            val file = firstFile(path)
+            val redirect = file?.let { redirect(it) { attributesOf(it) } }
+            redirect?.let { FoundRedirect(pathOf(file), it) }
+        } catch (_: FileSystemException) {
+            null // whatever is wrong with the path, there is nothing there that the user can reach
+        }
+    }
+
+    /** The first thing on the way to [path] that is not a directory. */
+    private fun firstFile(path: ResourcePath): Entry? {
+        var entry = stat(root) ?: return null
+        for (name in path.segments) {
+            if (isReserved(name)) return null
+            entry = stat(entry.path.resolve(name)) ?: return null
+            if (!entry.isDirectory) return entry
+        }
+        return null
+    }
+
+    /**
+     * Whatever another program writes to a redirect's file has to be reachable, so the attribute counts only while
+     * the file is empty.
+     */
+    private inline fun redirect(entry: Entry, attributes: () -> Map<String, ByteArray>): Redirect? =
+        if (entry.isDirectory || entry.size > 0) null else attributes()[REDIRECT]?.let { parseRedirectAttribute(it) }
+
+    override suspend fun createRedirect(path: ResourcePath, redirect: Redirect, lockTokens: Set<String>): Unit = io {
+        val target = newMember(path)
+        val parent = statExisting(target.parent)
+        change(parent) {
+            requireToken(parent, lockTokens)
+            createEmpty(target) { writeRedirect(it, redirect) }
+        }
+    }
+
+    override suspend fun updateRedirect(
+        path: ResourcePath,
+        lockTokens: Set<String>,
+        update: (Resource) -> Redirect,
+    ): Unit = io {
+        val entry = resolve(path) ?: throw StoreException(Reason.NotFound)
+        change(entry) {
+            val current = statExisting(entry.path)
+            if (!current.isSameFile(entry)) throw StoreException(Reason.NotFound)
+            val updated = update(resource(current))
+            requireToken(current, lockTokens)
+            writeRedirect(current.path, updated)
+        }
+    }
+
+    private fun writeRedirect(path: Path, redirect: Redirect) {
+        val content = redirectAttribute(redirect)
+        if (content.size > MAX_REDIRECT_SIZE) throw StoreException(Reason.InsufficientStorage)
+        attributeView(path).replace(REDIRECT, content)
+    }
+
+    /** Creates an empty file at [target], which nobody else can get at until [prepare] is done with it. */
+    private fun createEmpty(target: Path, prepare: (Path) -> Unit) {
+        if (Files.exists(target, NOFOLLOW_LINKS)) {
+            throw StoreException(if (stat(target) == null) Reason.NameNotAllowed else Reason.AlreadyExists)
+        }
+        val file = temporarySibling(target)
+        try {
+            Files.createFile(file)
+            prepare(file)
+            Files.createLink(target, file)
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
 
     override suspend fun members(path: ResourcePath): List<Member> = io {
         val directory = resolve(path) ?: throw StoreException(Reason.NotFound)
@@ -246,6 +321,7 @@ public class ZfsStore private constructor(
             } else {
                 check(resource(current))
                 requireToken(current, upload.lockTokens)
+                attributeView(current.path).replace(REDIRECT, null)
                 writeAttributes(current.path, upload)
                 replaceContent(upload.path, current)
                 PutResult(false, resource(statExisting(current.path)))
@@ -959,17 +1035,8 @@ public class ZfsStore private constructor(
         val parent = statExisting(target.parent)
         requireCompatible(request, locksOn(parent).filter { it.isInfinite }, path)
         requireToken(parent, lockTokens)
-        if (Files.exists(target, NOFOLLOW_LINKS)) throw StoreException(Reason.Forbidden) // a symlink or special file
         val lock = newLock(path, false, request)
-        // Linked into place once it is locked, so that nobody else can get at it first.
-        val file = temporarySibling(target)
-        try {
-            Files.createFile(file)
-            writeLocks(file, listOf(lock))
-            Files.createLink(target, file)
-        } finally {
-            Files.deleteIfExists(file)
-        }
+        createEmpty(target) { writeLocks(it, listOf(lock)) }
         return LockResult(true, lock, resource(statExisting(target)))
     }
 
@@ -1205,14 +1272,16 @@ public class ZfsStore private constructor(
     private fun resource(entry: Entry, inherited: List<Lock> = inheritedLocks(entry)): Resource {
         val attributes = attributesOf(entry)
         val modified = entry.modified.toInstant()
+        val redirect = redirect(entry) { attributes }
         return Resource(
             isCollection = entry.isDirectory,
             created = entry.created.toInstant(),
             modified = modified,
             length = if (entry.isDirectory) 0 else entry.size,
-            etag = if (entry.isDirectory) null else
+            etag = if (entry.isDirectory || redirect != null) null else
                 "\"%x-%x-%x.%x\"".format(entry.inode, entry.size, modified.epochSecond, modified.nano),
             contentType = attributes[CONTENT_TYPE]?.decodeToString(),
+            redirect = redirect,
             locks = locksOn(entry, attributes, inherited),
             // One damaged attribute must not make a whole collection unlistable.
             properties = lazy { runCatching { properties(attributes) }.getOrDefault(emptyMap()) },
@@ -1369,7 +1438,8 @@ public class ZfsStore private constructor(
         const val PROPERTIES = "kdav.properties"
         const val LOCKS = "kdav.locks"
         const val BINDINGS = "kdav.bindings"
-        val ATTRIBUTES_READ = setOf(CONTENT_TYPE, LANGUAGE, PROPERTIES, LOCKS, BINDINGS)
+        const val REDIRECT = "kdav.redirect"
+        val ATTRIBUTES_READ = setOf(CONTENT_TYPE, LANGUAGE, PROPERTIES, LOCKS, BINDINGS, REDIRECT)
 
         /** Attributes that a copy does not get, and does not lose if it is overwritten. */
         val ATTRIBUTES_NOT_COPIED = setOf(LOCKS, BINDINGS)
@@ -1383,6 +1453,9 @@ public class ZfsStore private constructor(
         /** Smaller, because it does the same if all of a file's attributes come to more than 64K. */
         const val MAX_LOCKS_SIZE = 16 * 1024
         const val MAX_BINDINGS_SIZE = 8 * 1024
+
+        /** Many clients refuse a longer header. */
+        const val MAX_REDIRECT_SIZE = 8 * 1024
 
         /** Problems with where a copy is going, not with what is being copied. */
         val destinationFaults =

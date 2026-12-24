@@ -36,17 +36,25 @@ internal val Resource.contentLanguage: String? get() = properties[CONTENT_LANGUA
 
 internal val Resource.lastModified: String get() = GMTDate(modified.toEpochMilli()).toHttpDate()
 
+/** Whether GET can have anything to send. */
+private val Resource.hasContent: Boolean get() = !isCollection && redirect == null
+
+private fun XmlWriter.resourceType(resource: Resource) {
+    if (resource.isCollection) element(dav("collection"))
+    if (resource.redirect != null) element(dav("redirectref"))
+}
+
 private typealias Write = XmlWriter.() -> Unit
 
 /** Properties whose content the server works out. The result is null where one is not defined on the resource. */
 private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
-    RESOURCE_TYPE to { { if (it.resource.isCollection) element(dav("collection")) } },
+    RESOURCE_TYPE to { { resourceType(it.resource) } },
     dav("creationdate") to { content(it.resource.created.truncatedTo(ChronoUnit.SECONDS).toString()) },
     dav("getlastmodified") to { content(it.resource.lastModified) },
     dav("getetag") to { content(it.resource.etag) },
-    dav("getcontentlength") to { content(if (it.resource.isCollection) null else it.resource.length.toString()) },
+    dav("getcontentlength") to { content(if (it.resource.hasContent) it.resource.length.toString() else null) },
     dav("getcontenttype") to {
-        content(if (it.resource.isCollection) null else it.resource.contentTypeAt(it.path).toString())
+        content(if (it.resource.hasContent) it.resource.contentTypeAt(it.path).toString() else null)
     },
     dav("lockdiscovery") to { { activeLocks(it.resource.locks, it.target) } },
     dav("supportedlock") to { { supportedLocks() } },
@@ -55,12 +63,15 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     dav("add-member") to { if (it.resource.isCollection) addMember(it) else null },
     CURRENT_USER to { { currentUser(it.user, it.target) } },
     RESOURCE_ID to { it.resource.id?.let { id -> resourceId(id) } },
+    REF_TARGET to { it.resource.redirect?.let { redirect -> { element(dav("href"), redirect.target) } } },
+    REDIRECT_LIFETIME to { it.resource.redirect?.let { redirect -> { lifetime(redirect) } } },
     SUPPORTED_LIVE_PROPERTIES to { { supportedLiveProperties(it) } },
 )
 
 /**
- * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1, RFC 5842 section 3 and RFC 3253 section
- * 3.11 ask. RFC 5397 does not say, but its property tells a client nothing that depends on the resource.
+ * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1, RFC 5842 section 3, RFC 4437 section 13 and
+ * RFC 3253 section 3.11 ask. RFC 5397 does not say, but its property tells a client nothing that depends on the
+ * resource.
  */
 private val propertiesNotInAll = setOf(
     dav("quota-available-bytes"),
@@ -68,6 +79,8 @@ private val propertiesNotInAll = setOf(
     dav("add-member"),
     CURRENT_USER,
     RESOURCE_ID,
+    REF_TARGET,
+    REDIRECT_LIFETIME,
     SUPPORTED_LIVE_PROPERTIES,
 )
 
@@ -91,7 +104,7 @@ private fun XmlWriter.href(principal: Principal, target: Target) =
 
 private fun XmlWriter.supportedLiveProperties(target: LocatedResource) {
     val names = computedProperties.filterValues { it(target) != null }.keys
-    supportedLiveProperties(if (target.resource.isCollection) names else names + CONTENT_LANGUAGE)
+    supportedLiveProperties(if (target.resource.hasContent) names + CONTENT_LANGUAGE else names)
 }
 
 /** RFC 3253 section 3.1.4. */

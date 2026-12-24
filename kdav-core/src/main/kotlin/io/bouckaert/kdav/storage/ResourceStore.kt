@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage
 
+import io.bouckaert.kdav.UriReference
 import io.bouckaert.kdav.User
 import org.w3c.dom.Element
 import java.io.InputStream
@@ -9,16 +10,31 @@ import java.time.Instant
 import java.util.UUID
 import javax.xml.namespace.QName
 
+/**
+ * Makes a resource a redirect reference (RFC 4437): requests for it are sent on to [target], which is a URI, or
+ * relative to the URL of the resource itself.
+ */
+public data class Redirect(public val target: String, public val isPermanent: Boolean) {
+    init {
+        require(UriReference.parse(target) != null) { "Illegal URI" }
+    }
+}
+
+/** The [redirect] that is at [path]. */
+public class FoundRedirect(public val path: ResourcePath, public val redirect: Redirect)
+
 /** A snapshot of a resource's state. */
 public class Resource(
     public val isCollection: Boolean,
     public val created: Instant,
     public val modified: Instant,
     public val length: Long,
-    /** A strong entity tag, including its quotes. Collections have none. */
+    /** A strong entity tag, including its quotes. Collections and redirects have none. */
     public val etag: String?,
     /** Null if no media type was recorded. */
     public val contentType: String?,
+    /** Null unless this is a redirect reference, which has no content. */
+    public val redirect: Redirect?,
     /** Every lock that covers this resource, wherever it was taken out. */
     public val locks: List<Lock>,
     properties: Lazy<Map<QName, Element>>,
@@ -125,6 +141,9 @@ public interface ResourceStore {
 
     public suspend fun find(path: ResourcePath): Resource?
 
+    /** The first redirect on the way to [path], which can be at [path] itself. Null if there is none. */
+    public suspend fun findRedirect(path: ResourcePath): FoundRedirect?
+
     public suspend fun members(path: ResourcePath): List<Member>
 
     public suspend fun open(path: ResourcePath): Content
@@ -171,6 +190,23 @@ public interface ResourceStore {
         path: ResourcePath,
         properties: Map<QName, Element> = emptyMap(),
         lockTokens: Set<String> = emptySet(),
+    )
+
+    /** Creates a redirect reference. */
+    public suspend fun createRedirect(
+        path: ResourcePath,
+        redirect: Redirect,
+        lockTokens: Set<String> = emptySet(),
+    )
+
+    /**
+     * Changes a redirect reference to the result of [update], which is called with other changes through this
+     * store to that resource held off. Throwing cancels the change.
+     */
+    public suspend fun updateRedirect(
+        path: ResourcePath,
+        lockTokens: Set<String> = emptySet(),
+        update: (Resource) -> Redirect,
     )
 
     /** Deletes a resource and everything in it, returning what could not be deleted. */

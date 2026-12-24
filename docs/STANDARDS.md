@@ -15,7 +15,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 5 | [RFC 5995](#rfc-5995-post-to-add-members) POST to add members | Standards | ✅ |
 | 6 | [RFC 5397](#rfc-5397-current-user-principal) Current user principal | Standards | ✅ |
 | 7 | [RFC 5842](#rfc-5842-bindings) Bindings | Experimental | ✅ |
-| 8 | [RFC 4437](#rfc-4437-redirect-references) Redirect references | Experimental | ⬜ |
+| 8 | [RFC 4437](#rfc-4437-redirect-references) Redirect references | Experimental | ✅ |
 | 9 | [RFC 4709](#rfc-4709-mounting) Mounting | Informational | ⬜ |
 | 10 | [RFC 4316](#rfc-4316-property-datatypes) Property datatypes | Experimental | ⬜ |
 | 11 | [RFC 3648](#rfc-3648-ordered-collections) Ordered collections | Standards | ⬜ |
@@ -99,10 +99,11 @@ Without bindings to collections there can be no loops, so 208 and 508 (§7) are 
 
 `DAV: redirectrefs`
 
-- [ ] MKREDIRECTREF and UPDATEREDIRECTREF
-- [ ] 301 and 302 responses with `Redirect-Ref`
-- [ ] `Apply-To-Redirect-Ref` header
-- [ ] `DAV:reftarget` and `DAV:redirect-lifetime`
+- [x] MKREDIRECTREF and UPDATEREDIRECTREF, for temporary and permanent redirects
+- [x] 301 and 302 responses with `Redirect-Ref`, also for everything beneath a reference (§11)
+- [x] `Apply-To-Redirect-Ref` header, and `DAV:location` in a PROPFIND without it (§8)
+- [x] `DAV:reftarget` and `DAV:redirect-lifetime`
+- [x] Relative targets (§10)
 
 ## RFC 4709: Mounting
 

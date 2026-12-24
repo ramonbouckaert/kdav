@@ -1,9 +1,11 @@
 package io.bouckaert.kdav
 
 import io.bouckaert.kdav.storage.Content
+import io.bouckaert.kdav.storage.FoundRedirect
 import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.MemberException
+import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
@@ -24,6 +26,7 @@ import io.ktor.server.request.contentLength
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveChannel
+import io.ktor.server.request.uri
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
@@ -47,6 +50,8 @@ private val UNLOCK = HttpMethod("UNLOCK")
 private val BIND = HttpMethod("BIND")
 private val UNBIND = HttpMethod("UNBIND")
 private val REBIND = HttpMethod("REBIND")
+private val MKREDIRECTREF = HttpMethod("MKREDIRECTREF")
+private val UPDATEREDIRECTREF = HttpMethod("UPDATEREDIRECTREF")
 private val xmlContentType = ContentType.Application.Xml.withCharset(Charsets.UTF_8)
 private val commonMethods =
     listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK)
@@ -54,26 +59,31 @@ private val commonMethods =
 /** RFC 5842 section 8.1 wants this from everything on the server. */
 private const val BINDINGS = "bind"
 
-/** RFC 4918 section 18 and RFC 5689 section 3.1. */
-private const val COMPLIANCE_CLASSES = "1, 2, 3, extended-mkcol, $BINDINGS"
+/** RFC 4918 section 18, RFC 5689 section 3.1 and RFC 4437 section 16. */
+private const val COMPLIANCE_CLASSES = "1, 2, 3, extended-mkcol, $BINDINGS, redirectrefs"
 private const val NOT_IN_SCOPE = "lock-token-matches-request-uri"
 private val readMethods = setOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, PROPFIND)
 private val codedUrl = Regex("<([^<>\\s]+)>")
 private const val MAX_XML_BODY = 1024 * 1024L
 private const val MAX_DISCARDED_BODY = 1024 * 1024L
 
-/** Answers requests from one [user], if it is known who they are. */
-internal class WebDavHandler(private val store: ResourceStore, private val user: User?) {
+/** Answers requests from one [user], if it is known who they are. With [isSecure], they are using HTTPS. */
+internal class WebDavHandler(
+    private val store: ResourceStore,
+    private val user: User?,
+    private val isSecure: Boolean,
+) {
     /** Without a Linux user of their own, a user has the file permissions of the one that runs this process. */
     private val principal by lazy { user?.let { Principal(it.systemUser ?: SystemUser.process) } }
 
     suspend fun handle(call: ApplicationCall) {
         val method = methods[call.request.httpMethod] ?: return call.respond(HttpStatusCode.NotImplemented)
         try {
-            val target = target(call)
+            val segments = call.parameters.getAll(RESOURCE_PARAMETER).orEmpty().filter { it.isNotEmpty() }
+            val legal = segments.takeWhile { ResourcePath.isLegal(it) }
+            val target = target(call, legal, segments.size)
             try {
-                checkIfHeader(call, target)
-                if (target.path.isWithin(Principal.ROOT)) principal(call, target) else method(this, call, target)
+                answer(call, target, segments.size - legal.size, method)
             } catch (e: StoreException) {
                 throw DavException(e.reason.status, e.condition, e.href(target))
             } catch (e: ConditionFailedException) {
@@ -85,6 +95,50 @@ internal class WebDavHandler(private val store: ResourceStore, private val user:
         }
     }
 
+    /** Answers a request for [target], or for a path that goes on after it with an [excess] of segments. */
+    private suspend fun answer(
+        call: ApplicationCall,
+        target: Target,
+        excess: Int,
+        method: suspend WebDavHandler.(ApplicationCall, Target) -> Unit,
+    ) {
+        val found = store.findRedirect(target.path)
+        val below = target.path.segments.size + excess - (found?.path?.segments?.size ?: 0)
+        val isForReference = found != null && below == 0 && call.appliesToReferences
+        // Before looking at any conditions, which are for whatever is at the other URL (RFC 9110 section 13.2.1).
+        if (found != null && !isForReference) return redirect(call, target, found, below)
+        if (excess > 0) throw DavException(HttpStatusCode.BadRequest)
+        checkIfHeader(call, target)
+        when {
+            target.path.isWithin(Principal.ROOT) -> principal(call, target)
+            // The target of a reference can be a collection, so clients may well add a slash.
+            isForReference -> method(call, target.withoutTrailingSlash())
+            else -> method(call, target)
+        }
+    }
+
+    /**
+     * Sends the client to where the redirect that was [found] leads (RFC 4437 sections 5 and 11). The last [below]
+     * segments of the request's path come after it.
+     */
+    private suspend fun redirect(call: ApplicationCall, target: Target, found: FoundRedirect, below: Int) {
+        require(Privilege.Read)
+        val reference = call.server + target.href(found.path, isCollection = false)
+        val location = found.redirect.location(reference, endOfPath(call.request.uri, below))
+        call.response.header(HttpHeaders.Location, location)
+        call.response.header(REDIRECT_REF, found.redirect.target)
+        call.response.header(HttpHeaders.Vary, APPLY_TO_REDIRECT_REF)
+        call.respond(found.redirect.status)
+    }
+
+    /** The start of the absolute URL of anything on this server, as the client sees it. */
+    private val ApplicationCall.server: String
+        get() {
+            val url = "${if (isSecure) "https" else request.origin.scheme}://$host"
+            val isLegal = host.none { it in "/?#" } && UriReference.parse(url) != null
+            return if (isLegal) url else throw DavException(HttpStatusCode.BadRequest) // RFC 9112 section 3.2
+        }
+
     /** Applies the restrictions on the user, following RFC 3744 appendix B. The store applies file permissions. */
     private fun require(vararg privileges: Privilege) {
         if (privileges.any { it.isDenied }) throw DavException(HttpStatusCode.Forbidden)
@@ -92,12 +146,11 @@ internal class WebDavHandler(private val store: ResourceStore, private val user:
 
     private val Privilege.isDenied: Boolean get() = user != null && this in user.denied
 
-    private fun target(call: ApplicationCall): Target {
-        val segments = call.parameters.getAll(RESOURCE_PARAMETER).orEmpty().filter { it.isNotEmpty() }
-        val path = resourcePath(segments)
+    /** The target of a request whose path has [count] segments beneath the root, starting with [segments]. */
+    private fun target(call: ApplicationCall, segments: List<String>, count: Int): Target {
         val raw = call.request.path()
-        val prefix = raw.split('/').filter { it.isNotEmpty() }.dropLast(segments.size)
-        return Target(prefix.joinToString("") { "/$it" }, path, raw.endsWith('/'))
+        val prefix = raw.split('/').filter { it.isNotEmpty() }.dropLast(count)
+        return Target(prefix.joinToString("") { "/$it" }, ResourcePath(segments), raw.endsWith('/'))
     }
 
     /** Fails early if the `If` header is false, and keeps it to be checked again right before any change. */
@@ -163,6 +216,7 @@ internal class WebDavHandler(private val store: ResourceStore, private val user:
         require(Privilege.Read)
         val resource = find(target)
         if (resource.isCollection) return call.methodNotAllowed(resource)
+        if (resource.redirect != null) throw DavException(HttpStatusCode.Forbidden) // RFC 4437 section 5
 
         val content = store.open(target.path)
         content.stream.use {
@@ -193,6 +247,7 @@ internal class WebDavHandler(private val store: ResourceStore, private val user:
             return false // a collection, or there is nothing there
         }
         content.stream.use {
+            if (content.resource.redirect != null) return false
             if (expected != null && expected.etag != content.resource.etag) return false
             call.preferencesApplied(REPRESENTATION)
             call.response.header(HttpHeaders.ContentLocation, target.href(target.path, false))
@@ -210,6 +265,7 @@ internal class WebDavHandler(private val store: ResourceStore, private val user:
 
         // Checked again when the upload is complete. Checking now saves a pointless upload.
         val check = { resource: Resource? ->
+            if (resource?.redirect != null) throw DavException(HttpStatusCode.Forbidden) // RFC 4437 section 5
             require(if (resource == null) Privilege.Bind else Privilege.WriteContent)
             call.checkPreconditions(resource)
         }
@@ -435,6 +491,37 @@ internal class WebDavHandler(private val store: ResourceStore, private val user:
         changes.associate { it.name to Refusal(e.reason.status, e.condition) }
     }
 
+    /** RFC 4437 section 6. */
+    private suspend fun createRedirect(call: ApplicationCall, target: Target) {
+        require(Privilege.Bind)
+        val request = RedirectRequest(call.receiveXml(), "mkredirectref")
+        val redirect = Redirect(
+            request.target ?: throw DavException(HttpStatusCode.BadRequest),
+            isPermanent = request.isPermanent ?: false,
+        )
+        withRedirectConditions(target) {
+            if (store.find(target.path) != null) throw StoreException(Reason.AlreadyExists)
+            call.checkPreconditions(null)
+            store.createRedirect(target.path, redirect, call.lockTokens)
+        }
+        call.respond(HttpStatusCode.Created)
+    }
+
+    /** RFC 4437 section 7. */
+    private suspend fun updateRedirect(call: ApplicationCall, target: Target) {
+        require(Privilege.WriteProperties)
+        val request = RedirectRequest(call.receiveXml(), "updateredirectref")
+        withRedirectConditions(target) {
+            store.updateRedirect(target.path, call.lockTokens) { current ->
+                val redirect = current.redirect
+                    ?: throw DavException(HttpStatusCode.Forbidden, "must-be-redirectref")
+                call.checkPreconditions(current)
+                Redirect(request.target ?: redirect.target, request.isPermanent ?: redirect.isPermanent)
+            }
+        }
+        call.respond(HttpStatusCode.OK)
+    }
+
     private suspend fun propfind(call: ApplicationCall, target: Target) {
         require(Privilege.Read)
         // For caches, whether or not there are any preferences (RFC 7240 section 2).
@@ -449,9 +536,19 @@ internal class WebDavHandler(private val store: ResourceStore, private val user:
         val isMinimal = call.preferences.isMinimal
         val excludesRoot = depth > 0 && call.preferences.excludesRoot
         call.preferencesApplied(MINIMAL.takeIf { isMinimal }, DEPTH_NOROOT.takeIf { excludesRoot })
+        val server = call.server
         call.respondMultiStatus {
-            fun write(path: ResourcePath, resource: Resource) = response(target.href(path, resource.isCollection)) {
-                properties(request, LocatedResource(target, path, resource, principal), omitMissing = isMinimal)
+            fun write(path: ResourcePath, resource: Resource) {
+                val href = target.href(path, resource.isCollection)
+                val redirect = resource.redirect?.takeUnless { call.appliesToReferences }
+                response(href) {
+                    if (redirect == null) {
+                        properties(request, LocatedResource(target, path, resource, principal), omitMissing = isMinimal)
+                    } else {
+                        status(redirect.status)
+                        element(dav("location")) { element(dav("href"), redirect.location(server + href)) }
+                    }
+                }
             }
 
             if (!excludesRoot) write(target.path, resource)
@@ -584,9 +681,23 @@ internal class WebDavHandler(private val store: ResourceStore, private val user:
             BIND to WebDavHandler::bind,
             UNBIND to WebDavHandler::unbind,
             REBIND to WebDavHandler::rebind,
+            MKREDIRECTREF to WebDavHandler::createRedirect,
+            UPDATEREDIRECTREF to WebDavHandler::updateRedirect,
         )
     }
 }
+
+/** The last [count] segments of the path of a request's [uri] with the slashes around them, and any query. */
+private fun endOfPath(uri: String, count: Int): String {
+    val path = uri.substringBefore('?')
+    var end = path.trimEnd('/').length
+    repeat(count) { end = path.take(end).substringBeforeLast('/').trimEnd('/').length }
+    return uri.drop(end)
+}
+
+/** Whether the request is meant for redirect references themselves (RFC 4437 section 12.2). */
+private val ApplicationCall.appliesToReferences: Boolean
+    get() = request.headers[APPLY_TO_REDIRECT_REF].equals("T", ignoreCase = true)
 
 /** The lock tokens submitted with a request. */
 private val ApplicationCall.lockTokens: Set<String> get() = attributes.getOrNull(IfHeader.KEY)?.lockTokens.orEmpty()
@@ -691,7 +802,8 @@ private val Reason.status: HttpStatusCode
 
 private fun ApplicationCall.allow(resource: Resource?) {
     val methods = when {
-        resource == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL, LOCK)
+        resource == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL, LOCK, MKREDIRECTREF)
+        resource.redirect != null -> commonMethods + UPDATEREDIRECTREF
         resource.isCollection -> commonMethods + listOf(HttpMethod.Post, BIND, UNBIND, REBIND)
         else -> commonMethods + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put)
     }

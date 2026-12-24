@@ -4,7 +4,7 @@ kdav assumes it serves a directory on a ZFS dataset and keeps state in ZFS itsel
 database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.md).
 
 Implemented so far: collections and files, content type, dead properties, locks, replacing file
-contents, copying and moving, bindings, quota, and Linux users.
+contents, copying and moving, bindings, redirect references, quota, and Linux users.
 
 ## Mapping
 
@@ -24,7 +24,7 @@ contents, copying and moving, bindings, quota, and Linux users.
 | MOVE | `rename(2)` | Keeps the inode, so properties, creation date and ACLs move too |
 | COPY | Block cloning through `copy_file_range(2)` | Needs the `block_cloning` pool feature, otherwise a normal copy |
 | Collection order (RFC 3648) | Extended attribute on the directory | The 64K cap limits very large ordered collections |
-| Redirect references (RFC 4437) | Empty file with the target in an extended attribute | Not a symlink: Linux forbids user attributes on those, and targets can be any URL |
+| Redirect references (RFC 4437) | Empty file with the target in an extended attribute, `user.kdav.redirect` | Not a symlink: Linux forbids user attributes on those, and targets can be any URL. [Details](#redirect-references) |
 
 ### Linux users
 
@@ -121,6 +121,17 @@ never appears without its properties.
 If kdav is killed during any of these, a hidden `.kdav-upload-*` file or directory can be left behind. Nothing
 removes these yet. After a MOVE, BIND, UNBIND or REBIND, it could hold a collection that was being replaced or
 deleted.
+
+### Redirect references
+
+The attribute is plain text: `temporary` or `permanent`, a space, and the target. Other programs can create one too:
+
+```
+touch report && setfattr -n user.kdav.redirect -v 'temporary /archive/report.pdf' report
+```
+
+It counts only while the file is empty. If another program writes something to the file, it is an ordinary file from
+then on, because otherwise nobody could reach that content through kdav.
 
 ### Bindings
 

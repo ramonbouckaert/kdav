@@ -21,6 +21,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 | Users | kdav accesses files as the Linux user of whoever sent the request, so the kernel checks permissions. Root has to start it |
 | Principals | Linux users and groups, at `/.kdav-principals/users/<number>` and `/.kdav-principals/groups/<number>`. POSIX ACLs store the same numbers. No collection lists these URLs, which RFC 4918 §5.1 allows |
 | Bindings (RFC 5842) | Hard links. `DAV:resource-id` comes from ZFS's own numbers for the dataset and the file, so nothing extra is stored |
+| Redirects (RFC 4437) | An empty file with the target in an extended attribute |
 | Sync (RFC 6578) | Snapshots as sync tokens and `zfs diff` for changes, with a 7-day expiry. |
 
 ## Deviations from the RFCs
@@ -112,6 +113,17 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   deleted first, and the source would go with it.
 - **A file restored from a backup into a new dataset gets a new `DAV:resource-id`.** It is a new resource as far as
   RFC 5842 §2.7 is concerned.
+- **Clients that do not know RFC 4437 cannot delete or rename a redirect reference itself**, only the collection
+  that it is in. §5 requires every request for a reference to be redirected unless it has the
+  `Apply-To-Redirect-Ref: T` header, so such a client may act on the target instead.
+- **Redirect loops are not prevented.** RFC 4437 §17.2 leaves this open. kdav never follows a redirect itself, and
+  clients give up after a few.
+- **A relative target stays as it is when its reference is moved or copied**, so it can lead somewhere else from
+  there. RFC 4437 §10 resolves it against the reference's current URL.
+- **The target of a redirect can have 8K; more is refused with 507.** Many clients refuse a longer header.
+- **Redirects are sent only to users who may read the reference's file.** Others get 403 for GET, as with any file
+  that they may not read.
+- **UPDATEREDIRECTREF needs the `write-properties` privilege.** RFC 3744 does not say which it should be.
 - **`getcontenttype` and `creationdate` are protected.** RFC 4918 §15.1 and §15.5 allow this. PUT sets
   the content type.
 - **MOVE to another dataset returns 502.** RFC 4918 §9.9.4 allows this. COPY between datasets works.

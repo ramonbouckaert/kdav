@@ -16,6 +16,8 @@ internal class Target(private val prefix: String, val path: ResourcePath, val ha
         if (isCollection) append('/')
     }
 
+    fun withoutTrailingSlash(): Target = Target(prefix, path, false)
+
     fun member(name: String): Target = Target(prefix, path / name, false)
 
     /**

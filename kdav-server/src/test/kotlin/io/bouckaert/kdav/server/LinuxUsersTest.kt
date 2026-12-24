@@ -16,6 +16,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 /** Each user of kdav has the file permissions of their own Linux user, because the kernel checks them. */
 class LinuxUsersTest {
@@ -218,6 +219,28 @@ class LinuxUsersTest {
         assertEquals(204, status("bob", "COPY", "/b", "Destination" to "/shared/a"))
         assertEquals("bob", send("alice", "GET", "/shared/a").body())
         assertEquals(owner, owner("shared/a"))
+    }
+
+    @Test
+    fun `redirects follow the permissions of their files`() {
+        assertEquals(201, status("alice", "MKCOL", "/alice"))
+        fun change(user: String, method: String, path: String): Int {
+            val root = method.lowercase()
+            val body = "<$root xmlns='DAV:'><reftarget><href>$user</href></reftarget></$root>"
+            return status(user, method, path, "Apply-To-Redirect-Ref" to "T", body = body)
+        }
+        assertEquals(403, change("bob", "MKREDIRECTREF", "/alice/ref"))
+        assertEquals(201, change("alice", "MKREDIRECTREF", "/alice/ref"))
+        assertEquals(403, change("bob", "UPDATEREDIRECTREF", "/alice/ref"))
+        val response = send("bob", "GET", "/alice/ref")
+        assertEquals(302, response.statusCode())
+        // The server's configuration says that there is an HTTPS proxy.
+        val location = response.headers().firstValue("Location").get()
+        assertTrue(location.startsWith("https://") && location.endsWith("/alice/alice"), location)
+
+        server.chmod("600", "alice/ref")
+        assertEquals(403, status("bob", "GET", "/alice/ref"))
+        assertEquals(302, status("alice", "GET", "/alice/ref"))
     }
 
     @Test
