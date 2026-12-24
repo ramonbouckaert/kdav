@@ -9,8 +9,6 @@ import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.invoke.MethodHandle
-import java.nio.file.Files
-import java.nio.file.Path
 
 /**
  * Lets one thread access files as another Linux user, the way Samba does. The kernel then checks permissions
@@ -21,14 +19,7 @@ internal object ThreadUser {
     private const val ROOT = 0
     private const val UNCHANGED = -1
 
-    /** The user that runs this process. */
-    val process: SystemUser = Files.readAllLines(Path.of("/proc/thread-self/status")).let { status ->
-        fun ids(field: String) = status.first { it.startsWith("$field:") }.substringAfter(':').trim()
-            .split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.toUInt().toInt() }
-        SystemUser(ids("Uid").last(), ids("Gid").last(), ids("Groups"))
-    }
-
-    private val current = ThreadLocal.withInitial { process }
+    private val current = ThreadLocal.withInitial { SystemUser.process }
 
     private val setUser = function("setfsuid", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
     private val setGroup = function("setfsgid", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
@@ -46,7 +37,7 @@ internal object ThreadUser {
     }
 
     /** Whether this process may act as [user]. */
-    fun canBe(user: SystemUser): Boolean = process.id == ROOT || process.id == user.id
+    fun canBe(user: SystemUser): Boolean = SystemUser.process.id == ROOT || SystemUser.process.id == user.id
 
     /** Runs [block], which must stay on this thread, as [user]. */
     fun <T> run(user: SystemUser, block: () -> T): T {
@@ -65,7 +56,7 @@ internal object ThreadUser {
     private fun become(user: SystemUser) {
         val groups = Arena.ofConfined().use { arena ->
             val list = arena.allocate(MemoryLayout.sequenceLayout(user.groups.size.toLong(), JAVA_INT))
-            user.groups.forEachIndexed { index, group -> list.setAtIndex(JAVA_INT, index.toLong(), group) }
+            user.groups.forEachIndexed { index, group -> list.setAtIndex(JAVA_INT, index.toLong(), group.id) }
             systemCall.invoke(setGroupsNumber, user.groups.size.toLong(), list) as Long
         }
         setGroup.invoke(user.group)

@@ -13,14 +13,14 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 3 | [RFC 5689](#rfc-5689-extended-mkcol) Extended MKCOL | Standards | ✅ |
 | 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | 🟡 |
 | 5 | [RFC 5995](#rfc-5995-post-to-add-members) POST to add members | Standards | ✅ |
-| 6 | [RFC 5397](#rfc-5397-current-user-principal) Current user principal | Standards | ⬜ |
+| 6 | [RFC 5397](#rfc-5397-current-user-principal) Current user principal | Standards | ✅ |
 | 7 | [RFC 5842](#rfc-5842-bindings) Bindings | Experimental | ⬜ |
 | 8 | [RFC 4437](#rfc-4437-redirect-references) Redirect references | Experimental | ⬜ |
 | 9 | [RFC 4709](#rfc-4709-mounting) Mounting | Informational | ⬜ |
 | 10 | [RFC 4316](#rfc-4316-property-datatypes) Property datatypes | Experimental | ⬜ |
 | 11 | [RFC 3648](#rfc-3648-ordered-collections) Ordered collections | Standards | ⬜ |
 | 12 | [RFC 6578](#rfc-6578-collection-sync) Collection sync | Standards | ⬜ |
-| 13 | [RFC 3744](#rfc-3744-access-control) Access control | Standards | ⬜ |
+| 13 | [RFC 3744](#rfc-3744-access-control) Access control | Standards | 🟡 |
 | 14 | [RFC 3253](#rfc-3253-deltav) DeltaV versioning | Standards | ⬜ |
 | 15 | [RFC 5323](#rfc-5323-search) SEARCH | Standards | ⬜ |
 
@@ -80,9 +80,7 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 
 ## RFC 5397: Current user principal
 
-Needs authentication and principal resources first.
-
-- [ ] `DAV:current-user-principal`, including `DAV:unauthenticated`
+- [x] `DAV:current-user-principal`, including `DAV:unauthenticated`
 
 ## RFC 5842: Bindings
 
@@ -132,9 +130,11 @@ Needs authentication and principal resources first.
 
 `DAV: access-control`
 
-Built on POSIX ACLs. Needs authentication first. Deviations: D-3744-1 to D-3744-5.
+Built on POSIX ACLs. Deviations: D-3744-1 to D-3744-5.
 
-- [ ] Principal resources: `principal-URL`, `alternate-URI-set`, `group-member-set`, `group-membership`
+- [x] Principal resources for a user and their own groups: `principal-URL`, `alternate-URI-set`,
+      `group-membership`
+- [ ] Principal resources for everyone that an ACL can name, and `group-member-set`
 - [ ] `owner`, `group`, `acl`, `acl-restrictions`, `inherited-acl-set`, `principal-collection-set`
 - [ ] `supported-privilege-set` and `current-user-privilege-set`
 - [ ] ACL method

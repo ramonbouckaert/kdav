@@ -9,6 +9,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.SystemUser
 import io.bouckaert.kdav.storage.TransferResult
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -56,13 +57,16 @@ private const val MAX_DISCARDED_BODY = 1024 * 1024L
 
 /** Answers requests from one [user], if it is known who they are. */
 internal class WebDavHandler(private val store: ResourceStore, private val user: User?) {
+    /** Without a Linux user of their own, a user has the file permissions of the one that runs this process. */
+    private val principal by lazy { user?.let { Principal(it.systemUser ?: SystemUser.process) } }
+
     suspend fun handle(call: ApplicationCall) {
         val method = methods[call.request.httpMethod] ?: return call.respond(HttpStatusCode.NotImplemented)
         try {
             val target = target(call)
             try {
                 checkIfHeader(call, target)
-                method(this, call, target)
+                if (target.path.isWithin(Principal.ROOT)) principal(call, target) else method(this, call, target)
             } catch (e: StoreException) {
                 throw DavException(e.reason.status, e.condition, e.href(target))
             } catch (e: ConditionFailedException) {
@@ -119,6 +123,31 @@ internal class WebDavHandler(private val store: ResourceStore, private val user:
         call.response.header(HttpHeaders.DAV, COMPLIANCE_CLASSES)
         call.allow(store.find(target.path))
         call.respond(HttpStatusCode.OK)
+    }
+
+    /**
+     * Answers a request for a principal. RFC 3744 section 2 asks only for PROPFIND, so there is no `DAV` header,
+     * which would promise more methods (RFC 4918 section 10.1).
+     */
+    private suspend fun principal(call: ApplicationCall, target: Target) {
+        require(Privilege.Read)
+        val user = principal
+        val principal = user?.find(target.path)
+        if (principal == null || target.hasTrailingSlash) throw DavException(HttpStatusCode.NotFound)
+        if (call.request.httpMethod != PROPFIND) {
+            call.response.header(HttpHeaders.Allow, "${HttpMethod.Options.value}, ${PROPFIND.value}")
+            val isOptions = call.request.httpMethod == HttpMethod.Options
+            return call.respond(if (isOptions) HttpStatusCode.OK else HttpStatusCode.MethodNotAllowed)
+        }
+        call.response.header(HttpHeaders.Vary, PREFER)
+        val request = parsePropfind(call.receiveXml())
+        val isMinimal = call.preferences.isMinimal
+        call.preferencesApplied(MINIMAL.takeIf { isMinimal })
+        call.respondMultiStatus {
+            response(target.href(target.path, isCollection = false)) {
+                properties(request, principal, user, target, omitMissing = isMinimal)
+            }
+        }
     }
 
     private suspend fun get(call: ApplicationCall, target: Target) {
@@ -328,7 +357,7 @@ internal class WebDavHandler(private val store: ResourceStore, private val user:
         call.preferencesApplied(MINIMAL.takeIf { isMinimal }, DEPTH_NOROOT.takeIf { excludesRoot })
         call.respondMultiStatus {
             fun write(path: ResourcePath, resource: Resource) = response(target.href(path, resource.isCollection)) {
-                properties(request, LocatedResource(target, path, resource), omitMissing = isMinimal)
+                properties(request, LocatedResource(target, path, resource, principal), omitMissing = isMinimal)
             }
 
             if (!excludesRoot) write(target.path, resource)
@@ -521,7 +550,7 @@ private fun ApplicationCall.validators(resource: Resource) {
 private suspend fun ApplicationCall.respondContent(status: HttpStatusCode, target: Target, content: Content) {
     val resource = content.resource
     resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
-    val type = LocatedResource(target, target.path, resource).contentType
+    val type = resource.contentTypeAt(target.path)
     if (request.httpMethod == HttpMethod.Head) {
         respond(object : OutgoingContent.NoContent() {
             override val status = status

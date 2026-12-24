@@ -11,7 +11,8 @@ class ThreadUserTest {
     fun `a virtual thread cannot act as another user`() {
         val failure = CompletableFuture<Throwable?>()
         Thread.startVirtualThread {
-            failure.complete(runCatching { ThreadUser.run(SystemUser(1, 1, listOf(1))) { } }.exceptionOrNull())
+            val daemon = SystemUser(1, "daemon", 1, emptyList())
+            failure.complete(runCatching { ThreadUser.run(daemon) { } }.exceptionOrNull())
         }
         assertContains(failure.get()?.message.orEmpty(), "platform threads")
     }

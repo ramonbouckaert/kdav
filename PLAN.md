@@ -19,6 +19,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 | Configuration | `kdav-server` reads a `config.json` file: users, the Linux user each maps to, how they can log in, and what they are denied. [README.md](README.md#configuration) describes it |
 | Authentication | kdav has its own passwords, separate from system accounts, so Digest (RFC 4918 §20.1) can be supported. Basic is allowed only over HTTPS |
 | Users | kdav accesses files as the Linux user of whoever sent the request, so the kernel checks permissions. Root has to start it |
+| Principals | Linux users and groups, at `/.kdav-principals/users/<number>` and `/.kdav-principals/groups/<number>`. POSIX ACLs store the same numbers. No collection lists these URLs, which RFC 4918 §5.1 allows |
 | Sync (RFC 6578) | Snapshots as sync tokens and `zfs diff` for changes, with a 7-day expiry. |
 
 ## Deviations from the RFCs
@@ -101,9 +102,14 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **MOVE to another dataset returns 502.** RFC 4918 §9.9.4 allows this. COPY between datasets works.
 - **GET on a collection returns 405.** RFC 4918 §9.4 leaves the response open.
 - **Symlinks and special files are not served**, so nothing outside the served directory is reachable.
-- **The names `.zfs` and `.kdav-upload-*` are reserved** at every level, for snapshots and unfinished
+- **The names `.zfs` and `.kdav-*` are reserved** at every level, for snapshots, principals, and unfinished
   uploads and copies.
-- **Principals are system users and groups only.**
+- **Principals are system users and groups only.** Accounts in `config.json` that share a Linux user share its
+  principal, because file permissions cannot tell them apart.
+- **Users can see only their own principal and those of their groups.** RFC 3744 will need more, so that one
+  user can give access to another.
+- **Principals support only OPTIONS and PROPFIND**, as RFC 3744 §2 allows. They send no `DAV` header, because
+  RFC 4918 §10.1 would then require PROPPATCH, COPY and MOVE too.
 - **ACLs are reported with deny ACEs.** RFC 3744 §6 models UNIX permissions this way: a grant, then
   deny-all, for each user or group. This matches POSIX, where the first matching entry decides.
   `DAV:acl-restrictions` therefore advertises `no-invert` and `required-principal`, not `grant-only`.

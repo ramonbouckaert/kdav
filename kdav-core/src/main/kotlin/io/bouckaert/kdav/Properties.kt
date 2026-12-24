@@ -11,15 +11,23 @@ import org.w3c.dom.Element
 import java.time.temporal.ChronoUnit
 import javax.xml.namespace.QName
 
-/** A resource at [path], and the request [target] that URLs in its properties are based on. */
-internal class LocatedResource(val target: Target, val path: ResourcePath, val resource: Resource)
+/** A resource at [path], the request [target] that URLs in its properties are based on, and who is asking. */
+internal class LocatedResource(
+    val target: Target,
+    val path: ResourcePath,
+    val resource: Resource,
+    val user: Principal?,
+)
 
 internal val CONTENT_LANGUAGE = dav("getcontentlanguage")
 internal val RESOURCE_TYPE = dav("resourcetype")
+private val DISPLAY_NAME = dav("displayname")
+private val CURRENT_USER = dav("current-user-principal")
+private val SUPPORTED_LIVE_PROPERTIES = dav("supported-live-property-set")
 
 /** The media type sent by GET, which `getcontenttype` must agree with. */
-internal val LocatedResource.contentType: ContentType
-    get() = resource.contentType?.let { runCatching { ContentType.parse(it) }.getOrNull() }
+internal fun Resource.contentTypeAt(path: ResourcePath): ContentType =
+    contentType?.let { runCatching { ContentType.parse(it) }.getOrNull() }
         ?: ContentType.defaultForFilePath(path.segments.lastOrNull().orEmpty())
 
 internal val Resource.contentLanguage: String? get() = properties[CONTENT_LANGUAGE]?.textContent?.trim()
@@ -35,21 +43,28 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     dav("getlastmodified") to { content(it.resource.lastModified) },
     dav("getetag") to { content(it.resource.etag) },
     dav("getcontentlength") to { content(if (it.resource.isCollection) null else it.resource.length.toString()) },
-    dav("getcontenttype") to { content(if (it.resource.isCollection) null else it.contentType.toString()) },
+    dav("getcontenttype") to {
+        content(if (it.resource.isCollection) null else it.resource.contentTypeAt(it.path).toString())
+    },
     dav("lockdiscovery") to { { activeLocks(it.resource.locks, it.target) } },
     dav("supportedlock") to { { supportedLocks() } },
     dav("quota-available-bytes") to { content(it.resource.quota?.available?.toString()) },
     dav("quota-used-bytes") to { content(it.resource.quota?.used?.toString()) },
     dav("add-member") to { if (it.resource.isCollection) addMember(it) else null },
-    dav("supported-live-property-set") to { { supportedLiveProperties(it) } },
+    CURRENT_USER to { { currentUser(it.user, it.target) } },
+    SUPPORTED_LIVE_PROPERTIES to { { supportedLiveProperties(it) } },
 )
 
-/** Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1 and RFC 3253 section 3.11 ask. */
+/**
+ * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1 and RFC 3253 section 3.11 ask.
+ * RFC 5397 does not say, but its property tells a client nothing that depends on the resource.
+ */
 private val propertiesNotInAll = setOf(
     dav("quota-available-bytes"),
     dav("quota-used-bytes"),
     dav("add-member"),
-    dav("supported-live-property-set"),
+    CURRENT_USER,
+    SUPPORTED_LIVE_PROPERTIES,
 )
 
 /** Properties that clients cannot change. */
@@ -59,12 +74,35 @@ internal val protectedProperties: Set<QName> = computedProperties.keys
 private fun addMember(collection: LocatedResource): Write =
     { element(dav("href"), collection.target.href(collection.path, true)) }
 
-/** RFC 3253 section 3.1.4. */
+/** RFC 5397 section 3. */
+private fun XmlWriter.currentUser(user: Principal?, target: Target) {
+    if (user == null) element(dav("unauthenticated")) else href(user, target)
+}
+
+private fun XmlWriter.href(principal: Principal, target: Target) =
+    element(dav("href"), target.href(principal.path, isCollection = false))
+
 private fun XmlWriter.supportedLiveProperties(target: LocatedResource) {
     val names = computedProperties.filterValues { it(target) != null }.keys
-    for (name in if (target.resource.isCollection) names else names + CONTENT_LANGUAGE) {
+    supportedLiveProperties(if (target.resource.isCollection) names else names + CONTENT_LANGUAGE)
+}
+
+/** RFC 3253 section 3.1.4. */
+private fun XmlWriter.supportedLiveProperties(names: Set<QName>) {
+    for (name in names) {
         element(dav("supported-live-property")) { element(dav("prop")) { element(name) } }
     }
+}
+
+/** The properties of a principal (RFC 3744 section 4), which are all protected. */
+private fun principalProperties(principal: Principal, user: Principal, target: Target): Map<QName, Write> = buildMap {
+    put(RESOURCE_TYPE) { element(dav("principal")) }
+    put(DISPLAY_NAME) { text(principal.name) }
+    put(dav("principal-URL")) { href(principal, target) }
+    put(dav("alternate-URI-set")) {}
+    put(dav("group-membership")) { for (group in principal.groups) href(group, target) }
+    put(CURRENT_USER) { currentUser(user, target) }
+    put(SUPPORTED_LIVE_PROPERTIES) { supportedLiveProperties(this@buildMap.keys) }
 }
 
 private fun content(value: String?): Write? = value?.let { { text(it) } }
@@ -102,13 +140,40 @@ private fun Element.propertyNames(): Set<QName> = childElements.mapTo(LinkedHash
 
 /** Writes the `DAV:propstat` elements answering [request] for one resource. */
 internal fun XmlWriter.properties(request: PropertyRequest, target: LocatedResource, omitMissing: Boolean) {
+    val names = computedProperties.keys + target.resource.properties.keys
+    properties(request, names, propertiesNotInAll, omitMissing) { property(it, target) }
+}
+
+/** Writes the `DAV:propstat` elements answering a [request] from [user] for [principal]. */
+internal fun XmlWriter.properties(
+    request: PropertyRequest,
+    principal: Principal,
+    user: Principal,
+    target: Target,
+    omitMissing: Boolean,
+) {
+    val properties = principalProperties(principal, user, target)
+    // RFC 3744 section 4 asks for the rest to be left out of allprop.
+    val notInAll = properties.keys - setOf(RESOURCE_TYPE, DISPLAY_NAME)
+    properties(request, properties.keys, notInAll, omitMissing) { name ->
+        properties[name]?.let { content -> { element(name) { content() } } }
+    }
+}
+
+/** Writes the answer to [request] for a resource with properties called [names]. */
+private fun XmlWriter.properties(
+    request: PropertyRequest,
+    names: Set<QName>,
+    notInAll: Set<QName>,
+    omitMissing: Boolean,
+    property: (QName) -> Write?,
+) {
     val wanted = when (request) {
         is PropertyRequest.Only -> request.named
-        is PropertyRequest.All ->
-            computedProperties.keys - propertiesNotInAll + target.resource.properties.keys + request.named
-        PropertyRequest.Names -> computedProperties.keys + target.resource.properties.keys
+        is PropertyRequest.All -> names - notInAll + request.named
+        PropertyRequest.Names -> names
     }
-    val found = wanted.mapNotNull { name -> property(name, target)?.let { name to it } }.toMap()
+    val found = wanted.mapNotNull { name -> property(name)?.let { name to it } }.toMap()
     val missing = if (omitMissing) emptySet() else request.named - found.keys
 
     if (found.isNotEmpty() || missing.isEmpty()) {

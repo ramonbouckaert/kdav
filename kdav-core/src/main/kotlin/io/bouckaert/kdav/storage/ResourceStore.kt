@@ -86,6 +86,9 @@ public open class StoreException(public val reason: Reason, cause: Throwable? = 
  */
 public class LockedException(public val lock: Lock, public val isConflict: Boolean) : StoreException(Reason.Locked)
 
+/** Names that start with this are for kdav's own use. A store must hide them, and refuse to create them. */
+public const val RESERVED_PREFIX: String = ".kdav-"
+
 /**
  * Where resources live. Failures are reported as [StoreException].
  *

@@ -89,7 +89,7 @@ class WebDavTest {
     fun `reserved names are hidden and refused`() = webDavTest {
         directory.resolve(".kdav-upload-x").writeText("partial")
         assertEquals(listOf("/"), propfind("/", "1").hrefs)
-        for (path in listOf("/.kdav-upload-x", "/.zfs")) {
+        for (path in listOf("/.kdav-upload-x", "/.kdav-other", "/.zfs")) {
             assertEquals(HttpStatusCode.NotFound, send("GET", path).status)
             assertEquals(HttpStatusCode.Forbidden, send("PUT", path, "x").status)
             assertEquals(HttpStatusCode.Forbidden, send("MKCOL", path).status)

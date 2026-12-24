@@ -15,6 +15,7 @@ import io.bouckaert.kdav.storage.LockResult
 import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.PutResult
+import io.bouckaert.kdav.storage.RESERVED_PREFIX
 import io.bouckaert.kdav.storage.Quota
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourceFailure
@@ -100,7 +101,7 @@ public class ZfsStore private constructor(
         require(systemUser == null || ThreadUser.canBe(systemUser)) {
             "kdav must be run by root to act as other Linux users"
         }
-        val other = systemUser?.takeIf { it.id != ThreadUser.process.id }
+        val other = systemUser?.takeIf { it.id != SystemUser.process.id }
         return ZfsStore(root, dispatcher, clock, mutexes, changes, user.name, other)
     }
 
@@ -957,7 +958,7 @@ public class ZfsStore private constructor(
 
     /** Runs [block] with the file permissions of the server instead. */
     private fun <T> asServer(block: () -> T): T =
-        if (systemUser == null) block() else ThreadUser.run(ThreadUser.process, block)
+        if (systemUser == null) block() else ThreadUser.run(SystemUser.process, block)
 
     private inline fun <T> translate(block: () -> T): T = try {
         block()
@@ -982,7 +983,7 @@ public class ZfsStore private constructor(
     }
 
     private companion object {
-        const val UPLOAD_PREFIX = ".kdav-upload-"
+        const val UPLOAD_PREFIX = RESERVED_PREFIX + "upload-"
         const val SNAPSHOT_DIRECTORY = ".zfs"
 
         /** The bit in a directory's mode that restricts deletion. */
@@ -1011,6 +1012,6 @@ public class ZfsStore private constructor(
 
         val octalEscape = Regex("""\\(\d{3})""")
 
-        fun isReserved(name: String) = name == SNAPSHOT_DIRECTORY || name.startsWith(UPLOAD_PREFIX)
+        fun isReserved(name: String) = name == SNAPSHOT_DIRECTORY || name.startsWith(RESERVED_PREFIX)
     }
 }

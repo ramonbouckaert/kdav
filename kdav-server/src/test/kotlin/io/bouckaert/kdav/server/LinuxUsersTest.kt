@@ -146,6 +146,19 @@ class LinuxUsersTest {
     }
 
     @Test
+    fun `users can find out who they are`() {
+        val body = "<propfind xmlns='DAV:'><prop><current-user-principal/><displayname/></prop></propfind>"
+        fun principal(user: String) = Regex("<D:current-user-principal><D:href>([^<]*)</D:href>")
+            .find(send(user, "PROPFIND", "/", "Depth" to "0", body = body).body())!!.groupValues[1]
+        assertEquals("/.kdav-principals/users/1", principal("alice"))
+        assertEquals("/.kdav-principals/users/2", principal("bob"))
+        assertEquals(principal("alice"), principal("reader")) // has the same Linux user
+        val self = send("alice", "PROPFIND", principal("alice"), "Depth" to "0", body = body).body()
+        assertContains(self, "<D:displayname>daemon</D:displayname>")
+        assertEquals(404, status("bob", "PROPFIND", principal("alice")))
+    }
+
+    @Test
     fun `restrictions apply on top of file permissions`() {
         assertEquals(201, status("alice", "PUT", "/a", body = "x"))
         assertEquals("x", send("reader", "GET", "/a").body()) // has the same Linux user as alice

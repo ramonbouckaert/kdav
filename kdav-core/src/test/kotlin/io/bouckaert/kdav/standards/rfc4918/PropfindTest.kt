@@ -84,7 +84,8 @@ class PropfindTest {
         send("PUT", "/a", "x")
         val result = propfind("/a", body = """<D:propfind xmlns:D="DAV:"><D:propname/></D:propfind>""")
         // RFC 3253 section 3.11 keeps this one out of allprop.
-        val expected = propfind("/a").properties("/a").keys + davName("supported-live-property-set")
+        val expected = propfind("/a").properties("/a").keys +
+            davName("supported-live-property-set") + davName("current-user-principal")
         assertEquals(expected, result.properties("/a").keys)
         assertTrue(result.properties("/a").values.all { !it.hasChildNodes() })
     }
