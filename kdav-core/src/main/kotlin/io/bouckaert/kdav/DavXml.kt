@@ -71,7 +71,7 @@ internal val Element.childElements: List<Element>
 
 internal fun Element.child(name: QName): Element? = childElements.firstOrNull { it.qName == name }
 
-private val Element.attributeList: List<Attr>
+internal val Element.attributeList: List<Attr>
     get() = (0 until attributes.length).map { attributes.item(it) as Attr }
 
 /** A new `DAV:` element containing only text. */
@@ -178,9 +178,11 @@ internal inline fun XmlWriter.response(href: String, content: XmlWriter.() -> Un
 internal inline fun XmlWriter.propstat(
     status: HttpStatusCode,
     condition: String? = null,
+    description: String? = null,
     properties: XmlWriter.() -> Unit,
 ) = element(dav("propstat")) {
     element(dav("prop")) { properties() }
     status(status)
     if (condition != null) element(dav("error")) { element(dav(condition)) }
+    if (description != null) element(dav("responsedescription"), description)
 }

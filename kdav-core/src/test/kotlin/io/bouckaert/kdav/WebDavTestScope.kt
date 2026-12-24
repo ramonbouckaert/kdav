@@ -224,6 +224,10 @@ class MultiStatus(root: Element) {
     fun condition(href: String, status: Int): QName? =
         propstats(href, status).single().child(dav("error"))?.childElements?.single()?.qName
 
+    /** The explanation, for people, of why properties have [status]. */
+    fun description(href: String, status: Int): String? =
+        propstats(href, status).single().child(dav("responsedescription"))?.textContent
+
     /** Property elements reported with [status]. */
     fun properties(href: String, status: Int = 200): Map<QName, Element> =
         propstats(href, status)

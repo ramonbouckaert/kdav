@@ -7,11 +7,16 @@ import javax.xml.namespace.QName
 /** One property in a PROPPATCH. A null [value] removes it. */
 internal class PropertyChange(val name: QName, val value: Element?)
 
-/** Why a property cannot be changed. */
-internal data class Refusal(val status: HttpStatusCode, val condition: String? = null)
+/** Why a property cannot be changed. The [description] is for people. */
+internal data class Refusal(
+    val status: HttpStatusCode,
+    val condition: String? = null,
+    val description: String? = null,
+)
 
-private const val LANGUAGE_TAG = "[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*"
-private val languageTags = Regex("$LANGUAGE_TAG([ \t]*,[ \t]*$LANGUAGE_TAG)*")
+// Possessive, because Java would otherwise need a deep stack for a long list.
+private const val LANGUAGE_TAG = "[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*+"
+private val languageTags = Regex("$LANGUAGE_TAG(?:[ \t]*,[ \t]*$LANGUAGE_TAG)*+")
 
 /** Whether [value] is valid, and so also safe to send, as a Content-Language header. */
 internal fun isContentLanguage(value: String): Boolean = languageTags.matches(value)
@@ -45,6 +50,9 @@ private fun Element.properties(): List<Element> =
 
 internal fun PropertyChange.refusal(): Refusal? = when {
     name in protectedProperties -> Refusal(HttpStatusCode.Forbidden, "cannot-modify-protected-property")
+    // RFC 4316 section 4.2.
+    value?.datatype != null && !value.fitsDatatype() ->
+        Refusal(HttpStatusCode.UnprocessableEntity, description = "Does not parse as xs:${value.datatype}")
     name == CONTENT_LANGUAGE && value != null && !isContentLanguage(value.textContent.trim()) ->
         Refusal(HttpStatusCode.Conflict)
     else -> null
@@ -66,11 +74,18 @@ internal fun Map<QName, Element>.after(changes: List<PropertyChange>): Map<QName
     return result
 }
 
-/** Writes the outcome of [changes]. If any were refused, none were made and the rest failed because of that. */
+/**
+ * Writes the outcome of [changes]. If any were refused, none were made and the rest failed because of that. Otherwise
+ * this confirms the types that kdav has checked (RFC 4316 section 4).
+ */
 internal fun XmlWriter.outcome(changes: List<PropertyChange>, refusals: Map<QName, Refusal>) {
     val others = Refusal(if (refusals.isEmpty()) HttpStatusCode.OK else HttpStatusCode.FailedDependency)
+    // The last change to a property is the one that counts.
+    val datatypes = if (refusals.isEmpty()) changes.associate { it.name to it.value?.datatype } else emptyMap()
     val byOutcome = changes.map { it.name }.distinct().groupBy { refusals[it] ?: others }
     for ((outcome, names) in byOutcome) {
-        propstat(outcome.status, outcome.condition) { names.forEach { element(it) } }
+        propstat(outcome.status, outcome.condition, outcome.description) {
+            for (name in names) typedElement(name, datatypes[name])
+        }
     }
 }

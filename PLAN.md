@@ -130,6 +130,11 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **GET on a collection returns 405**, unless it asks for a mount document. RFC 4918 §9.4 leaves the response open.
 - **A mount document names the collection itself**, without `dm:open`, which RFC 4709 §3.3 makes optional. The user
   may not have access to the collections above it.
+- **Only the types that XML Schema defines are checked**, apart from `ID`, `IDREF`, `ENTITY` and `NOTATION`, which
+  need a whole document. RFC 4316 §3 leaves the choice open. A property with any other type is stored with it, but the
+  response to PROPPATCH does not confirm the type.
+- **Quota properties are sent without a type.** RFC 4316 §3 asks for types only where they tell the client something,
+  and RFC 4331 already says that these are numbers.
 - **Symlinks and special files are not served**, so nothing outside the served directory is reachable.
 - **The names `.zfs` and `.kdav-*` are reserved** at every level, for snapshots, principals, and unfinished
   uploads and copies.

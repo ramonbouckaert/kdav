@@ -17,7 +17,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 7 | [RFC 5842](#rfc-5842-bindings) Bindings | Experimental | ✅ |
 | 8 | [RFC 4437](#rfc-4437-redirect-references) Redirect references | Experimental | ✅ |
 | 9 | [RFC 4709](#rfc-4709-mounting) Mounting | Informational | ✅ |
-| 10 | [RFC 4316](#rfc-4316-property-datatypes) Property datatypes | Experimental | ⬜ |
+| 10 | [RFC 4316](#rfc-4316-property-datatypes) Property datatypes | Experimental | ✅ |
 | 11 | [RFC 3648](#rfc-3648-ordered-collections) Ordered collections | Standards | ⬜ |
 | 12 | [RFC 6578](#rfc-6578-collection-sync) Collection sync | Standards | ⬜ |
 | 13 | [RFC 3744](#rfc-3744-access-control) Access control | Standards | 🟡 |
@@ -111,8 +111,8 @@ Without bindings to collections there can be no loops, so 208 and 508 (§7) are 
 
 ## RFC 4316: Property datatypes
 
-- [ ] `xsi:type` kept on PROPPATCH and returned by PROPFIND
-- [ ] Values validated against supported types
+- [x] `xsi:type` kept on PROPPATCH and returned by PROPFIND
+- [x] Values validated against the types that XML Schema defines, and refused with 422 if they do not fit
 
 ## RFC 3648: Ordered collections
 

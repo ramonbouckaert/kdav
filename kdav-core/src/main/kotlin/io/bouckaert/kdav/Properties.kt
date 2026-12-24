@@ -215,5 +215,5 @@ private fun XmlWriter.properties(
 private fun property(name: QName, target: LocatedResource): Write? {
     val computed = computedProperties[name]
     if (computed != null) return computed(target)?.let { content -> { element(name) { content() } } }
-    return target.resource.properties[name]?.let { { copy(it) } }
+    return target.resource.properties[name]?.let { { copy(it.withoutObviousDatatype()) } }
 }

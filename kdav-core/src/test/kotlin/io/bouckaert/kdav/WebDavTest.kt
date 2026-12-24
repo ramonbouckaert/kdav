@@ -10,7 +10,9 @@ import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -216,6 +218,21 @@ class WebDavTest {
         assertEquals(404, status("GET", "/missing/?action=davmount"))
         val redirected = send("GET", "/ref/?action=davmount").headers["Location"]!!
         assertTrue(redirected.endsWith("/c/?action=davmount"), redirected)
+    }
+
+    @Test
+    fun `a type is checked when a collection is created too`() = webDavTest {
+        suspend fun create(value: String) = send(
+            "MKCOL",
+            "/c",
+            """<D:mkcol xmlns:D="DAV:" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                xmlns:xs="http://www.w3.org/2001/XMLSchema"><D:set><D:prop>
+                <p xsi:type="xs:date">$value</p></D:prop></D:set></D:mkcol>""",
+        ) { contentType(ContentType.Application.Xml) }
+        assertEquals(HttpStatusCode.UnprocessableEntity, create("today").status)
+        assertEquals(false, isMapped("/c"))
+        assertEquals(HttpStatusCode.Created, create("2026-12-24").status)
+        assertContains(send("PROPFIND", "/c").bodyAsText(), "xsi:type=\"xs:date\"")
     }
 
     @Test
