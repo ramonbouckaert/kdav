@@ -19,6 +19,9 @@ It needs Java 27. The tests also need two small ZFS datasets and the litmus WebD
 kdav-server/build/install/kdav-server/bin/kdav-server config.json
 ```
 
+To let people open a folder in their WebDAV client from a web page, link to the folder's URL with
+`?action=davmount` added (RFC 4709). The client has to support that.
+
 ## Configuration
 
 `kdav-server` reads the file given as its argument, or `config.json` in the current directory:

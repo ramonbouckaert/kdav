@@ -205,6 +205,36 @@ class WebDavTest {
     }
 
     @Test
+    fun `only a collection has a mount document, and only if asked for`() = webDavTest {
+        send("MKCOL", "/c")
+        send("PUT", "/a", "x")
+        redirect("/ref", "/c/")
+        for (path in listOf("/c/", "/c/?x", "/c/?action", "/c/?action=other")) {
+            assertEquals(HttpStatusCode.MethodNotAllowed, send("GET", path).status, path)
+        }
+        assertEquals("x", text("/a?action=davmount"))
+        assertEquals(404, status("GET", "/missing/?action=davmount"))
+        val redirected = send("GET", "/ref/?action=davmount").headers["Location"]!!
+        assertTrue(redirected.endsWith("/c/?action=davmount"), redirected)
+    }
+
+    @Test
+    fun `HEAD describes a mount document`() = webDavTest {
+        val (get, head) = listOf("GET", "HEAD").map { send(it, "/?action=davmount") }
+        assertEquals("", head.bodyAsText())
+        assertEquals(get.bodyAsText().length.toString(), head.headers["Content-Length"])
+        for (header in listOf("Content-Type", "Content-Length", "Cache-Control")) {
+            assertEquals(get.headers[header], head.headers[header], header)
+        }
+    }
+
+    @Test
+    fun `a mount document says which scheme the client is using`() = webDavTest(isSecure = true) {
+        val response = send("GET", "/?action=davmount") { headers["Host"] = "example.com" }
+        assertContains(response.bodyAsText(), "<dm:url>https://example.com/</dm:url>")
+    }
+
+    @Test
     fun `a redirect says which scheme the client is using`() {
         for ((isSecure, scheme) in listOf(false to "http", true to "https")) webDavTest(isSecure = isSecure) {
             redirect("/ref", "/target")
@@ -427,6 +457,7 @@ class WebDavTest {
         val isDenied: Map<String, Pair<Set<Privilege>, suspend WebDavTestScope.() -> Int>> = mapOf(
             "OPTIONS" to (setOf(Read) to { status("OPTIONS", "/a") }),
             "GET" to (setOf(Read) to { status("GET", "/a") }),
+            "GET of a mount document" to (setOf(Read) to { status("GET", "/c/?action=davmount") }),
             "PROPFIND" to (setOf(Read) to { status("PROPFIND", "/") }),
             "PUT over a file" to (setOf(WriteContent) to { status("PUT", "/a", body = "new") }),
             "PUT" to (setOf(Bind) to { status("PUT", "/new", body = "new") }),

@@ -16,7 +16,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 6 | [RFC 5397](#rfc-5397-current-user-principal) Current user principal | Standards | ✅ |
 | 7 | [RFC 5842](#rfc-5842-bindings) Bindings | Experimental | ✅ |
 | 8 | [RFC 4437](#rfc-4437-redirect-references) Redirect references | Experimental | ✅ |
-| 9 | [RFC 4709](#rfc-4709-mounting) Mounting | Informational | ⬜ |
+| 9 | [RFC 4709](#rfc-4709-mounting) Mounting | Informational | ✅ |
 | 10 | [RFC 4316](#rfc-4316-property-datatypes) Property datatypes | Experimental | ⬜ |
 | 11 | [RFC 3648](#rfc-3648-ordered-collections) Ordered collections | Standards | ⬜ |
 | 12 | [RFC 6578](#rfc-6578-collection-sync) Collection sync | Standards | ⬜ |
@@ -107,7 +107,7 @@ Without bindings to collections there can be no loops, so 208 and 508 (§7) are 
 
 ## RFC 4709: Mounting
 
-- [ ] `application/davmount+xml` documents
+- [x] `application/davmount+xml` documents, from GET with `?action=davmount` on any collection
 
 ## RFC 4316: Property datatypes
 

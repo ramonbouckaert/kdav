@@ -127,7 +127,9 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **`getcontenttype` and `creationdate` are protected.** RFC 4918 §15.1 and §15.5 allow this. PUT sets
   the content type.
 - **MOVE to another dataset returns 502.** RFC 4918 §9.9.4 allows this. COPY between datasets works.
-- **GET on a collection returns 405.** RFC 4918 §9.4 leaves the response open.
+- **GET on a collection returns 405**, unless it asks for a mount document. RFC 4918 §9.4 leaves the response open.
+- **A mount document names the collection itself**, without `dm:open`, which RFC 4709 §3.3 makes optional. The user
+  may not have access to the collections above it.
 - **Symlinks and special files are not served**, so nothing outside the served directory is reachable.
 - **The names `.zfs` and `.kdav-*` are reserved** at every level, for snapshots, principals, and unfinished
   uploads and copies.

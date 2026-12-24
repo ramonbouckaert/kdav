@@ -215,7 +215,10 @@ internal class WebDavHandler(
     private suspend fun get(call: ApplicationCall, target: Target) {
         require(Privilege.Read)
         val resource = find(target)
-        if (resource.isCollection) return call.methodNotAllowed(resource)
+        if (resource.isCollection) {
+            val isMount = call.request.queryParameters["action"] == "davmount"
+            return if (isMount) mount(call, target) else call.methodNotAllowed(resource)
+        }
         if (resource.redirect != null) throw DavException(HttpStatusCode.Forbidden) // RFC 4437 section 5
 
         val content = store.open(target.path)
@@ -223,6 +226,18 @@ internal class WebDavHandler(
             call.validators(content.resource)
             call.checkPreconditions(content.resource, isRead = true)
             call.respondContent(HttpStatusCode.OK, target, content)
+        }
+    }
+
+    /** Sends a document that opens a collection in the user's WebDAV client (RFC 4709). */
+    private suspend fun mount(call: ApplicationCall, target: Target) {
+        val url = call.server + target.href(target.path, isCollection = true)
+        val document = mountDocument(url, user?.name).toByteArray()
+        call.response.header(HttpHeaders.CacheControl, "private") // it is for this user (section 3.4)
+        if (call.request.httpMethod == HttpMethod.Head) {
+            call.respondHead(HttpStatusCode.OK, mountContentType, document.size.toLong())
+        } else {
+            call.respondBytes(document, mountContentType)
         }
     }
 
@@ -770,15 +785,19 @@ private suspend fun ApplicationCall.respondContent(status: HttpStatusCode, targe
     resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
     val type = resource.contentTypeAt(target.path)
     if (request.httpMethod == HttpMethod.Head) {
-        respond(object : OutgoingContent.NoContent() {
-            override val status = status
-            override val contentLength = resource.length
-            override val contentType = type
-        })
+        respondHead(status, type, resource.length)
     } else {
         respondOutputStream(type, status, resource.length) { content.stream.copyTo(this) }
     }
 }
+
+/** Answers a HEAD request, for which GET would send this [length] and [type]. */
+private suspend fun ApplicationCall.respondHead(status: HttpStatusCode, type: ContentType, length: Long) =
+    respond(object : OutgoingContent.NoContent() {
+        override val status = status
+        override val contentLength = length
+        override val contentType = type
+    })
 
 /** Whether the request may replace something. */
 private val ApplicationCall.overwrite: Boolean
