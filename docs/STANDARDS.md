@@ -14,7 +14,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | 🟡 |
 | 5 | [RFC 5995](#rfc-5995-post-to-add-members) POST to add members | Standards | ✅ |
 | 6 | [RFC 5397](#rfc-5397-current-user-principal) Current user principal | Standards | ✅ |
-| 7 | [RFC 5842](#rfc-5842-bindings) Bindings | Experimental | ⬜ |
+| 7 | [RFC 5842](#rfc-5842-bindings) Bindings | Experimental | ✅ |
 | 8 | [RFC 4437](#rfc-4437-redirect-references) Redirect references | Experimental | ⬜ |
 | 9 | [RFC 4709](#rfc-4709-mounting) Mounting | Informational | ⬜ |
 | 10 | [RFC 4316](#rfc-4316-property-datatypes) Property datatypes | Experimental | ⬜ |
@@ -86,10 +86,14 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 
 `DAV: bind`
 
-- [ ] `DAV:resource-id` and `DAV:parent-set`
-- [ ] BIND, UNBIND, REBIND for non-collections
-- [ ] Refuse bindings to collections (D-5842-1) and across datasets (D-5842-2)
-- [ ] Locks and properties shared by all bindings of a resource
+- [x] `DAV:resource-id`. `DAV:parent-set` is left out (D-5842-3)
+- [x] BIND for non-collections, UNBIND and REBIND for everything, all of them atomic
+- [x] Refuse bindings to collections (D-5842-1) and across datasets (D-5842-2)
+- [x] Locks and properties shared by all bindings of a resource (§2.6, §9)
+- [x] COPY keeps the bindings of what it overwrites, and copies those within a collection (§2.3)
+- [x] DELETE and MOVE leave other bindings alone (§2.4, §2.5)
+
+Without bindings to collections there can be no loops, so 208 and 508 (§7) are never needed.
 
 ## RFC 4437: Redirect references
 

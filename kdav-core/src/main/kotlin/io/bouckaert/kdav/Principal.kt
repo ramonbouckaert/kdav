@@ -3,6 +3,8 @@ package io.bouckaert.kdav
 import io.bouckaert.kdav.storage.RESERVED_PREFIX
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.SystemUser
+import io.bouckaert.kdav.storage.zfs.uuid
+import java.util.UUID
 
 /**
  * A Linux user or group as a resource (RFC 3744 section 2), because those are what file permissions can refer to.
@@ -21,6 +23,9 @@ internal class Principal private constructor(
 
     /** Finds a principal that this user can see: themselves, and the groups that they are in. */
     fun find(path: ResourcePath): Principal? = (groups + this).find { it.path == path }
+
+    /** Identifies this principal for all time, given the ID of the store's [root]. */
+    fun idOn(root: UUID): UUID = uuid(root, path.segments.joinToString("/").toByteArray())
 
     companion object {
         /** Every principal is beneath this. It is not a resource itself, and no collection lists it. */

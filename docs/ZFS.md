@@ -4,7 +4,7 @@ kdav assumes it serves a directory on a ZFS dataset and keeps state in ZFS itsel
 database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.md).
 
 Implemented so far: collections and files, content type, dead properties, locks, replacing file
-contents, copying and moving, quota, and Linux users.
+contents, copying and moving, bindings, quota, and Linux users.
 
 ## Mapping
 
@@ -15,7 +15,7 @@ contents, copying and moving, quota, and Linux users.
 | Content language | Extended attribute `user.xdg.language` | Also a freedesktop.org convention, though only a proposed one |
 | Dead properties, `displayname` | One extended attribute, `user.kdav.properties`, with `xattr=sa` | 32K in total per resource; more is refused with 507. [Why](#dead-properties) |
 | Locks | Extended attribute on the lock root, `user.kdav.locks` | 16K in total per resource. ZFS has no locks of its own that fit. [Why](#locks) |
-| `resource-id` | Undecided | See the open questions in [PLAN.md](../PLAN.md#open-questions) |
+| `resource-id` | Dataset ID, inode number and generation number | Nothing is stored. [Details](#bindings) |
 | Bindings (RFC 5842) | Hard links | Files only: directories cannot be hard linked, so collections refuse with `DAV:binding-allowed` |
 | Access control (RFC 3744) | POSIX ACLs, `acltype=posix` | Reported with deny ACEs, as in RFC 3744 §6 |
 | Versions (RFC 3253) | `.zfs/snapshot/<name>/<path>` | Consecutive snapshots with the file unchanged count as one version |
@@ -76,6 +76,12 @@ Other programs that write to the dataset are not stopped by it.
 - A Depth infinity LOCK, and MOVE of a collection, have to look at everything in the collection first.
 - An expired lock is ignored, and removed the next time the locks on that resource change.
 
+A lock on a collection has to protect a file in it from changes made through the file's other hard links too.
+Neither Linux nor ZFS can say where those are, so kdav cannot find the locked collection from the other side. When
+a lock or a new binding makes it necessary, it therefore records the file's path in the locked collection in an
+attribute on the file, `user.kdav.bindings`. A recorded path counts only while it still leads to the same file, so
+nothing has to be cleaned up. There is room for 8K of paths.
+
 ### Replacing file contents
 
 Replacing a file by rename is atomic but creates a new inode, which would break its hard links and
@@ -90,9 +96,14 @@ or if kdav is killed during the clone.
 
 ### COPY and MOVE
 
-COPY builds the whole copy under a hidden temporary name next to the destination, then renames it
-into place, so a half-finished copy is never visible. The copy gets all of the source's extended
-attributes, but the ACL of a newly created file, as RFC 3744 §7.4 requires.
+COPY first builds the whole copy under a hidden temporary name next to the destination. If nothing is there, the
+copy is then renamed into place, so nobody sees half of it. It gets all of the source's extended attributes except
+locks, but the ACL of a newly created file, as RFC 3744 §7.4 requires. Hard links within a collection stay hard
+links in the copy.
+
+If something is there already, it has to stay the same resource, with the same hard links (RFC 5842 §2.3). So each
+file is overwritten in place, like a PUT, and gets the source's attributes instead of its own. Whatever else was in
+a collection is deleted first. Before anything changes, kdav checks that all of that can be deleted.
 
 MOVE is a single rename. Two things follow from that:
 
@@ -101,14 +112,33 @@ MOVE is a single rename. Two things follow from that:
 - A collection with another dataset mounted inside it cannot be moved, because the mount would go
   back to its old place the next time it was mounted. The request fails with 403.
 
-A file replaces a file atomically. If either is a collection, the destination is deleted first, as
-RFC 4918 §9.9.3 requires, after checking that the rename is likely to work.
+A file replaces a file atomically. If either is a collection, what is there is first checked to be deletable, then
+renamed to a hidden name. It is deleted after the move, or put back if the move fails.
 
 MKCOL with properties (RFC 5689) also builds the directory under a hidden name and renames it, so it
 never appears without its properties.
 
-If kdav is killed during a PUT, COPY or extended MKCOL, a hidden `.kdav-upload-*` file or directory can be left
-behind. Nothing removes these yet.
+If kdav is killed during any of these, a hidden `.kdav-upload-*` file or directory can be left behind. Nothing
+removes these yet. After a MOVE, BIND, UNBIND or REBIND, it could hold a collection that was being replaced or
+deleted.
+
+### Bindings
+
+A binding is a hard link, which is why it needs so little: content, properties, locks and permissions all belong to
+the inode. BIND links the file under a hidden name and renames it into place, so it can replace something in one step.
+REBIND is the same rename as MOVE. UNBIND removes a file, or renames a collection to a hidden name and then deletes
+it, so that it goes all at once.
+
+`DAV:resource-id` is a UUID made from three numbers that ZFS already keeps:
+
+- The dataset's ID, from `statfs`. ZFS chooses it at random when the dataset is created, so clones and received
+  copies get their own. The `guid` property is similar, but only the `zfs` program can read it.
+- The inode number.
+- The generation number, which is the transaction group that the file was created in. When ZFS uses an inode number
+  again, the generation is different.
+
+The last two come from `name_to_handle_at`, which is how NFS servers identify files. A UUID stored in an extended
+attribute would not do, because `cp -a` copies it.
 
 ### Quota
 

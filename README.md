@@ -6,8 +6,9 @@ A WebDAV server for the JVM, written in Kotlin and backed by ZFS.
 - `kdav-server`: a runnable server, configured with a [`config.json`](#configuration) file
 
 An application that embeds `kdav-core` should run with `--enable-native-access=ALL-UNNAMED`. Without it,
-Java prints a warning, and may in future refuse. kdav would then be unable to act as other Linux users, and
-would recognise a full disk or an exceeded quota only if the system's messages are in English.
+Java prints a warning, and may in future refuse. kdav would then be unable to act as other Linux users or to
+report `DAV:resource-id`, and would recognise a full disk or an exceeded quota only if the system's messages are
+in English.
 
 It needs Java 27. The tests also need two small ZFS datasets and the litmus WebDAV test suite (see
 [CLAUDE.md](CLAUDE.md)).

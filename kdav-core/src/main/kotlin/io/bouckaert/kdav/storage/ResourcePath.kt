@@ -15,5 +15,9 @@ public data class ResourcePath(val segments: List<String>) {
     /** Whether this is [other], or somewhere beneath it. */
     internal fun isWithin(other: ResourcePath): Boolean = segments.take(other.segments.size) == other.segments
 
+    /** The path of this resource after [from], which it is within, has moved to [to]. */
+    internal fun moved(from: ResourcePath, to: ResourcePath): ResourcePath =
+        ResourcePath(to.segments + segments.drop(from.segments.size))
+
     public operator fun div(name: String): ResourcePath = ResourcePath(segments + name)
 }

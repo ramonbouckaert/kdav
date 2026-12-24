@@ -103,6 +103,42 @@ class WebDavTestScope(val client: HttpClient, val directory: Path) {
         return condition.qName.localPart to condition.childElements.map { it.textContent }
     }
 
+    /** Every precondition code in an error response. */
+    suspend fun conditions(response: HttpResponse): Set<String> {
+        val error = parseXml(response.bodyAsBytes())
+        assertEquals(dav("error"), error.qName)
+        return error.childElements.map { it.qName.localPart }.toSet()
+    }
+
+    /** A BIND, REBIND, or without a [href] an UNBIND. */
+    suspend fun changeBinding(
+        method: String,
+        collection: String,
+        segment: String,
+        href: String? = null,
+        vararg headers: Pair<String, String>,
+    ): HttpResponse {
+        val content = "<D:segment>$segment</D:segment>" + if (href == null) "" else "<D:href>$href</D:href>"
+        val root = "D:${method.lowercase()}"
+        return send(method, collection, "<$root xmlns:D='DAV:'>$content</$root>") {
+            headers.forEach { (name, value) -> this.headers[name] = value }
+        }
+    }
+
+    /** Adds a binding, which must be new. */
+    suspend fun bind(collection: String, segment: String, href: String, vararg headers: Pair<String, String>) {
+        val response = changeBinding("BIND", collection, segment, href, *headers)
+        assertEquals(HttpStatusCode.Created, response.status, "BIND $segment to $href in $collection")
+    }
+
+    suspend fun resourceId(path: String): String {
+        val result = propfind(path, body = "<propfind xmlns='DAV:'><prop><resource-id/></prop></propfind>")
+        val property = result.properties(result.hrefs.single()).getValue(dav("resource-id"))
+        val href = property.childElements.single()
+        assertEquals(dav("href"), href.qName)
+        return href.textContent
+    }
+
     suspend fun text(path: String): String = send("GET", path).bodyAsText()
 
     suspend fun isMapped(path: String): Boolean = send("PROPFIND", path).status == HttpStatusCode.MultiStatus

@@ -145,6 +145,81 @@ class LinuxUsersTest {
         assertEquals(201, status("bob", "PUT", "/drop/b", body = "bob"))
     }
 
+    private fun changeBinding(user: String, method: String, collection: String, segment: String, href: String? = null) =
+        method.lowercase().let { root ->
+            val content = "<segment>$segment</segment>" + if (href == null) "" else "<href>$href</href>"
+            status(user, method, collection, body = "<$root xmlns='DAV:'>$content</$root>")
+        }
+
+    @Test
+    fun `a lock counts at another path even if a user cannot see where it was taken out`() {
+        assertEquals(201, status("alice", "MKCOL", "/private"))
+        directory("shared", "rwxrwxrwx")
+        for (name in listOf("file", "member")) {
+            assertEquals(201, status("alice", "PUT", "/private/$name", body = "alice"))
+            assertEquals(201, changeBinding("alice", "BIND", "/shared/", name, "/private/$name"))
+            server.chmod("666", "shared/$name")
+        }
+        server.chmod("700", "private")
+        val locks = mapOf("file" to "/private/file", "member" to "/private/").mapValues { (_, path) ->
+            val headers = if (path == "/private/") arrayOf("Depth" to "infinity") else emptyArray()
+            val lock = send("alice", "LOCK", path, *headers, body = lockInfo)
+            assertEquals(200, lock.statusCode())
+            val token = lock.headers().firstValue("Lock-Token").get()
+            for (name in listOf("file", "member")) {
+                assertEquals("alice", send("bob", "GET", "/shared/$name").body())
+                val isLocked = path.endsWith(name) || path == "/private/"
+                assertEquals(if (isLocked) 423 else 204, status("bob", "PUT", "/shared/$name", body = "alice"), path)
+            }
+            assertEquals(207, status("bob", "PROPFIND", "/shared/", "Depth" to "1"))
+            assertEquals(204, status("alice", "UNLOCK", path, "Lock-Token" to token))
+        }
+        assertEquals(2, locks.size)
+        assertEquals(204, status("bob", "PUT", "/shared/file", body = "bob"))
+        assertEquals("bob", send("alice", "GET", "/private/file").body())
+    }
+
+    @Test
+    fun `changes to bindings need the permission of the Linux user and happen entirely or not at all`() {
+        for (user in listOf("alice", "bob")) {
+            assertEquals(201, status(user, "MKCOL", "/$user"))
+            assertEquals(201, status(user, "PUT", "/$user/a", body = user))
+        }
+        assertEquals(403, changeBinding("bob", "BIND", "/alice/", "b", "/bob/a"))
+        assertEquals(403, changeBinding("bob", "BIND", "/alice/", "a", "/bob/a"))
+        assertEquals(403, changeBinding("bob", "REBIND", "/alice/", "b", "/bob/a"))
+        assertEquals(403, changeBinding("bob", "REBIND", "/bob/", "b", "/alice/a"))
+        assertEquals(403, changeBinding("bob", "UNBIND", "/alice/", "a"))
+
+        // Bob can delete some of this, but not what is in alice's collection.
+        server.chmod("777", "bob")
+        assertEquals(201, status("alice", "MKCOL", "/bob/c"))
+        assertEquals(201, status("alice", "PUT", "/bob/c/a", body = "alice"))
+        assertEquals(201, status("bob", "PUT", "/b", body = "bob"))
+        assertEquals(403, changeBinding("bob", "UNBIND", "/", "bob"))
+        assertEquals(403, changeBinding("bob", "BIND", "/", "bob", "/b"))
+        assertEquals(403, changeBinding("bob", "REBIND", "/", "bob", "/b"))
+        assertEquals("bob", send("bob", "GET", "/bob/a").body())
+        assertEquals("alice", send("bob", "GET", "/bob/c/a").body())
+        assertEquals(204, changeBinding("alice", "UNBIND", "/bob/", "c"))
+        assertEquals(204, changeBinding("bob", "REBIND", "/", "bob", "/b"))
+        assertEquals("bob", send("bob", "GET", "/bob").body())
+    }
+
+    @Test
+    fun `COPY does not overwrite another user's file`() {
+        directory("shared", "rwxrwxrwx")
+        assertEquals(201, status("alice", "PUT", "/shared/a", body = "alice"))
+        assertEquals(201, status("bob", "PUT", "/b", body = "bob"))
+        assertEquals(403, status("bob", "COPY", "/b", "Destination" to "/shared/a"))
+        assertEquals("alice", send("bob", "GET", "/shared/a").body())
+        server.chmod("666", "shared/a")
+        val owner = owner("shared/a")
+        assertEquals(204, status("bob", "COPY", "/b", "Destination" to "/shared/a"))
+        assertEquals("bob", send("alice", "GET", "/shared/a").body())
+        assertEquals(owner, owner("shared/a"))
+    }
+
     @Test
     fun `users can find out who they are`() {
         val body = "<propfind xmlns='DAV:'><prop><current-user-principal/><displayname/></prop></propfind>"

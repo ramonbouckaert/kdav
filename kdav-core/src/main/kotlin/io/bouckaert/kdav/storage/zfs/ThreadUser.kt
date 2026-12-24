@@ -8,12 +8,12 @@ import java.lang.foreign.MemoryLayout
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
-import java.lang.invoke.MethodHandle
 
 /**
  * Lets one thread access files as another Linux user, the way Samba does. The kernel then checks permissions
  * and sets the owner of new files. Only the user for file access changes, so that the other user cannot send
- * signals to this process. `Files.isWritable` and the like still answer for the user that runs the process.
+ * signals to this process. `Files.isWritable` and the like still answer for the user that runs the process, but
+ * [NativeCalls.canChange] does not.
  */
 internal object ThreadUser {
     private const val ROOT = 0
@@ -21,9 +21,9 @@ internal object ThreadUser {
 
     private val current = ThreadLocal.withInitial { SystemUser.process }
 
-    private val setUser = function("setfsuid", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
-    private val setGroup = function("setfsgid", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
-    private val systemCall = function(
+    private val setUser = nativeFunction("setfsuid", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
+    private val setGroup = nativeFunction("setfsgid", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
+    private val systemCall = nativeFunction(
         "syscall",
         FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS),
         Linker.Option.firstVariadicArg(1),
@@ -66,10 +66,5 @@ internal object ThreadUser {
             setUser.invoke(UNCHANGED) as Int == user.id
         check(isDone) { "Could not switch to Linux user ${user.id.toUInt()}" }
         current.set(user)
-    }
-
-    private fun function(name: String, type: FunctionDescriptor, vararg options: Linker.Option): MethodHandle {
-        val linker = Linker.nativeLinker()
-        return linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), type, *options)
     }
 }

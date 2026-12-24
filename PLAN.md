@@ -20,6 +20,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 | Authentication | kdav has its own passwords, separate from system accounts, so Digest (RFC 4918 §20.1) can be supported. Basic is allowed only over HTTPS |
 | Users | kdav accesses files as the Linux user of whoever sent the request, so the kernel checks permissions. Root has to start it |
 | Principals | Linux users and groups, at `/.kdav-principals/users/<number>` and `/.kdav-principals/groups/<number>`. POSIX ACLs store the same numbers. No collection lists these URLs, which RFC 4918 §5.1 allows |
+| Bindings (RFC 5842) | Hard links. `DAV:resource-id` comes from ZFS's own numbers for the dataset and the file, so nothing extra is stored |
 | Sync (RFC 6578) | Snapshots as sync tokens and `zfs diff` for changes, with a 7-day expiry. |
 
 ## Deviations from the RFCs
@@ -59,7 +60,8 @@ The RFCs allow these to be missing, but a client may notice.
 | D-3744-4 | 3744 §3 | Granting `write-content`, `write-properties`, `bind` or `unbind` separately; marked abstract under `DAV:write` | POSIX has one write bit |
 | D-3744-5 | 3744 §3.5-3.8 | Granting `unlock`, `read-acl`, `write-acl` or `read-current-user-privilege-set`; marked abstract | POSIX has no equivalent |
 | D-5842-1 | 5842 §4 | Bindings to collections; refused with `DAV:binding-allowed` | ZFS cannot hard link directories |
-| D-5842-2 | 5842 §4 | Bindings across datasets; refused | Hard links cannot cross datasets |
+| D-5842-2 | 5842 §4, §6 | Bindings across datasets; refused with `DAV:cross-server-binding` | Hard links cannot cross datasets |
+| D-5842-3 | 5842 §3.2 | `DAV:parent-set` | ZFS cannot say where a file's hard links are without a scan of the whole dataset |
 
 ### Limits within the RFCs
 
@@ -83,8 +85,11 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **POST from a page on another website is refused with 403.** Browsers let any page send a POST to any
   server without asking it first, so a hostile page could otherwise add files. A website on a different
   host cannot use POST even if the application that embeds kdav allows it through CORS.
-- **PUT needs permission to add to the collection, even to replace a file.** The upload is stored next to the
-  file until it is complete.
+- **PUT and COPY need permission to add to the collection, even to overwrite a file.** The upload or copy is
+  stored next to the file until it is complete.
+- **COPY over a file leaves its owner and ACL alone.** RFC 5842 §2.3 wants it to stay the same resource. RFC 3744
+  §7.4 wants the ACL that "an individual resource creation request (e.g., MKCOL, PUT)" would give, and PUT over
+  a file leaves the ACL alone too. A new copy gets the ACL of a new file.
 - **Password guessing is not slowed down.** Each failed login is logged with the address it came from.
 - **Changing a file's locks or properties needs permission to read it too.** Java opens a file for reading to
   set its extended attributes.
@@ -96,7 +101,17 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **A Depth infinity LOCK that a locked member prevents returns 207, with 423 for that member.** RFC
   4918 contradicts itself here: §7.4 asks for a 423 response and §9.10.3 for a 207. kdav follows
   §9.10.3, which is more specific and has an example.
-- **A locked file is locked under all of its hard links**, because they share their content.
+- **A locked file is locked under all of its hard links**, as RFC 5842 §9 requires. For a lock on a collection,
+  this leaves out hard links that another program adds while the collection is locked. It also means that a
+  collection cannot be locked if it has files that the user may not change and that have other hard links.
+- **BIND and REBIND keep a lock on the URL that they replace**, and it then covers the new resource. RFC 5842 does
+  not say. MOVE does the same (RFC 4918 §7.6).
+- **BIND needs more than read access to the file.** Linux lets users link only files that they own, or can both
+  read and write (`fs.protected_hardlinks`).
+- **REBIND and MOVE cannot replace the collection that the source is in.** RFC 4918 §9.9.3 has the destination
+  deleted first, and the source would go with it.
+- **A file restored from a backup into a new dataset gets a new `DAV:resource-id`.** It is a new resource as far as
+  RFC 5842 §2.7 is concerned.
 - **`getcontenttype` and `creationdate` are protected.** RFC 4918 §15.1 and §15.5 allow this. PUT sets
   the content type.
 - **MOVE to another dataset returns 502.** RFC 4918 §9.9.4 allows this. COPY between datasets works.
@@ -108,8 +123,8 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   principal, because file permissions cannot tell them apart.
 - **Users can see only their own principal and those of their groups.** RFC 3744 will need more, so that one
   user can give access to another.
-- **Principals support only OPTIONS and PROPFIND**, as RFC 3744 §2 allows. They send no `DAV` header, because
-  RFC 4918 §10.1 would then require PROPPATCH, COPY and MOVE too.
+- **Principals support only OPTIONS and PROPFIND**, as RFC 3744 §2 allows. Their `DAV` header has only `bind`,
+  which RFC 5842 §8.1 wants from everything on the server. Class `1` would promise PROPPATCH, COPY and MOVE too.
 - **ACLs are reported with deny ACEs.** RFC 3744 §6 models UNIX permissions this way: a grant, then
   deny-all, for each user or group. This matches POSIX, where the first matching entry decides.
   `DAV:acl-restrictions` therefore advertises `no-invert` and `required-principal`, not `grant-only`.
@@ -122,8 +137,6 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 |---|---|
 | RFC 3253 | When are version snapshots taken: on every write, or only on request? |
 | RFC 3253 | Which of `version-history`, `update`, `baseline` and `version-controlled-collection` are wanted? |
-| RFC 5842 §3.1 | `DAV:resource-id` must be unique for all time. A UUID in an extended attribute is duplicated by `cp -a`. Use dataset GUID, inode and generation number instead? |
-| RFC 5842 §3.2 | `DAV:parent-set` is optional, and finding all hard links needs a full scan. Support it? |
 
 ## ZFS checks
 

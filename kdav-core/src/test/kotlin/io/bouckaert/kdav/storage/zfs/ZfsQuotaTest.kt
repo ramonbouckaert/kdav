@@ -89,15 +89,20 @@ class ZfsQuotaTest {
     }
 
     @Test
-    fun `a file can be copied to another dataset but not moved`() = runBlocking<Unit> {
+    fun `a file can be copied to another dataset but not moved or bound`() = runBlocking<Unit> {
         val outside = createTestDirectory()
         try {
             val parent = ZfsStore(testRoot)
-            fun path(file: Path) = ResourcePath(testRoot.relativize(file).map { it.name })
+            fun path(file: Path) =
+                ResourcePath(testRoot.relativize(file).map { it.name }.filter { it.isNotEmpty() })
             Files.write(outside.resolve("a"), byteArrayOf(1, 2, 3))
             val target = path(directory.resolve("a"))
             val error = assertFailsWith<StoreException> { parent.move(path(outside.resolve("a")), target) { _, _ -> } }
             assertEquals(Reason.DifferentDataset, error.reason)
+            val bound = assertFailsWith<StoreException> { parent.bind(path(outside.resolve("a")), target) { _, _ -> } }
+            assertEquals(Reason.DifferentDataset, bound.reason)
+            val ids = listOf(testRoot, dataset).map { parent.find(path(it))!!.id }
+            assertEquals(2, ids.filterNotNull().toSet().size)
             assertEquals(emptyList(), parent.copy(path(outside.resolve("a")), target, true) { _, _ -> }.failures)
             assertContentEquals(byteArrayOf(1, 2, 3), directory.resolve("a").readBytes())
         } finally {

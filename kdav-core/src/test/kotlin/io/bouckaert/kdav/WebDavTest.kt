@@ -38,7 +38,7 @@ class WebDavTest {
     fun `OPTIONS advertises only what works on the resource`() = webDavTest {
         send("PUT", "/a", "x")
         val expected = mapOf(
-            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, POST",
+            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, POST, BIND, UNBIND, REBIND",
             "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, GET, HEAD, PUT",
             "/missing" to "OPTIONS, PUT, MKCOL, LOCK",
         )
@@ -78,6 +78,12 @@ class WebDavTest {
             assertEquals(HttpStatusCode.NotFound, send("GET", "/dir/secret").status)
             assertEquals(HttpStatusCode.Conflict, send("PUT", "/dir/new", "x").status)
             assertEquals(HttpStatusCode.Forbidden, send("PUT", "/file", "x").status)
+            assertEquals(setOf("bind-source-exists"), conditions(changeBinding("BIND", "/", "b", "/file")))
+            send("PUT", "/a", "x")
+            for (method in listOf("BIND", "REBIND")) {
+                assertEquals(setOf("name-allowed"), conditions(changeBinding(method, "/", "file", "/a")))
+            }
+            assertEquals(HttpStatusCode.NoContent, send("DELETE", "/a").status)
             assertEquals(listOf("/"), propfind("/", "infinity").hrefs)
             assertEquals("secret", outside.resolve("secret").readText())
         } finally {
@@ -94,6 +100,14 @@ class WebDavTest {
             assertEquals(HttpStatusCode.Forbidden, send("PUT", path, "x").status)
             assertEquals(HttpStatusCode.Forbidden, send("MKCOL", path).status)
         }
+        send("PUT", "/a", "x")
+        for (name in listOf(".kdav-upload-x", ".kdav-other", ".zfs")) {
+            assertEquals(setOf("name-allowed"), conditions(changeBinding("BIND", "/", name, "/a")))
+            assertEquals(setOf("name-allowed"), conditions(changeBinding("REBIND", "/", name, "/a")))
+            assertEquals(setOf("bind-source-exists"), conditions(changeBinding("BIND", "/", "b", "/$name")))
+            assertEquals(setOf("unbind-source-exists"), conditions(changeBinding("UNBIND", "/", name)))
+        }
+        assertEquals("x", text("/a"))
     }
 
     @Test
@@ -185,6 +199,40 @@ class WebDavTest {
             assertEquals(HttpStatusCode.Conflict, transfer(method, "/a", "/b/").status, method)
         }
         assertEquals(listOf("/", "/a"), propfind("/", "1").hrefs)
+    }
+
+    @Test
+    fun `parent-set is not supported`() = webDavTest {
+        send("PUT", "/a", "x")
+        val result = propfind("/a", body = "<propfind xmlns='DAV:'><prop><parent-set/></prop></propfind>")
+        assertEquals(setOf(davName("parent-set")), result.properties("/a", 404).keys)
+    }
+
+    @Test
+    fun `REBIND does not replace the collection that the source is in`() = webDavTest {
+        send("MKCOL", "/c")
+        send("PUT", "/c/a", "x")
+        assertEquals(HttpStatusCode.Forbidden, changeBinding("REBIND", "/", "c", "/c/a").status)
+        assertEquals("x", text("/c/a"))
+        // BIND can, because the file is not in only one place.
+        assertEquals(HttpStatusCode.NoContent, changeBinding("BIND", "/", "c", "/c/a").status)
+        assertEquals("x", text("/c"))
+    }
+
+    @Test
+    fun `COPY does not overwrite a read-only file`() = webDavTest {
+        send("PUT", "/a", "new")
+        send("MKCOL", "/c")
+        send("PUT", "/c/a", "old")
+        send("PUT", "/c/b", "old")
+        directory.resolve("c/a").toFile().setWritable(false)
+        assertEquals(HttpStatusCode.Forbidden, transfer("COPY", "/a", "/c/a").status)
+        assertEquals("old", text("/c/a"))
+        send("MKCOL", "/d")
+        for (path in listOf("/d/a", "/d/b")) send("PUT", path, "new")
+        val result = multiStatus(transfer("COPY", "/d/", "/c/"))
+        assertEquals(listOf("/c/a"), result.hrefs)
+        assertEquals(listOf("old", "new"), listOf(text("/c/a"), text("/c/b")))
     }
 
     @Test
@@ -282,6 +330,10 @@ class WebDavTest {
             "COPY over a collection" to (Privilege.entries.toSet() to { transfer("COPY", "/c", "/d").status.value }),
             "MOVE" to (setOf(Bind, Unbind) to { transfer("MOVE", "/a", "/new").status.value }),
             "MOVE over a file" to (setOf(Bind, Unbind) to { transfer("MOVE", "/a", "/b").status.value }),
+            "BIND" to (setOf(Bind) to { changeBinding("BIND", "/", "new", "/a").status.value }),
+            "BIND over a file" to (setOf(Bind, Unbind) to { changeBinding("BIND", "/", "b", "/a").status.value }),
+            "REBIND" to (setOf(Bind, Unbind) to { changeBinding("REBIND", "/", "new", "/a").status.value }),
+            "UNBIND" to (setOf(Unbind) to { changeBinding("UNBIND", "/", "a").status.value }),
         )
         for (denied in Privilege.entries) for ((name, request) in isDenied) {
             var restricted = emptySet<Privilege>()

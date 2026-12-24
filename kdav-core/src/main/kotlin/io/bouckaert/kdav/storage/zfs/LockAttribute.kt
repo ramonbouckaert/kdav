@@ -23,7 +23,7 @@ internal fun lockAttribute(locks: List<Lock>): ByteArray = buildString {
             element(dav("activelock")) {
                 element(dav("locktoken"), lock.token)
                 // Encoded, because file names can contain characters that XML cannot.
-                element(dav("lockroot"), lock.root.segments.joinToString("/") { it.encodeURLPathPart() })
+                element(dav("lockroot"), encode(lock.root))
                 element(dav("lockscope"), if (lock.isExclusive) EXCLUSIVE else "shared")
                 element(dav("depth"), if (lock.isInfinite) INFINITY else "0")
                 element(dav("timeout"), lock.expires.toString())
@@ -40,7 +40,7 @@ internal fun parseLockAttribute(content: ByteArray, isCollection: Boolean, now: 
         val expires = Instant.parse(lock.text("timeout"))
         Lock(
             token = lock.text("locktoken"),
-            root = ResourcePath(lock.text("lockroot").split('/').filter { it.isNotEmpty() }.map { it.decodeURLPart() }),
+            root = decodePath(lock.text("lockroot")),
             isRootCollection = isCollection,
             isExclusive = lock.text("lockscope") == EXCLUSIVE,
             isInfinite = lock.text("depth") == INFINITY,
@@ -52,3 +52,15 @@ internal fun parseLockAttribute(content: ByteArray, isCollection: Boolean, now: 
     }.filter { it.remaining.isPositive }
 
 private fun Element.text(name: String): String = requireNotNull(child(dav(name))) { "No $name" }.textContent
+
+/** The content of the attribute that keeps some of the [paths] of a file with several. */
+internal fun bindingsAttribute(paths: List<ResourcePath>): ByteArray =
+    paths.joinToString("\n") { encode(it) }.toByteArray()
+
+internal fun parseBindingsAttribute(content: ByteArray): List<ResourcePath> =
+    content.decodeToString().lines().map { decodePath(it) }
+
+private fun encode(path: ResourcePath) = path.segments.joinToString("/") { it.encodeURLPathPart() }
+
+private fun decodePath(path: String) =
+    ResourcePath(path.split('/').filter { it.isNotEmpty() }.map { it.decodeURLPart() })

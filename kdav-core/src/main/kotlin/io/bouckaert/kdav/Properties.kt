@@ -9,6 +9,7 @@ import io.ktor.http.toHttpDate
 import io.ktor.util.date.GMTDate
 import org.w3c.dom.Element
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 import javax.xml.namespace.QName
 
 /** A resource at [path], the request [target] that URLs in its properties are based on, and who is asking. */
@@ -23,6 +24,7 @@ internal val CONTENT_LANGUAGE = dav("getcontentlanguage")
 internal val RESOURCE_TYPE = dav("resourcetype")
 private val DISPLAY_NAME = dav("displayname")
 private val CURRENT_USER = dav("current-user-principal")
+private val RESOURCE_ID = dav("resource-id")
 private val SUPPORTED_LIVE_PROPERTIES = dav("supported-live-property-set")
 
 /** The media type sent by GET, which `getcontenttype` must agree with. */
@@ -52,18 +54,20 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     dav("quota-used-bytes") to { content(it.resource.quota?.used?.toString()) },
     dav("add-member") to { if (it.resource.isCollection) addMember(it) else null },
     CURRENT_USER to { { currentUser(it.user, it.target) } },
+    RESOURCE_ID to { it.resource.id?.let { id -> resourceId(id) } },
     SUPPORTED_LIVE_PROPERTIES to { { supportedLiveProperties(it) } },
 )
 
 /**
- * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1 and RFC 3253 section 3.11 ask.
- * RFC 5397 does not say, but its property tells a client nothing that depends on the resource.
+ * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1, RFC 5842 section 3 and RFC 3253 section
+ * 3.11 ask. RFC 5397 does not say, but its property tells a client nothing that depends on the resource.
  */
 private val propertiesNotInAll = setOf(
     dav("quota-available-bytes"),
     dav("quota-used-bytes"),
     dav("add-member"),
     CURRENT_USER,
+    RESOURCE_ID,
     SUPPORTED_LIVE_PROPERTIES,
 )
 
@@ -73,6 +77,9 @@ internal val protectedProperties: Set<QName> = computedProperties.keys
 /** The URL to POST new members to, which is the collection's own (RFC 5995 section 3.2.1). */
 private fun addMember(collection: LocatedResource): Write =
     { element(dav("href"), collection.target.href(collection.path, true)) }
+
+/** RFC 5842 section 3.1. */
+private fun resourceId(id: UUID): Write = { element(dav("href"), "urn:uuid:$id") }
 
 /** RFC 5397 section 3. */
 private fun XmlWriter.currentUser(user: Principal?, target: Target) {
@@ -95,13 +102,19 @@ private fun XmlWriter.supportedLiveProperties(names: Set<QName>) {
 }
 
 /** The properties of a principal (RFC 3744 section 4), which are all protected. */
-private fun principalProperties(principal: Principal, user: Principal, target: Target): Map<QName, Write> = buildMap {
+private fun principalProperties(
+    principal: Principal,
+    id: UUID?,
+    user: Principal,
+    target: Target,
+): Map<QName, Write> = buildMap {
     put(RESOURCE_TYPE) { element(dav("principal")) }
     put(DISPLAY_NAME) { text(principal.name) }
     put(dav("principal-URL")) { href(principal, target) }
     put(dav("alternate-URI-set")) {}
     put(dav("group-membership")) { for (group in principal.groups) href(group, target) }
     put(CURRENT_USER) { currentUser(user, target) }
+    if (id != null) put(RESOURCE_ID, resourceId(id))
     put(SUPPORTED_LIVE_PROPERTIES) { supportedLiveProperties(this@buildMap.keys) }
 }
 
@@ -144,15 +157,16 @@ internal fun XmlWriter.properties(request: PropertyRequest, target: LocatedResou
     properties(request, names, propertiesNotInAll, omitMissing) { property(it, target) }
 }
 
-/** Writes the `DAV:propstat` elements answering a [request] from [user] for [principal]. */
+/** Writes the `DAV:propstat` elements answering a [request] from [user] for [principal], which [id] identifies. */
 internal fun XmlWriter.properties(
     request: PropertyRequest,
     principal: Principal,
+    id: UUID?,
     user: Principal,
     target: Target,
     omitMissing: Boolean,
 ) {
-    val properties = principalProperties(principal, user, target)
+    val properties = principalProperties(principal, id, user, target)
     // RFC 3744 section 4 asks for the rest to be left out of allprop.
     val notInAll = properties.keys - setOf(RESOURCE_TYPE, DISPLAY_NAME)
     properties(request, properties.keys, notInAll, omitMissing) { name ->

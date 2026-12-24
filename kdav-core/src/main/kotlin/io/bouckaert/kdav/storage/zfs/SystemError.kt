@@ -2,7 +2,6 @@ package io.bouckaert.kdav.storage.zfs
 
 import java.io.IOException
 import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
@@ -28,10 +27,7 @@ internal enum class SystemError(number: Int, english: String) {
 
 /** Calls `strerror`. */
 private fun describe(error: Int): String {
-    val linker = Linker.nativeLinker()
-    val function = linker.defaultLookup().find("strerror").orElseThrow()
-    val text = linker.downcallHandle(function, FunctionDescriptor.of(ADDRESS, JAVA_INT))
-        .invokeWithArguments(error) as MemorySegment
+    val text = nativeFunction("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT)).invoke(error) as MemorySegment
     return text.reinterpret(MAX_LENGTH).getString(0, Charset.forName(System.getProperty("native.encoding")))
 }
 

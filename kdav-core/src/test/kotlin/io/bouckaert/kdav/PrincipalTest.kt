@@ -8,6 +8,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 
 class PrincipalTest {
@@ -40,14 +41,29 @@ class PrincipalTest {
         val response = send("OPTIONS", alice) { headers["X-User"] = "alice" }
         assertEquals(200, response.status.value)
         assertEquals("OPTIONS, PROPFIND", response.headers["Allow"])
-        assertEquals(null, response.headers["DAV"])
-        val others = "GET HEAD PUT POST DELETE PROPPATCH MKCOL COPY MOVE LOCK UNLOCK"
+        assertEquals("bind", response.headers["DAV"])
+        val others = "GET HEAD PUT POST DELETE PROPPATCH MKCOL COPY MOVE LOCK UNLOCK BIND UNBIND REBIND"
         for (method in others.split(' ')) assertEquals(405, status("alice", method, alice), method)
         send("PUT", "/a", "x")
         for (method in listOf("COPY", "MOVE")) {
             assertEquals(409, transfer(method, "/a", alice, "X-User" to "alice").status.value)
         }
+        for (method in listOf("BIND", "REBIND")) {
+            assertEquals(403, changeBinding(method, "/", "b", alice, "X-User" to "alice").status.value)
+        }
         assertEquals("x", text("/a"))
+        assertEquals(listOf("/", "/a"), propfind("/", "1").hrefs)
+    }
+
+    @Test
+    fun `every principal has an ID of its own`() = pretendUsersTest {
+        suspend fun id(user: String, path: String) =
+            propfindAs(user, path, "<prop><resource-id/></prop>").value(path, "resource-id")!!
+        val groups = "/.kdav-principals/groups"
+        val paths = listOf(alice, "$groups/1001", "$groups/500")
+        assertEquals(3, (paths.map { id("alice", it) } - resourceId("/")).toSet().size)
+        assertEquals(id("alice", "$groups/500"), id("bob", "$groups/500"))
+        assertFalse(davName("resource-id") in propfindAs("alice", alice, "<allprop/>").properties(alice))
     }
 
     @Test

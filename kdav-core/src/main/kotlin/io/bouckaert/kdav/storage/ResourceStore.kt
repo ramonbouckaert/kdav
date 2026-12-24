@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.nio.channels.WritableByteChannel
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import javax.xml.namespace.QName
 
 /** A snapshot of a resource's state. */
@@ -22,12 +23,19 @@ public class Resource(
     public val locks: List<Lock>,
     properties: Lazy<Map<QName, Element>>,
     quota: Lazy<Quota?>,
+    id: Lazy<UUID?>,
 ) {
     /** Properties set by clients. Each element is the whole property, and means the same outside its document. */
     public val properties: Map<QName, Element> by properties
 
     /** Known only for collections, and looked up when it is first read. */
     public val quota: Quota? by quota
+
+    /**
+     * Belongs to this resource for all time, whatever its URL. It is looked up when it is first read, and null if
+     * the resource has gone by then.
+     */
+    public val id: UUID? by id
 }
 
 /** Storage in bytes, shared by everything under the same limit. */
@@ -63,6 +71,9 @@ public open class StoreException(public val reason: Reason, cause: Throwable? = 
         AlreadyExists,
         IsCollection,
         Forbidden,
+
+        /** Something has this name that is not a resource, or the name is reserved. */
+        NameNotAllowed,
         NameTooLong,
 
         /** The storage has a limit, and it has been reached. */
@@ -81,10 +92,17 @@ public open class StoreException(public val reason: Reason, cause: Throwable? = 
 }
 
 /**
- * Something is locked. Without [isConflict], the request needed a token for [lock] or for another lock
- * on the same resource. With it, [lock] rules out the new lock that was asked for.
+ * The resource at [path] is locked. Without [isConflict], the request needed a token for [lock] or for another lock
+ * on the same resource. With it, [lock] rules out another one that would have covered the resource too.
  */
-public class LockedException(public val lock: Lock, public val isConflict: Boolean) : StoreException(Reason.Locked)
+public class LockedException(
+    public val lock: Lock,
+    public val path: ResourcePath,
+    public val isConflict: Boolean,
+) : StoreException(Reason.Locked)
+
+/** A [member] of a collection stopped something that had to be done to all of it or not at all. */
+public class MemberException(public val member: ResourceFailure) : StoreException(member.cause.reason, member.cause)
 
 /** Names that start with this are for kdav's own use. A store must hide them, and refuse to create them. */
 public const val RESERVED_PREFIX: String = ".kdav-"
@@ -162,10 +180,26 @@ public interface ResourceStore {
         check: (Resource?) -> Unit,
     ): List<ResourceFailure>
 
+    /** Like [delete], except that if anything cannot be deleted, nothing is. */
+    public suspend fun unbind(path: ResourcePath, lockTokens: Set<String> = emptySet())
+
     /**
-     * Copies a resource and its properties, replacing anything already at [to]. With [recurse], the
-     * members of a collection are copied too, except for any reported as failures. If something at
-     * [to] could not be deleted, that is reported instead and nothing is copied.
+     * Gives the non-collection at [from] another path, [to], replacing anything already there. After that neither
+     * is more real than the other: the resource exists until its last path is deleted. If this fails, nothing has
+     * changed. Returns false if something was replaced.
+     */
+    public suspend fun bind(
+        from: ResourcePath,
+        to: ResourcePath,
+        lockTokens: Set<String> = emptySet(),
+        check: (source: Resource, destination: Resource?) -> Unit,
+    ): Boolean
+
+    /**
+     * Copies a resource and its properties. If there is already something of the same kind at [to], it is still
+     * the same resource afterwards, with new content and properties. Anything else there is replaced. With
+     * [recurse], the members of a collection are copied too, in the same way, except for any reported as failures.
+     * If something at [to] could not be deleted, that is reported instead and nothing is copied.
      */
     public suspend fun copy(
         from: ResourcePath,
@@ -177,7 +211,7 @@ public interface ResourceStore {
 
     /**
      * Moves a resource and everything in it, replacing anything already at [to]. If something there
-     * could not be deleted, or something in the source is locked, that is reported and nothing is moved.
+     * could not be deleted, or something in the source is locked, that is reported and nothing has changed.
      * Locks are left behind, but any on [to] itself remain.
      */
     public suspend fun move(

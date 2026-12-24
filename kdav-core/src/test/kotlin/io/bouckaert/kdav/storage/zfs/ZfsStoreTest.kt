@@ -7,6 +7,7 @@ import io.bouckaert.kdav.dav
 import io.bouckaert.kdav.davElement
 import io.bouckaert.kdav.storage.LockRequest
 import io.bouckaert.kdav.storage.LockedException
+import io.bouckaert.kdav.storage.MemberException
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
@@ -34,6 +35,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -171,17 +173,109 @@ class ZfsStoreTest {
             { store.move(path("c/a"), path("c/link")) { _, _ -> } },
         )
         for (transfer in transfers) {
-            assertEquals(StoreException.Reason.Forbidden, assertFailsWith<StoreException> { transfer() }.reason)
+            assertEquals(StoreException.Reason.NameNotAllowed, assertFailsWith<StoreException> { transfer() }.reason)
         }
         assertEquals(setOf("a", "link"), directory.resolve("c").listDirectoryEntries().map { it.name }.toSet())
     }
 
     @Test
-    fun `moving a file onto its own hard link is forbidden`() = runBlocking<Unit> {
+    fun `moving a file onto its own hard link leaves only that one`() = runBlocking<Unit> {
         put("x")
         Files.createLink(directory.resolve("b"), directory.resolve("a"))
-        assertFailsWith<StoreException> { store.move(file, path("b")) { _, _ -> } }
-        assertEquals("x", directory.resolve("a").readText())
+        assertFalse(store.move(file, path("b")) { _, _ -> }.created)
+        assertEquals(listOf("b"), directory.listDirectoryEntries().map { it.name })
+        assertEquals("x", directory.resolve("b").readText())
+    }
+
+    @Test
+    fun `a copy that cannot replace the content puts the attributes back`() = runBlocking<Unit> {
+        put("x")
+        Files.setAttribute(directory.resolve("a"), "user:new", ByteBuffer.wrap("new".toByteArray()))
+        // Linux does not let anyone write to a program while it runs.
+        val program = Files.copy(Path.of("/bin/sleep").toRealPath(), directory.resolve("sleep"))
+        program.toFile().setExecutable(true)
+        Files.setAttribute(program, "user:old", ByteBuffer.wrap("old".toByteArray()))
+        val size = Files.size(program)
+        val process = ProcessBuilder(program.toString(), "60").start()
+        try {
+            val failure = store.copy(file, path("sleep"), true) { _, _ -> }.failures.single()
+            assertEquals(path("sleep"), failure.path)
+            assertTrue(process.isAlive)
+        } finally {
+            process.destroyForcibly().waitFor()
+        }
+        val attributes = Files.getFileAttributeView(program, UserDefinedFileAttributeView::class.java).list()
+        assertEquals(listOf("old"), attributes)
+        assertEquals(size, Files.size(program))
+        assertEquals(setOf("a", "sleep"), directory.listDirectoryEntries().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `crossing copies and uploads do not deadlock or mix`() = runBlocking<Unit> {
+        val names = (1..8).map { "n$it" }
+        for (collection in listOf("c", "d")) {
+            Files.createDirectory(directory.resolve(collection))
+            for (name in names) directory.resolve("$collection/$name").writeText(collection.repeat(50_000))
+        }
+        withTimeout(60_000) {
+            (1..120).map { i ->
+                async(Dispatchers.IO) {
+                    val (from, to) = if (i % 2 == 0) "c" to "d" else "d" to "c"
+                    if (i % 3 == 0) {
+                        val content = ByteBuffer.wrap("e".repeat(50_000).toByteArray())
+                        store.put(path("$to/${names[i % 8]}"), null, emptyMap(), check = {}) { it.write(content) }
+                    } else {
+                        assertEquals(emptyList(), store.copy(path(from), path(to), true) { _, _ -> }.failures)
+                    }
+                }
+            }.awaitAll()
+        }
+        for (collection in listOf("c", "d")) {
+            val files = directory.resolve(collection).listDirectoryEntries()
+            assertEquals(names, files.map { it.name }.sorted())
+            for (file in files) {
+                val text = file.readText()
+                assertEquals(50_000 to 1, text.length to text.toSet().size)
+            }
+        }
+    }
+
+    @Test
+    fun `an ID stays with the file, whatever another program does`() = runBlocking<Unit> {
+        put("x")
+        val id = store.find(file)!!.id
+        store.updateProperties(file) { property("p", "1") }
+        assertEquals(0, ProcessBuilder("cp", "-a", "a", "copy").directory(directory.toFile()).start().waitFor())
+        assertNotEquals(id, store.find(path("copy"))!!.id)
+        Files.move(directory.resolve("a"), directory.resolve("renamed"))
+        assertEquals(id, ZfsStore(directory).find(path("renamed"))!!.id)
+        put("y")
+        assertNotEquals(id, store.find(file)!!.id)
+    }
+
+    @Test
+    fun `an ID is not given for something else that has taken the path`() = runBlocking<Unit> {
+        val resource = put("x").resource
+        val replaced = store.find(file)!!
+        Files.delete(directory.resolve("a"))
+        assertNull(resource.id)
+        put("y")
+        assertNull(replaced.id)
+    }
+
+    @Test
+    fun `only one of several concurrent bindings takes a free name`() = runBlocking<Unit> {
+        val sources = (1..8).map { "s$it" }
+        sources.forEach { directory.resolve(it).writeText(it) }
+        repeat(20) { round ->
+            val winners = sources.map { source ->
+                async(Dispatchers.IO) {
+                    runCatching { store.bind(path(source), path("t$round")) { _, existing -> check(existing == null) } }
+                }
+            }.awaitAll().withIndex().filter { it.value.isSuccess }.map { sources[it.index] }
+            assertEquals(directory.resolve("t$round").readText(), winners.single())
+        }
+        assertEquals(28, directory.listDirectoryEntries().size)
     }
 
     @Test
@@ -355,6 +449,59 @@ class ZfsStoreTest {
         assertFailsWith<LockedException> { store.updateProperties(path("b")) { emptyMap() } }
         assertTrue(store.unlock(path("b"), token))
         assertEquals(emptyList(), tokens())
+    }
+
+    private suspend fun lockCollection(name: String): String {
+        if (store.find(path(name)) == null) store.createCollection(path(name))
+        return lock(path(name)).token
+    }
+
+    @Test
+    fun `a lock on a collection covers hard links that another program made`() = runBlocking<Unit> {
+        put("x")
+        store.createCollection(path("c"))
+        Files.createLink(directory.resolve("c/b"), directory.resolve("a"))
+        val token = lockCollection("c")
+        assertEquals(listOf(token), tokens())
+        // The path that was recorded no longer leads to the file.
+        Files.delete(directory.resolve("c/b"))
+        directory.resolve("c/b").writeText("other")
+        Files.createLink(directory.resolve("d"), directory.resolve("a"))
+        assertEquals(emptyList(), tokens())
+        assertEquals(listOf(token), tokens(path("c/b")))
+    }
+
+    @Test
+    fun `old paths of a file make way for new ones`() = runBlocking<Unit> {
+        put("x")
+        lockCollection("c").also { store.unlock(path("c"), it) }
+        // Each takes more than 200 bytes to record, and there is room for 8K.
+        for (i in 1..60) {
+            val name = "c/$i-" + "x".repeat(200)
+            store.bind(file, path(name)) { _, _ -> }
+            val token = lockCollection("c")
+            assertEquals(listOf(token), tokens(), name)
+            store.unlock(path("c"), token)
+            store.unbind(path(name))
+        }
+        for (i in 1..60) store.bind(file, path("c/$i-" + "x".repeat(200))) { _, _ -> }
+        val error = assertFailsWith<MemberException> { lockCollection("c") }
+        assertEquals(StoreException.Reason.InsufficientStorage, error.reason)
+        assertEquals(emptyList(), tokens())
+    }
+
+    @Test
+    fun `damaged records of a file's paths are ignored`() = runBlocking<Unit> {
+        put("x")
+        store.createCollection(path("c"))
+        store.bind(file, path("c/b")) { _, _ -> }
+        for (content in listOf("%zz", "../a", "", "\u0000")) {
+            Files.setAttribute(directory.resolve("a"), "user:kdav.bindings", ByteBuffer.wrap(content.toByteArray()))
+            assertEquals(emptyList(), tokens())
+            val token = lockCollection("c")
+            assertEquals(listOf(token), tokens())
+            store.unlock(path("c"), token)
+        }
     }
 
     @Test
