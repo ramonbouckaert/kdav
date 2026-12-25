@@ -22,8 +22,9 @@ import kotlin.test.assertEquals
  * The method REPORT ([section 3.6](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.6)) and the report
  * `expand-property` ([section 3.8](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.8)) of RFC 3253.
  *
- * RFC 3744 requires both for access control, so these tests use principals and ACLs as examples of properties with
- * URLs. The other report of this RFC is in [VersionTreeTest].
+ * kdav does not support this RFC, and has no versions. But RFC 3744 requires both of these for access control, so the
+ * tests use principals and ACLs as examples of properties with URLs. What else kdav has from this RFC is in
+ * [SupportedPropertyTest].
  */
 class ReportTest {
     /** An `expand-property` report on [path] with this [content], which must succeed. */
@@ -80,14 +81,14 @@ class ReportTest {
      *
      * > (DAV:supported-report): The specified report MUST be supported by the resource identified by the request-URL.
      *
-     * Two reports exist but not for this kind of resource, and one does not exist at all. All three are refused with
-     * the condition code. No body, broken XML and a depth that does not exist are bad requests, and where nothing
-     * exists the answer is 404.
+     * Two reports exist but not for files, and the third is the one about versions, which kdav does not have. All three
+     * are refused with the condition code. No body, broken XML and a depth that does not exist are bad requests, and
+     * where nothing exists the answer is 404.
      */
     @Test
     fun `3_6 a report that is not supported`() = aclTest {
         send("PUT", "/a", "x")
-        for ((path, name) in listOf("/" to "version-tree", "/a" to "principal-match", ALICE to "nope")) {
+        for ((path, name) in listOf("/a" to "sync-collection", "/a" to "principal-match", "/a" to "version-tree")) {
             val response = send("REPORT", path, "<$name xmlns='DAV:'/>")
             assertEquals(403, response.status.value)
             assertEquals("supported-report", error(response).first)

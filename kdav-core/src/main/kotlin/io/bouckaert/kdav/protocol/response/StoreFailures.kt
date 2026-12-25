@@ -14,7 +14,7 @@ import io.ktor.http.HttpStatusCode
 internal val Reason.status: HttpStatusCode
     get() = when (this) {
         Reason.NotFound -> HttpStatusCode.NotFound
-        Reason.ParentNotFound, Reason.NotOrdered, Reason.VersionNotKept -> HttpStatusCode.Conflict
+        Reason.ParentNotFound, Reason.NotOrdered -> HttpStatusCode.Conflict
         Reason.AlreadyExists, Reason.IsCollection -> HttpStatusCode.MethodNotAllowed
         Reason.Forbidden, Reason.NotPermitted, Reason.NamedPermissionsNotSupported, Reason.NameNotAllowed,
         Reason.PositionNotFound,

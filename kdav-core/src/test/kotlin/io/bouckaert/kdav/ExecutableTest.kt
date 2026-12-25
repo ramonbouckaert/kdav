@@ -140,18 +140,6 @@ class ExecutableTest {
     }
 
     @Test
-    fun `versions do not keep the permission`() = webDavTest {
-        val first = versionedFile("/a", "one")
-        proppatch("/a", set("T"))
-        assertEquals(first, checkedIn("/a"))
-        nextVersion("/a", "two")
-        assertEquals("F", executable(first))
-        assertEquals(207, update("/a", first).status.value)
-        assertEquals("T", executable("/a"))
-        assertEquals("one", text("/a"))
-    }
-
-    @Test
     fun `the property can be searched for`() = webDavTest {
         for (name in listOf("yes", "no")) send("PUT", "/$name", name)
         proppatch("/yes", set("T"))

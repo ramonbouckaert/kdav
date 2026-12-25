@@ -9,7 +9,7 @@ import io.bouckaert.kdav.xml.Write
 import java.util.UUID
 import javax.xml.namespace.QName
 
-/** Something that has properties, as one user sees it: a resource in the store, a version of a file or a principal. */
+/** Something that has properties, as one user sees it: a resource in the store or a principal. */
 internal interface Described {
     val urls: Urls
 

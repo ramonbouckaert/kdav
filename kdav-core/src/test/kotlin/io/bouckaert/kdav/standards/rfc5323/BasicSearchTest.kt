@@ -8,7 +8,6 @@ import io.bouckaert.kdav.compareTyped
 import io.bouckaert.kdav.davName
 import io.bouckaert.kdav.filesWith
 import io.bouckaert.kdav.found
-import io.bouckaert.kdav.nextVersion
 import io.bouckaert.kdav.parseXml
 import io.bouckaert.kdav.requestSearch
 import io.bouckaert.kdav.scope
@@ -16,7 +15,6 @@ import io.bouckaert.kdav.search
 import io.bouckaert.kdav.searchBody
 import io.bouckaert.kdav.setProperty
 import io.bouckaert.kdav.sorted
-import io.bouckaert.kdav.versionedFile
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsBytes
 import java.nio.file.Files
@@ -195,19 +193,13 @@ class BasicSearchTest {
      * > When the child element DAV:include-versions is present, the search scope will include all versions (see
      * > \[RFC3253\], Section 2.2.1) of all version-controlled resources in scope.
      *
-     * A file has two versions. With the element, both are found next to the files. Without it, none is. A condition can
-     * also select the versions only, by a property that nothing else has.
+     * kdav has no versions, so there are none to include. A server that has them but cannot search them must refuse the
+     * element. That does not apply here, so a client that sends it anyway must find the same as without it.
      */
     @Test
-    fun `5_4 versions in the scope`() = webDavTest {
+    fun `5_4 there are no versions to include in the scope`() = webDavTest {
         createTree()
-        val versions = listOf(versionedFile("/c/v", "1"), nextVersion("/c/v", "2"))
-        val scope = scope("/c/", more = "<include-versions/>")
-        val others = listOf("/c/", "/c/b", "/c/d/", "/c/d/e", "/c/v")
-        assertEquals((versions + others).sorted(), searched(scope))
-        assertEquals(others, searched(scope("/c/")))
-        val isOld = "<is-defined><prop><version-name/></prop></is-defined>"
-        assertEquals(versions.toSet(), search(searchBody(isOld, scope)).hrefs.toSet())
+        assertEquals(searched(scope("/c/")), searched(scope("/c/", more = "<include-versions/>")))
     }
 
     /**

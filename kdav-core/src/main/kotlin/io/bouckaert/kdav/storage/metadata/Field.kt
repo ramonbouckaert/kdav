@@ -11,8 +11,6 @@ internal class Field<T : Any>(
     private val maxSize: Int = Int.MAX_VALUE,
     /** Whether a copy of the resource gets this, and loses its own if it is overwritten. */
     val isCopied: Boolean = true,
-    /** Whether this belongs to a version of a file, like the content. */
-    val isVersioned: Boolean = false,
 ) {
     /** Null if there is no room for [value], or it could not be read back. */
     fun write(value: T): ByteArray? = format.write(value)?.takeIf { it.size <= maxSize }

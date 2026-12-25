@@ -52,10 +52,6 @@ internal fun parseXml(body: ByteArray): Element = try {
 internal fun parseXml(body: ByteArray, name: String): Element =
     parseXml(body).also { if (it.qName != dav(name)) badRequest() }
 
-/** Reads a [body] that must be the `DAV:` element called [name] if there is one. */
-internal fun optionalElement(body: ByteArray, name: String): Element? =
-    if (body.isEmpty()) null else parseXml(body, name)
-
 /** The first `DAV:` element called [name] in this one. A request without it makes no sense. */
 internal fun Element.required(name: String): Element = child(dav(name)) ?: badRequest()
 

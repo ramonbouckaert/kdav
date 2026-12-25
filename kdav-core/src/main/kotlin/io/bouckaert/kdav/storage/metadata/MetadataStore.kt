@@ -32,8 +32,8 @@ internal interface MetadataStore {
     fun copy(source: Path, target: Path)
 
     /**
-     * Gives [target] the attributes of [source] whose names are [wanted] in place of its own, and runs [change]. If
-     * that fails, it gets its own back.
+     * Gives [target] everything that a copy of [source] has in place of its own, and runs [change]. If that fails, it
+     * gets its own back.
      */
-    fun replacing(target: Path, source: Path, wanted: (String) -> Boolean, change: () -> Unit)
+    fun replacing(target: Path, source: Path, change: () -> Unit)
 }

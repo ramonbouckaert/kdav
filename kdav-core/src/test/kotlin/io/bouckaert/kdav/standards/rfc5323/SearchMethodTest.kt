@@ -325,7 +325,7 @@ class SearchMethodTest {
      * > property DAV:supported-method-set for all search arbiter resources, and o support the live property
      * > DAV:supported-query-grammar-set as defined in Section 3.3.
      *
-     * kdav supports both of these RFCs. The structure of the property is checked element by element.
+     * kdav supports the second of these RFCs. The structure of the property is checked element by element.
      */
     @Test
     fun `3_3 the grammars are also a property, and the method is in supported-method-set`() = webDavTest {

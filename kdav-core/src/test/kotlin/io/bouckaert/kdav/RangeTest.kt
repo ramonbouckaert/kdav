@@ -118,13 +118,6 @@ class RangeTest {
     }
 
     @Test
-    fun `part of a version`() = webDavTest {
-        val version = versionedFile("/a", "0123456789")
-        send("PUT", "/a", "abcdefghij")
-        assertPart("234", version, get("bytes=2-4", path = version))
-    }
-
-    @Test
     fun `parts of a large file`() = webDavTest {
         val content = (0 until 300_000).joinToString("") { "%07d ".format(it) }
         send("PUT", "/a", content)

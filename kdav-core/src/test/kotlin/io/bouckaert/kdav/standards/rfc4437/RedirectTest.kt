@@ -26,7 +26,7 @@ class RedirectTest {
      * ([section 12.2](https://www.rfc-editor.org/rfc/rfc4437.html#section-12.2)).
      */
     private val toReference = "Apply-To-Redirect-Ref" to "T"
-    /** All methods that kdav had when this was written, apart from those of versioning, access control and reports. */
+    /** All methods that kdav had when this was written, apart from those of access control and reports. */
     private val everyMethod = listOf(
         "OPTIONS", "GET", "HEAD", "PUT", "POST", "DELETE", "MKCOL", "PROPFIND", "PROPPATCH", "COPY", "MOVE", "LOCK",
         "UNLOCK", "BIND", "UNBIND", "REBIND", "MKREDIRECTREF", "UPDATEREDIRECTREF",

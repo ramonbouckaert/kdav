@@ -337,7 +337,7 @@ fun testStore(
     root: Path = directory,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     clock: InstantSource = InstantSource.system(),
-): ZfsStore = ZfsStore(root, dispatcher, clock, Snapshots(snapshotPrefix(directory), includesOthers = false))
+): ZfsStore = ZfsStore(root, dispatcher, clock, Snapshots(snapshotPrefix(directory)))
 
 fun snapshotPrefix(directory: Path): String = "kdav-${directory.fileName}-"
 
@@ -350,6 +350,13 @@ fun destroySnapshots(directory: Path) {
         val names = snapshotsFor(directory, dataset)
         if (names.isNotEmpty()) zfs("destroy", "${Files.getFileStore(dataset).name()}@${names.joinToString(",")}")
     }
+}
+
+/** Makes a snapshot that does not come from kdav, and returns its name without the dataset. */
+fun WebDavTestScope.snapshot(name: String): String {
+    val label = snapshotPrefix(directory) + name
+    zfs("snapshot", "${Files.getFileStore(directory).name()}@$label")
+    return label
 }
 
 fun WebDavTestScope.destroySnapshot(label: String) =

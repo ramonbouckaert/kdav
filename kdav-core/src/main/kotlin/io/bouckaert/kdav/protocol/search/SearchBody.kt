@@ -44,7 +44,6 @@ private fun Element.searchScope() = SearchScope(
         "infinity" -> Int.MAX_VALUE
         else -> badRequest()
     },
-    includesVersions = child(dav("include-versions")) != null,
 )
 
 private fun Element.selection(): PropertyRequest {

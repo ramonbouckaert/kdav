@@ -26,12 +26,12 @@ internal fun Exchange.requireSupported(resource: Resource) {
 }
 
 /**
- * Answers OPTIONS for something that is not a resource in the store, on which only these [methods] work and which has
- * these [classes] of compliance. Any other method is refused.
+ * Answers OPTIONS for something that is not a resource in the store, on which only these [methods] work. Any other
+ * method is refused.
  */
-internal suspend inline fun Exchange.respondOptions(methods: List<HttpMethod>, classes: () -> String) {
+internal suspend fun Exchange.respondOptions(methods: List<HttpMethod>) {
     val isOptions = call.request.httpMethod == HttpMethod.Options
     allow(methods)
-    if (isOptions) call.response.header(HttpHeaders.DAV, classes())
+    if (isOptions) call.response.header(HttpHeaders.DAV, ComplianceClasses.EVERYWHERE)
     call.respond(if (isOptions) HttpStatusCode.OK else HttpStatusCode.MethodNotAllowed)
 }

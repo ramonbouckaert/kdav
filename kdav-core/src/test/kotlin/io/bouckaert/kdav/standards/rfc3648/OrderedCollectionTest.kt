@@ -23,8 +23,7 @@ private typealias Request = suspend (Array<Pair<String, String>>) -> Int
  * and in which order they are listed.
  *
  * Changing the order with ORDERPATCH is in [OrderpatchTest]. That both are recorded in versions
- * ([section 9](https://www.rfc-editor.org/rfc/rfc3648.html#section-9)) does not concern kdav, which has versions of
- * files only.
+ * ([section 9](https://www.rfc-editor.org/rfc/rfc3648.html#section-9)) does not concern kdav, which has no versions.
  */
 class OrderedCollectionTest {
     /**

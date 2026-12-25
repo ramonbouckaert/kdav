@@ -7,6 +7,5 @@ public interface ResourceReader {
     /** The members of a collection, in order if it is ordered. */
     public suspend fun members(path: ResourcePath): List<Member>
 
-    /** Opens the file at [path], or the [version] of it that has this ID. */
-    public suspend fun open(path: ResourcePath, version: String? = null): Content
+    public suspend fun open(path: ResourcePath): Content
 }

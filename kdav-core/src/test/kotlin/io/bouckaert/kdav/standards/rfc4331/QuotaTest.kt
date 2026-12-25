@@ -85,7 +85,6 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         recurse: Boolean,
         lockTokens: Set<String>,
         position: Position?,
-        version: String?,
         check: (source: Resource, destination: Resource?) -> Unit,
     ) = TransferResult(true, listOf(ResourceFailure(to / "member", false, StoreException(reason))))
 

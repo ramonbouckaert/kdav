@@ -159,16 +159,6 @@ class NameSpellingTest {
         assertEquals(listOf("b", "a", stored.drop(1)), members("/c/"))
     }
 
-    @Test
-    fun `a file has the same versions by any spelling`() = forEachSpelling { stored, other ->
-        versionedFile(stored, "one")
-        val first = checkedIn(other)!!
-        nextVersion(other, "two")
-        assertEquals("one", text(first))
-        assertEquals(207, update(other, first).status.value)
-        assertEquals("one", text(stored))
-    }
-
     /** ZFS leaves this file in Linux's memory, and what is written to it would be lost. */
     @Test
     fun `a file that another program deleted by another spelling is gone`() = forEachSpelling { stored, other ->

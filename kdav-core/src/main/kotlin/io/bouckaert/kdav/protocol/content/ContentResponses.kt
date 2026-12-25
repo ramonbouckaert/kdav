@@ -13,7 +13,6 @@ import io.bouckaert.kdav.protocol.resource.contentLanguage
 import io.bouckaert.kdav.protocol.resource.contentTypeAt
 import io.bouckaert.kdav.protocol.resource.lastModified
 import io.bouckaert.kdav.protocol.url.Target
-import io.bouckaert.kdav.protocol.url.VersionPath
 import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
@@ -30,10 +29,9 @@ import io.ktor.utils.io.discard
 
 private const val MAX_DISCARDED_BODY = 1024 * 1024L
 
-/** Answers a GET or HEAD for the target, which is a file or a version of one. */
+/** Answers a GET or HEAD for the target, which is a file. */
 internal suspend fun Exchange.sendContent() {
-    val version = VersionPath.parse(target.path)
-    val content = store.open(version?.file ?: target.path, version?.id)
+    val content = store.open(target.path)
     content.stream.use {
         val range = call.range(content.resource)
         val isResumed = range != null && HttpHeaders.IfRange in call.request.headers

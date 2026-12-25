@@ -86,18 +86,6 @@ class LinuxUsersTest {
     }
 
     @Test
-    fun `versions are not offered if the server may not make snapshots`() {
-        assertEquals(201, status("alice", "PUT", "/unversioned", body = "x"))
-        val options = send("alice", "OPTIONS", "/unversioned").headers()
-        assertFalse("version-control" in options.firstValue("DAV").get())
-        assertFalse("VERSION-CONTROL" in options.firstValue("Allow").get())
-        val update = "<update xmlns='DAV:'><version><href>/a</href></version></update>"
-        for ((method, body) in listOf("VERSION-CONTROL" to "", "CHECKIN" to "", "UPDATE" to update)) {
-            assertEquals(405, status("alice", method, "/unversioned", body = body), method)
-        }
-    }
-
-    @Test
     fun `a user cannot read what their Linux user cannot`() {
         directory("private", "rwx------").resolve("a").writeText("secret")
         val file = server.directory.resolve("file").apply { writeText("secret") }

@@ -20,13 +20,13 @@ import io.bouckaert.kdav.storage.metadata.format.TextFormat
  */
 internal object Schema {
     /** The media type of a file. This and [language] are freedesktop.org conventions, which other programs know too. */
-    val contentType = Field("mime_type", TextFormat, isVersioned = true)
+    val contentType = Field("mime_type", TextFormat)
 
     /** The language of a file's content. It is one of the properties that clients can set. */
-    val language = Field("xdg.language", LanguageFormat, isVersioned = true)
+    val language = Field("xdg.language", LanguageFormat)
 
     /** All other properties that clients have set. */
-    val properties = Field("kdav.properties", PropertiesFormat, maxSize = 32 * 1024, isVersioned = true)
+    val properties = Field("kdav.properties", PropertiesFormat, maxSize = 32 * 1024)
 
     /** The locks that were taken out on a resource. They stay where they are, whatever happens to its content. */
     val locks = Field("kdav.locks", LocksFormat, maxSize = 16 * 1024, isCopied = false)
@@ -43,14 +43,10 @@ internal object Schema {
     private val fields = listOf(contentType, language, properties, locks, bindings, redirect, order)
     private val names = fields.map { it.name }.toSet()
     private val namesNotCopied = fields.filterNot { it.isCopied }.map { it.name }.toSet()
-    private val namesVersioned = fields.filter { it.isVersioned }.map { it.name }.toSet()
 
     /** Whether the attribute called [name] is one of these. */
     fun has(name: String): Boolean = name in names
 
     /** Whether a copy gets the attribute called [name], as it does with those of other programs. */
     fun isCopied(name: String): Boolean = name !in namesNotCopied
-
-    /** Whether the attribute called [name] belongs to a version of a file. */
-    fun isVersioned(name: String): Boolean = name in namesVersioned
 }

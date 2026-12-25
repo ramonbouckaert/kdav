@@ -4,7 +4,7 @@ import io.bouckaert.kdav.protocol.property.Described
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 
-/** Everything that a request can find by its URL: resources in the store, versions of files, and principals. */
+/** Everything that a request can find by its URL: resources in the store, and principals. */
 internal interface Resources {
     suspend fun find(path: ResourcePath): Described?
 
@@ -13,9 +13,6 @@ internal interface Resources {
 
     /** The [resource] that is known to be at [path]. */
     fun describe(path: ResourcePath, resource: Resource): LocatedResource
-
-    /** Every version of a file, given one of them or the file itself. Empty if it is not under version control. */
-    suspend fun versions(resource: LocatedResource): List<LocatedResource>
 
     suspend fun members(collection: Described): List<Described>
 

@@ -9,7 +9,6 @@ import io.bouckaert.kdav.protocol.failure.conflict
 import io.bouckaert.kdav.protocol.failure.forbidden
 import io.bouckaert.kdav.protocol.failure.notFound
 import io.bouckaert.kdav.protocol.url.Target
-import io.bouckaert.kdav.protocol.url.VersionPath
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.ktor.http.HttpHeaders
@@ -17,8 +16,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 
-/** Whether nothing can be done to change where this is: it is the path of a principal or a version. */
-internal val ResourcePath.isFixed: Boolean get() = isWithin(Principals.ROOT) || isWithin(VersionPath.ROOT)
+/** Whether nothing can be done to change where this is: it is the path of a principal. */
+internal val ResourcePath.isFixed: Boolean get() = isWithin(Principals.ROOT)
 
 /** Fails with [condition] unless the target is a collection that meets the request's conditions. */
 internal suspend fun Exchange.requireCollection(condition: String) {

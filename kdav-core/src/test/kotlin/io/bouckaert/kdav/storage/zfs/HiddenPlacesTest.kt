@@ -226,7 +226,7 @@ class HiddenPlacesTest {
                 after()
             }
         }
-        val snapshots = Snapshots(snapshotPrefix(directory), includesOthers = false)
+        val snapshots = Snapshots(snapshotPrefix(directory))
         val store = StorageEngine(SharedParts(directory.toRealPath(), snapshots, Dispatchers.IO) { now }, fileSystem)
         store.move(path("new"), path("c/old")) { _, _ -> }
     }

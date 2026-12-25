@@ -41,7 +41,7 @@ class CadaverTest {
 
     /**
      * What cadaver asks before most commands: whether something is there, and whether it is a file or a folder. The
-     * names `checked-in` and `checked-out` are from RFC 3253, and show whether a file has versions.
+     * names `checked-in` and `checked-out` are from RFC 3253, and show whether a file has versions. In kdav none has.
      */
     private fun ClientTestScope.info(status: Int, path: String, depth: Int = 0) = propfind(
         status, path, """

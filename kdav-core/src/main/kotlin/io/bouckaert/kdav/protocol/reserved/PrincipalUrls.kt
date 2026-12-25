@@ -4,7 +4,6 @@ import io.bouckaert.kdav.protocol.access.principal.Principals
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.http.PROPFIND
 import io.bouckaert.kdav.protocol.http.REPORT
-import io.bouckaert.kdav.protocol.method.ComplianceClasses
 import io.bouckaert.kdav.protocol.method.DavMethod
 import io.bouckaert.kdav.protocol.method.SupportedMethods
 import io.bouckaert.kdav.protocol.method.answerWith
@@ -22,10 +21,7 @@ internal object PrincipalUrls : ReservedUrls {
         findReadable()
         when (method.name) {
             PROPFIND, REPORT -> answerWith(method)
-            else -> respondOptions(SupportedMethods.principal) {
-                val canHaveVersions = store.find(ResourcePath(emptyList()))?.canHaveVersions == true
-                ComplianceClasses.outsideStore(canHaveVersions)
-            }
+            else -> respondOptions(SupportedMethods.principal)
         }
     }
 }

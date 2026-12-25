@@ -59,9 +59,6 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
     fun placeOf(directory: Entry, name: String): Path? =
         files.storedNames(directory)(name).takeUnless { it in ReservedNames }?.let { directory.path.resolve(it) }
 
-    /** Where the resource at [path] would be, going only by the names in that. */
-    fun placeNamed(path: ResourcePath): Path = path.segments.fold(root) { directory, name -> directory.resolve(name) }
-
     /** The same path with every name as it is stored, as far as there is something there that can be seen. */
     fun stored(path: ResourcePath): ResourcePath {
         var directory = files.entry(root)

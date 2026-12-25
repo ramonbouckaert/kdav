@@ -59,7 +59,7 @@ class WebDavTest {
             "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
                 "GET, HEAD, POST, BIND, UNBIND, REBIND, ORDERPATCH",
             "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
-                "GET, HEAD, PUT, VERSION-CONTROL, CHECKIN, UPDATE",
+                "GET, HEAD, PUT",
             "/missing" to "OPTIONS, PUT, MKCOL, LOCK, MKREDIRECTREF",
             "/ref" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
                 "UPDATEREDIRECTREF",
@@ -73,7 +73,10 @@ class WebDavTest {
 
     @Test
     fun `unimplemented methods get 501`() = webDavTest {
-        assertEquals(HttpStatusCode.NotImplemented, send("CHECKOUT", "/").status)
+        send("PUT", "/a", "x")
+        for (method in listOf("VERSION-CONTROL", "CHECKOUT", "CHECKIN", "UPDATE")) {
+            for (path in listOf("/", "/a")) assertEquals(501, status(method, path), "$method $path")
+        }
     }
 
     @Test

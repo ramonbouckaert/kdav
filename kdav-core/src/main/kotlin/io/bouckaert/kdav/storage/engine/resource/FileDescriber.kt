@@ -5,7 +5,6 @@ import io.bouckaert.kdav.storage.Quota
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.engine.file.entityTag
 import io.bouckaert.kdav.storage.engine.file.redirectOf
-import io.bouckaert.kdav.storage.engine.part.FileVersions
 import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.engine.part.SyncStates
@@ -14,7 +13,6 @@ import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.metadata.Metadata
 import io.bouckaert.kdav.storage.metadata.MetadataStore
 import io.bouckaert.kdav.storage.metadata.Schema
-import io.bouckaert.kdav.storage.metadata.snapshot.SnapshotStore
 import java.io.IOException
 import java.nio.file.FileSystemException
 import java.nio.file.Path
@@ -25,9 +23,7 @@ internal class FileDescriber(
     private val fileSystem: FileSystem,
     private val metadata: MetadataStore,
     private val locks: ResourceLocks,
-    private val snapshots: SnapshotStore,
     private val syncStates: SyncStates,
-    private val versions: FileVersions,
 ) : ResourceDescriber {
     private val permissions = fileSystem.permissions
 
@@ -41,9 +37,6 @@ internal class FileDescriber(
 
     private fun describe(entry: Entry, recorded: Metadata, inherited: List<Lock>): Resource {
         val redirect = redirectOf(entry) { recorded }
-        val canHaveVersions = lazy {
-            redirect == null && snapshots.datasetOf(if (entry.isDirectory) entry.path else entry.path.parent) != null
-        }
         return Resource(
             isCollection = entry.isDirectory,
             created = entry.created.toInstant(),
@@ -61,8 +54,6 @@ internal class FileDescriber(
             quota = lazy { if (entry.isDirectory) fileSystem.asUser { quotaOf(entry.path) } else null },
             id = lazy { fileSystem.asUser { idOf(entry) } },
             sync = lazy { if (entry.isDirectory) syncStates.of(entry.path) else null },
-            canHaveVersions,
-            versions = lazy { if (entry.isDirectory || !canHaveVersions.value) null else versions.of(entry) },
             hasOtherBindings = entry.isShared,
             isExecutable = if (entry.isDirectory || redirect != null) null else entry.isExecutable,
         )

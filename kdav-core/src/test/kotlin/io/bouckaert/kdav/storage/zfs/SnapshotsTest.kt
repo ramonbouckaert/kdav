@@ -37,7 +37,7 @@ class SnapshotsTest {
 
     private fun nameAt(age: Duration): String {
         val time = Instant.now().minus(age).truncatedTo(ChronoUnit.SECONDS).toString()
-        return snapshotPrefix(directory) + "sync-" + time.replace(Regex("[-:]"), "").replace("Z", ".000000Z")
+        return snapshotPrefix(directory) + time.replace(Regex("[-:]"), "").replace("Z", ".000000Z")
     }
 
     @Test
@@ -47,7 +47,7 @@ class SnapshotsTest {
         val current = snapshotsFor(directory).single()
         val old = nameAt(Duration.ofDays(7).plusMinutes(1))
         val recent = nameAt(Duration.ofDays(7).minusMinutes(1))
-        val notOurs = "${snapshotPrefix(directory)}sync-20200101"
+        val notOurs = "${snapshotPrefix(directory)}20200101"
         for (name in listOf(old, recent, notOurs)) zfs("snapshot", "$dataset@$name")
         store.removeExpired()
         assertEquals(listOf(recent, current, notOurs).sorted(), snapshotsFor(directory))

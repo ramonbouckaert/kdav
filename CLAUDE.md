@@ -50,8 +50,8 @@ Parts are put together only in `Protocol`, `UserParts` (for the engine) and `Zfs
 1. `Route.webDav` (`WebDav.kt`) authenticates. `WebDavTree` then makes an `Exchange`: the call and its target, what the
    user may do, and the store, with `store.actingAs(user)`.
 2. `WebDavTree` looks up the `DavMethod`. Before that answers, it handles redirect references, checks the `If` header,
-   and sends paths under reserved roots to their `ReservedUrls`: principals, versions of files and the files of the
-   browser page. These have URLs, but are not resources in the store.
+   and sends paths under reserved roots to their `ReservedUrls`: principals and the files of the browser page.
+   These have URLs, but are not resources in the store.
 3. The method checks privileges with `rights.require(...)` and calls the `store`. The packages of the features parse and
    write what it needs.
 4. Failures are exceptions. The store throws `StoreException` with a `Reason`, which knows nothing about HTTP;
@@ -59,8 +59,8 @@ Parts are put together only in `Protocol`, `UserParts` (for the engine) and `Zfs
 
 A new `DavMethod`, `LiveProperty` or `Report` has to be listed in `Protocol`, in the order that clients get. What a
 resource supports is stated in more places that have to agree: `SupportedMethods` (for `Allow`) and `ComplianceClasses`
-(for the `DAV` header). `Described` is what PROPFIND, REPORT and SEARCH work on, whether it is a resource, a version or
-a principal.
+(for the `DAV` header). `Described` is what PROPFIND, REPORT and SEARCH work on, whether it is a resource or a
+principal.
 
 ### Storage
 
@@ -71,8 +71,9 @@ The doc comments of `ResourceStore` and its roles are the contract. `ZfsStore` i
 - Dead properties, locks, bindings, redirects and member order are extended attributes, with size limits that keep ZFS's
   writes of them atomic. People have files with these, so their names and formats must stay as they are.
 - Bindings (RFC 5842) are hard links, so a file can have several paths. Access control (RFC 3744) is POSIX ACLs.
-- Sync tokens (RFC 6578) and versions (RFC 3253) come from ZFS snapshots. Sync snapshots expire; version snapshots are
-  never destroyed by kdav.
+- Sync tokens (RFC 6578) come from ZFS snapshots, which expire.
+- There are no versions of files. What is left of RFC 3253 (REPORT, `expand-property` and the `supported-*-set`
+  properties) is there because other RFCs require it.
 - Names that start with `.kdav-`, and `.zfs`, are reserved and hidden.
 
 The engine has a class for each role of the store. Those are in packages that do not use each other: what they need from

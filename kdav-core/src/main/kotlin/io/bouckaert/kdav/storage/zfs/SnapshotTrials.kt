@@ -21,7 +21,7 @@ internal class SnapshotTrials(
             return previous.succeeded
         }
         val problem = attempt(dataset)
-        if (problem != null && previous == null) logger.warn("No sync or versions on {}: {}", dataset.name, problem)
+        if (problem != null && previous == null) logger.warn("No sync on {}: {}", dataset.name, problem)
         trials[dataset.name] = Trial(problem == null, System.nanoTime())
         return problem == null
     }

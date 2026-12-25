@@ -30,9 +30,6 @@ import io.bouckaert.kdav.protocol.method.read.PropfindMethod
 import io.bouckaert.kdav.protocol.method.read.ReportMethod
 import io.bouckaert.kdav.protocol.method.read.SearchMethod
 import io.bouckaert.kdav.protocol.method.supportedMethods
-import io.bouckaert.kdav.protocol.method.version.CheckinMethod
-import io.bouckaert.kdav.protocol.method.version.UpdateMethod
-import io.bouckaert.kdav.protocol.method.version.VersionControlMethod
 import io.bouckaert.kdav.protocol.method.write.AclMethod
 import io.bouckaert.kdav.protocol.method.write.OrderpatchMethod
 import io.bouckaert.kdav.protocol.method.write.PostMethod
@@ -48,14 +45,12 @@ import io.bouckaert.kdav.protocol.property.update.rule.DatatypeRule
 import io.bouckaert.kdav.protocol.property.update.rule.ExecutableRule
 import io.bouckaert.kdav.protocol.property.update.rule.FileTimeRule
 import io.bouckaert.kdav.protocol.property.update.rule.ProtectedPropertyRule
-import io.bouckaert.kdav.protocol.property.update.rule.UnsupportedPropertyRule
 import io.bouckaert.kdav.protocol.redirect.redirectProperties
 import io.bouckaert.kdav.protocol.report.ExpandPropertyReport
 import io.bouckaert.kdav.protocol.report.Reports
 import io.bouckaert.kdav.protocol.reserved.PageFileUrls
 import io.bouckaert.kdav.protocol.reserved.PrincipalUrls
 import io.bouckaert.kdav.protocol.reserved.ReservedUrls
-import io.bouckaert.kdav.protocol.reserved.VersionUrls
 import io.bouckaert.kdav.protocol.resource.LocatedResource
 import io.bouckaert.kdav.protocol.resource.executable
 import io.bouckaert.kdav.protocol.resource.quotaProperties
@@ -64,9 +59,6 @@ import io.bouckaert.kdav.protocol.search.BasicSearchSchema
 import io.bouckaert.kdav.protocol.search.supportedGrammars
 import io.bouckaert.kdav.protocol.sync.SyncCollectionReport
 import io.bouckaert.kdav.protocol.sync.SyncTokenProperty
-import io.bouckaert.kdav.protocol.version.VersionTreeReport
-import io.bouckaert.kdav.protocol.version.versionName
-import io.bouckaert.kdav.protocol.version.versionProperties
 import io.ktor.http.HttpMethod
 
 /**
@@ -82,15 +74,14 @@ internal object Protocol {
             PrincipalSearchReport,
             SearchablePropertiesReport,
             SyncCollectionReport,
-            VersionTreeReport,
         ),
     )
 
     val propertiesOfResources: LiveProperties<LocatedResource> = LiveProperties(
-        resourceProperties + quotaProperties + versionName + executable + lockProperties + addMember +
+        resourceProperties + quotaProperties + executable + lockProperties + addMember +
             currentUserPrincipal + resourceId + redirectProperties + orderingType +
             supportedLiveProperties + supportedMethods + reports.supported + supportedGrammars +
-            aclProperties + principalCollections + SyncTokenProperty + versionProperties,
+            aclProperties + principalCollections + SyncTokenProperty,
     )
 
     val propertiesOfPrincipals: LiveProperties<PrincipalResource> = LiveProperties(
@@ -101,7 +92,6 @@ internal object Protocol {
     private val rules = PropertyRules(
         listOf(
             ProtectedPropertyRule(propertiesOfResources),
-            UnsupportedPropertyRule,
             DatatypeRule,
             FileTimeRule,
             ExecutableRule,
@@ -133,12 +123,9 @@ internal object Protocol {
             RebindMethod,
             LockMethod,
             UnlockMethod,
-            VersionControlMethod,
-            CheckinMethod,
-            UpdateMethod,
         ),
     )
 
     /** What there is besides the resources in the store. */
-    val reserved: List<ReservedUrls> = listOf(PrincipalUrls, VersionUrls, PageFileUrls)
+    val reserved: List<ReservedUrls> = listOf(PrincipalUrls, PageFileUrls)
 }

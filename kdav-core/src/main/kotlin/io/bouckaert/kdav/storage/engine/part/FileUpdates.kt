@@ -8,8 +8,8 @@ import java.time.Instant
 
 /** Changes what is in files without replacing them, which keeps hard links, owners and permissions. */
 internal interface FileUpdates {
-    /** Gives [existing] the content of [copy], and the attributes whose names are [wanted] in place of its own. */
-    fun update(copy: Entry, existing: Entry, wanted: (String) -> Boolean)
+    /** Gives [existing] the content of [copy], and everything recorded about that which a copy gets. */
+    fun update(copy: Entry, existing: Entry)
 
     /**
      * Fails if there is no room for a copy of [content] beside [target]. Running out while overwriting a file would
@@ -24,7 +24,7 @@ internal interface FileUpdates {
 
     /**
      * Sets the modification time to [time], in whole seconds because clients see no more than that. The rest is random:
-     * entity tags, versions and sync need a different time for different content, and clients can send the same one.
+     * entity tags and sync need a different time for different content, and clients can send the same one.
      */
     fun setModified(path: Path, time: Instant)
 }

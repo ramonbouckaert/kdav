@@ -36,8 +36,5 @@ public open class StoreException(public val reason: Reason, cause: Throwable? = 
 
         /** A position was given that is relative to something that is not another member of the collection. */
         PositionNotFound,
-
-        /** Something stopped the storage from keeping a version. */
-        VersionNotKept,
     }
 }

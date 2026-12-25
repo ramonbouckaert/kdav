@@ -23,9 +23,9 @@ internal class InPlaceUpdates(
     private val metadata: MetadataStore,
     private val hidden: HiddenPlaces,
 ) : FileUpdates {
-    override fun update(copy: Entry, existing: Entry, wanted: (String) -> Boolean) {
+    override fun update(copy: Entry, existing: Entry) {
         if (!existing.isDirectory) fileSystem.openToRead(copy.path).use { requireRoom(it, existing) }
-        metadata.replacing(existing.path, copy.path, wanted) {
+        metadata.replacing(existing.path, copy.path) {
             if (!existing.isDirectory) fileSystem.openToRead(copy.path).use { replaceContent(it, existing) }
         }
     }

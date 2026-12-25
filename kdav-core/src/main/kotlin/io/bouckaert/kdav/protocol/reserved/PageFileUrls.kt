@@ -6,7 +6,6 @@ import io.bouckaert.kdav.protocol.failure.notFound
 import io.bouckaert.kdav.protocol.http.respondHead
 import io.bouckaert.kdav.protocol.listing.ListingFile
 import io.bouckaert.kdav.protocol.listing.ListingFiles
-import io.bouckaert.kdav.protocol.method.ComplianceClasses
 import io.bouckaert.kdav.protocol.method.DavMethod
 import io.bouckaert.kdav.protocol.method.SupportedMethods
 import io.bouckaert.kdav.protocol.method.respondOptions
@@ -25,9 +24,7 @@ internal object PageFileUrls : ReservedUrls {
         val file = ListingFiles.find(target.path)?.takeUnless { target.hasTrailingSlash } ?: notFound()
         when (method.name) {
             HttpMethod.Get, HttpMethod.Head -> send(file, isHead = method.name == HttpMethod.Head)
-            else -> respondOptions(SupportedMethods.pageFile) {
-                ComplianceClasses.outsideStore(canHaveVersions = false)
-            }
+            else -> respondOptions(SupportedMethods.pageFile)
         }
     }
 

@@ -74,14 +74,14 @@ internal class AttributeMetadataStore(
         for ((name, value) in readAll(source, Schema::isCopied)) attributes.replace(target, name, value)
     }
 
-    override fun replacing(target: Path, source: Path, wanted: (String) -> Boolean, change: () -> Unit) {
-        val previous = anyway { readAll(target, wanted) }
+    override fun replacing(target: Path, source: Path, change: () -> Unit) {
+        val previous = anyway { readAll(target, Schema::isCopied) }
         try {
-            replaceAll(target, readAll(source, wanted), wanted)
+            replaceAll(target, readAll(source, Schema::isCopied))
             change()
         } catch (e: IOException) {
             try {
-                replaceAll(target, previous, wanted)
+                replaceAll(target, previous)
             } catch (again: IOException) {
                 e.addSuppressed(again)
             }
@@ -89,9 +89,9 @@ internal class AttributeMetadataStore(
         }
     }
 
-    private fun replaceAll(path: Path, values: Map<String, ByteArray>, wanted: (String) -> Boolean) {
+    private fun replaceAll(path: Path, values: Map<String, ByteArray>) {
         val names = anyway { attributes.names(path) }
-        for (name in names.filter(wanted) - values.keys) attributes.replace(path, name, null)
+        for (name in names.filter(Schema::isCopied) - values.keys) attributes.replace(path, name, null)
         for ((name, value) in values) attributes.replace(path, name, value)
     }
 }

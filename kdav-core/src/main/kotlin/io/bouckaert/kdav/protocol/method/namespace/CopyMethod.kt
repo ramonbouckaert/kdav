@@ -9,9 +9,7 @@ import io.bouckaert.kdav.protocol.http.COPY
 import io.bouckaert.kdav.protocol.http.isInfinite
 import io.bouckaert.kdav.protocol.method.DavMethod
 import io.bouckaert.kdav.protocol.ordering.position
-import io.bouckaert.kdav.protocol.url.VersionPath
 
-/** Copies a resource, or a version of one. */
 internal object CopyMethod : DavMethod {
     override val name = COPY
 
@@ -21,9 +19,7 @@ internal object CopyMethod : DavMethod {
         transfer { destination, check ->
             val parent = store.find(destination.path.parent, urls)
             val position = position(destination.parent)
-            val version = VersionPath.parse(target.path)
-            val from = version?.file ?: target.path
-            store.copy(from, destination.path, recurse, call.lockTokens, position, version?.id) { source, replaced ->
+            store.copy(target.path, destination.path, recurse, call.lockTokens, position) { source, replaced ->
                 if (replaced != null) {
                     rights.require(destination, replaced, Privilege.WriteContent, Privilege.WriteProperties)
                 }

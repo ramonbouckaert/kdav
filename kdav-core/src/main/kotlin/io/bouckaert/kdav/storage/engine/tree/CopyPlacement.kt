@@ -16,7 +16,6 @@ import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
-import io.bouckaert.kdav.storage.metadata.Schema
 import java.nio.file.FileSystemException
 import java.nio.file.Path
 
@@ -86,7 +85,7 @@ internal class CopyPlacement(
 
     /** Makes [existing] the same as [copy]. Its owner and ACL stay, but it is a program only if the copy is. */
     private fun overwrite(existing: Entry, copy: Entry) {
-        updates.update(copy, existing, Schema::isCopied)
+        updates.update(copy, existing)
         if (existing.isDirectory) return
         try {
             fileSystem.permissions.setExecutable(existing, copy.isExecutable)
@@ -101,12 +100,12 @@ internal class CopyPlacement(
         existing: Entry,
         lockTokens: Set<String>,
         position: Position?,
-        check: (source: Entry, destination: Resource?) -> Unit,
+        check: (source: Resource, destination: Resource?) -> Unit,
     ): TransferResult = coordinator.change(listOf(source, existing)) {
         val current = fileSystem.entry(existing.path)?.takeIf { it.isSameFile(existing) }
             ?: throw StoreException(Reason.NotPermitted) // it has gone, and cannot be created again
         val currentSource = files.present(source)
-        check(currentSource, describer.describe(current))
+        check(describer.describe(currentSource), describer.describe(current))
         locks.requireToken(current, lockTokens)
         ordering.updating(current, position) { overwrite(current, currentSource) }
         TransferResult(false, emptyList(), describer.describe(files.existing(current.path)))

@@ -25,10 +25,5 @@ internal fun XmlWriter.properties(request: PropertyRequest, resource: Described,
 
 /** Writes the `DAV:propstat` elements for properties that a resource does not have. */
 internal fun XmlWriter.missing(names: Collection<QName>) {
-    // RFC 3253 section 3.11 has a condition for these, but RFC 4918 section 9.1 the status.
-    val (unsupported, undefined) = names.partition { it in unsupportedProperties }
-    if (undefined.isNotEmpty()) propstat(HttpStatusCode.NotFound) { undefined.forEach { element(it) } }
-    if (unsupported.isNotEmpty()) {
-        propstat(HttpStatusCode.NotFound, UNSUPPORTED_PROPERTY) { unsupported.forEach { element(it) } }
-    }
+    if (names.isNotEmpty()) propstat(HttpStatusCode.NotFound) { names.forEach { element(it) } }
 }

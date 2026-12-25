@@ -35,7 +35,7 @@ internal class CollectionSync(
         val snapshot = snapshotFor(known) ?: return null
         val progress = known.progress ?: return compare(snapshot, presentState(), recurse, limit)
         // The client has a part of the changes between two snapshots, and gets the rest of those before any others.
-        val base = progress.base?.let { snapshots.findForSync(dataset, it) ?: return null }
+        val base = progress.base?.let { snapshots.find(dataset, it) ?: return null }
         return compare(base, snapshot, recurse, limit, progress.last)
     }
 
@@ -61,7 +61,7 @@ internal class CollectionSync(
 
     /** A snapshot that has everything in the directory as it is now. */
     private fun presentState(): Snapshot =
-        snapshots.latestForSync(dataset)?.takeIf { isUnchangedSince(it) } ?: snapshots.createForSync(dataset)
+        snapshots.latest(dataset)?.takeIf { isUnchangedSince(it) } ?: snapshots.create(dataset)
 
     private fun isUnchangedSince(snapshot: Snapshot): Boolean {
         val old = directoryIn(snapshot)?.takeIf { it.isDirectory } ?: return false
@@ -75,7 +75,7 @@ internal class CollectionSync(
 
     /** The snapshot that [token] stands for, or null if it is gone or the token was made for something else. */
     private fun snapshotFor(token: SyncToken): Snapshot? =
-        snapshots.findForSync(dataset, token.snapshot)?.takeIf { directoryIn(it)?.inode == token.collection }
+        snapshots.find(dataset, token.snapshot)?.takeIf { directoryIn(it)?.inode == token.collection }
 
     /**
      * What the directory was in the [snapshot], or null if it was not there. Its inode number is not always the present

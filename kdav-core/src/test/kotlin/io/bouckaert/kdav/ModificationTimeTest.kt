@@ -128,15 +128,6 @@ class ModificationTimeTest {
     }
 
     @Test
-    fun `a file is checked out when content with the same time is uploaded`() = webDavTest {
-        upload("X-OC-Mtime" to "1700000000", body = "1")
-        assertEquals(200, status("VERSION-CONTROL", "/a"))
-        upload("X-OC-Mtime" to "1700000000", body = "2")
-        val state = "<propfind xmlns='DAV:'><prop><checked-in/><checked-out/></prop></propfind>"
-        assertEquals(setOf("checked-out"), names(propfind("/a", body = state).properties("/a")))
-    }
-
-    @Test
     fun `PROPPATCH can set the time of a file`() = webDavTest {
         upload(body = "hello")
         for ((value, expected) in listOf("1700000000" to time, "1600000000000" to earlier, DATE to time)) {

@@ -24,13 +24,12 @@ class SearchTest {
         send("MKCOL", "/c")
         for (path in listOf("/a", "/c/b")) send("PUT", path, "x")
         redirect("/ref", "/a")
-        versionedFile("/v")
         assertEquals(propfind("/", "infinity").hrefs.sorted(), found(null))
         assertEquals(listOf("/c/", "/c/b"), search(searchBody(scopes = scope("/c"))).hrefs)
     }
 
     @Test
-    fun `a search does not make snapshots or look for versions unless it is about them`() = webDavTest {
+    fun `a search does not make snapshots unless it is about them`() = webDavTest {
         send("PUT", "/a", "x")
         found("<is-defined><prop><getetag/></prop></is-defined>")
         search(searchBody(select = "<allprop/>"))
@@ -114,35 +113,6 @@ class SearchTest {
             assertEquals(1, listings)
             assertEquals(422, requestSearch(searchBody(scopes = scope("/").repeat(101))).status.value)
         }
-    }
-
-    @Test
-    fun `versions in scopes that overlap`() = webDavTest {
-        send("MKCOL", "/c")
-        val versions = listOf(versionedFile("/c/v", "1"), nextVersion("/c/v", "2"))
-        val withVersions = "<include-versions/>"
-        val expected = (versions + listOf("/", "/c/", "/c/v")).sorted()
-        for (scopes in listOf(
-            scope("/") + scope("/c/", more = withVersions), scope("/", more = withVersions) + scope("/c/"),
-            scope("/") + scope("/", more = withVersions), scope("/") + scope("/c/v", "0", withVersions),
-            scope("/") + versions.joinToString("") { scope(it, "0") },
-        )) {
-            assertEquals(expected, search(searchBody(scopes = scopes)).hrefs.sorted(), scopes)
-        }
-    }
-
-    @Test
-    fun `versions of a file with several names`() = webDavTest {
-        send("MKCOL", "/c")
-        versionedFile("/c/v", "1")
-        nextVersion("/c/v", "2")
-        bind("/c/", "w", "/c/v")
-        val select = "<prop><version-name/></prop>"
-        val result = search(searchBody(scopes = scope("/c/", more = "<include-versions/>"), select = select))
-        val (versions, others) = result.hrefs.partition { result.properties(it).isNotEmpty() }
-        assertEquals(2, others.size, "$others") // the collection, and the file at one of its URLs
-        assertEquals(2, versions.size, "$versions")
-        assertEquals(2, versions.map { result.value(it, "version-name") }.toSet().size)
     }
 
     @Test

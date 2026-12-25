@@ -29,8 +29,6 @@ public class Resource(
     quota: Lazy<Quota?>,
     id: Lazy<UUID?>,
     sync: Lazy<Sync?>,
-    canHaveVersions: Lazy<Boolean>,
-    versions: Lazy<Versions?>,
     /** Whether this is a file that has other URLs too, which RFC 5842 calls bindings. */
     public val hasOtherBindings: Boolean = false,
     /** Whether anybody has permission to execute this file. Null unless this is a file with content. */
@@ -56,13 +54,4 @@ public class Resource(
 
     /** Looked up when it is first read, and null unless this is a collection whose changes can be found out. */
     public val sync: Sync? by sync
-
-    /**
-     * Whether files here can be put under version control: this one, or the ones in this collection. It is looked up
-     * when it is first read.
-     */
-    public val canHaveVersions: Boolean by canHaveVersions
-
-    /** Looked up when they are first read, and null unless this is a file that is under version control. */
-    public val versions: Versions? by versions
 }

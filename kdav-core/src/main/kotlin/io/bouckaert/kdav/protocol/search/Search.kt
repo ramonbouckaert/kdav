@@ -39,15 +39,8 @@ internal class Search(
 
     private fun candidates(): Flow<Described> = flow {
         for (place in places) {
-            suspend fun visit(resource: Described) {
-                emit(resource)
-                val isFile = resource is LocatedResource && !resource.isCollection && resource.version == null
-                if (place.scope.includesVersions && isFile && resource.isReadable) {
-                    resources.versions(resource).forEach { emit(it) }
-                }
-            }
-            visit(place.resource)
-            resources.walk(place.members, recurse = place.scope.depth > 1) { visit(it) }
+            emit(place.resource)
+            resources.walk(place.members, recurse = place.scope.depth > 1) { emit(it) }
         }
     }
 

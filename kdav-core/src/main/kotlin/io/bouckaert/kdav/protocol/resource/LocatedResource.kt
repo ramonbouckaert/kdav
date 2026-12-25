@@ -8,31 +8,22 @@ import io.bouckaert.kdav.protocol.property.LiveProperties
 import io.bouckaert.kdav.protocol.property.datatype.withoutObviousDatatype
 import io.bouckaert.kdav.protocol.property.value.PropertyValue
 import io.bouckaert.kdav.protocol.url.Urls
-import io.bouckaert.kdav.protocol.url.VersionPath
 import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
-import io.bouckaert.kdav.storage.Version
 import io.bouckaert.kdav.xml.CONTENT_LANGUAGE
 import io.bouckaert.kdav.xml.Write
 import java.util.UUID
 import javax.xml.namespace.QName
 
-/**
- * The [resource] at [path], which can be a [version] of a file. It has the properties that are [live], and the ones
- * that clients have set.
- */
+/** The [resource] at [path]. It has the properties that are [live], and the ones that clients have set. */
 internal class LocatedResource(
     override val urls: Urls,
     override val user: User?,
     override val path: ResourcePath,
     val resource: Resource,
-    val version: Version?,
     private val live: LiveProperties<LocatedResource>,
 ) : Described {
-    /** The path of the file that this is, or that this is a version of. */
-    val file: ResourcePath get() = VersionPath.parse(path)?.file ?: path
-
     override val isCollection: Boolean get() = resource.isCollection
     override val id: UUID? get() = resource.id
     override val redirect: Redirect? get() = resource.redirect

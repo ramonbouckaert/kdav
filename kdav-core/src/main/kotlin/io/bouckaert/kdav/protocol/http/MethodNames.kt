@@ -18,9 +18,6 @@ internal val ORDERPATCH = HttpMethod("ORDERPATCH")
 internal val REPORT = HttpMethod("REPORT")
 internal val SEARCH = HttpMethod("SEARCH")
 internal val ACL = HttpMethod("ACL")
-internal val VERSION_CONTROL = HttpMethod("VERSION-CONTROL")
-internal val CHECKIN = HttpMethod("CHECKIN")
-internal val UPDATE = HttpMethod("UPDATE")
 
 /** The ones that change nothing. */
 internal val readMethods = setOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, PROPFIND, REPORT, SEARCH)
