@@ -6,8 +6,8 @@ import io.ktor.http.HttpStatusCode
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import kotlin.io.path.writeText
-import kotlin.test.Ignore
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -21,8 +21,8 @@ import kotlin.test.assertTrue
  * `ETag` and `Last-Modified`, to avoid overwriting what somebody else has saved in the meantime. How GET behaves with
  * byte ranges and conditions is plain HTTP, so those tests are not in this package but in `RangeTest` and `WebDavTest`.
  *
- * What GET returns for a collection has no test: section 9.4 lets a server answer whatever it likes. In kdav this is
- * 405, except for a mount document (RFC 4709).
+ * What GET returns for a collection has no test here: section 9.4 lets a server answer whatever it likes. In kdav this
+ * is a page for browsers, which `ListingTest` covers, or a mount document (RFC 4709).
  */
 class GetTest {
     /**
@@ -78,17 +78,23 @@ class GetTest {
      * > since the definition of HEAD is a GET without a response message body, the semantics of HEAD are unmodified
      * > when applied to collection resources.
      *
-     * In kdav, HEAD succeeds for every collection that exists, while GET has 405 because there is nothing to show. This
-     * is deviation D-4918-5 in PLAN.md, and the reason why the test is ignored. Some clients use HEAD to find out
-     * whether a folder exists, and would take 405 for a problem. The library sabre/dav does the same for them.
-     *
-     * The test would compare the two for a collection. Whatever GET answers, HEAD must have the same status.
+     * Some clients use HEAD to find out whether a folder exists. The test compares the two for a collection, with and
+     * without the slash at the end of its URL: they must have the same status and the same headers, and only GET has a
+     * body. `Transfer-Encoding` is not compared, because it says how a body is sent, and HEAD sends none.
      */
-    @Ignore("D-4918-5: some clients use HEAD to find out whether a collection exists")
     @Test
     fun `9_4 HEAD of a collection is GET without a body`() = webDavTest {
         send("MKCOL", "/c")
-        assertEquals(send("GET", "/c/").status, send("HEAD", "/c/").status)
+        for (path in listOf("/", "/c", "/c/")) {
+            val (get, head) = listOf("GET", "HEAD").map { send(it, path) }
+            assertEquals(HttpStatusCode.OK, get.status, path)
+            assertEquals(get.status, head.status, path)
+            val names = get.headers.names() - setOf("Date", "Transfer-Encoding")
+            assertContains(names, "Content-Type")
+            for (name in names) assertEquals(get.headers[name], head.headers[name], "$path $name")
+            assertTrue(get.bodyAsText().isNotEmpty())
+            assertEquals("", head.bodyAsText())
+        }
     }
 
     /**

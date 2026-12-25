@@ -30,7 +30,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 ## Deviations from the RFCs
 
 Every decision that departs from an RFC is listed here with an ID. IDs are never reused. Tests for
-these requirements carry `@Ignore` with the ID (see [Testing](#testing)). D-3253-4 is no longer needed.
+these requirements carry `@Ignore` with the ID (see [Testing](#testing)). D-3253-4 and D-4918-5 are no longer needed.
 
 ### Requirements not met
 
@@ -47,7 +47,6 @@ these requirements carry `@Ignore` with the ID (see [Testing](#testing)). D-3253
 | D-4918-2 | 4918 §14.26 | `xml:lang` in scope is stored with a property | Dropped from `getcontentlanguage`, whose value is a language tag, not text in a language | The attribute is plain text |
 | D-4918-3 | 4918 §8.8 | `Last-Modified` at a URL increases whenever its content changes | Not after a MOVE of a file that is older than one deleted from the destination earlier, or in a replaced collection. The ETag still changes | A moved file keeps its modification time |
 | D-4918-4 | 4918 §8.6, §8.8 | `Last-Modified` at a URL increases whenever its content changes, and it and the ETag stay the same otherwise | A client can give a file any modification time, also an older one or the one that it has. If that changes the time but not the content, the ETag changes too. Different content still never has the same ETag | Files keep their original modification time |
-| D-4918-5 | 4918 §9.4 | HEAD is GET without a body, for collections too | HEAD of a collection has 200, while GET has 405 | Some clients use HEAD to find out whether a folder exists. sabre/dav does the same for them |
 | D-6578-1 | 6578 §3.5.2 | A member added and then removed between two sync requests must be reported as removed | Not reported: it is in neither snapshot | Snapshot sync |
 
 ### Optional features left out
@@ -148,8 +147,12 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   cadaver use it. No RFC defines it. Only the owner of the file and root can set it, as with `chmod`. Apache gives the
   permission to the owner alone, but kdav gives it to everybody who can read the file, because files can be shared
   between Linux users. COPY keeps it. [Details](docs/ZFS.md#executable-files).
-- **GET on a collection returns 405**, unless it asks for a mount document. RFC 4918 §9.4 leaves the response open. HEAD
-  has 200 (D-4918-5).
+- **GET on a collection returns a page for browsers**, unless it asks for a mount document. RFC 4918 §9.4 leaves the
+  response open. The page is `listing.html` in the resources of `kdav-core`. It can be sorted with `?C=N&O=A`, like the
+  pages of Apache and nginx. Because GET sends its type, a collection has the property `getcontenttype` (§15.5). The
+  page has no length, entity tag or date: §15 would want the first two as properties as well, and the date of a
+  collection does not change with the files in it. Its images are at `/.kdav-images/<name>.webp`, and browsers keep them
+  for a day. They can only be read, and are not WebDAV resources: PROPFIND has 405.
 - **GET can ask for one range of bytes.** With several, the answer is the whole file, which RFC 9110 §14.2 allows. A
   download that `If-Range` continues needs the entity tag: a date is not enough, because a file can change twice in one
   second (§8.8.2.2). macOS sends a date, so it starts again.
@@ -166,7 +169,7 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **ORDERPATCH needs the `write-properties` privilege, and a `Position` header needs `bind`.** RFC 3744 mentions
   neither.
 - **Symlinks and special files are not served**, so nothing outside the served directory is reachable.
-- **The names `.zfs` and `.kdav-*` are reserved** at every level, for snapshots, principals, and unfinished
+- **The names `.zfs` and `.kdav-*` are reserved** at every level, for snapshots, principals, images, and unfinished
   uploads and copies.
 - **Principals are system users and groups only.** Accounts in `config.json` that share a Linux user share its
   principal, because file permissions cannot tell them apart.
@@ -307,6 +310,7 @@ kdav-core/src/test/kotlin/io/bouckaert/kdav/
 │   ├── curl/
 │   ├── davfs2/
 │   ├── davix/
+│   ├── firefox/
 │   ├── gvfs/
 │   ├── libreoffice/
 │   ├── macos/

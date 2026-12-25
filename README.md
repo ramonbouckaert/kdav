@@ -19,6 +19,11 @@ It needs Java 27. The tests also need two small ZFS datasets and the litmus WebD
 kdav-server/build/install/kdav-server/bin/kdav-server config.json
 ```
 
+In a browser, the URL of a folder shows a page with its files, newest first. A click on a column's name sorts it. Dates
+are in the server's time zone. The look of the page is in
+[`listing.html`](kdav-core/src/main/resources/io/bouckaert/kdav/listing.html), with its images in the folder
+[`images`](kdav-core/src/main/resources/io/bouckaert/kdav/images) next to it.
+
 To let people open a folder in their WebDAV client from a web page, link to the folder's URL with
 `?action=davmount` added (RFC 4709). The client has to support that.
 

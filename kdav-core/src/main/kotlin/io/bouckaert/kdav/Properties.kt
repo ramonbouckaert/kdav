@@ -134,18 +134,22 @@ private val VERSION_NAME = dav("version-name")
 
 /** The media type sent by GET, which `getcontenttype` must agree with. */
 internal fun Resource.contentTypeAt(path: ResourcePath): ContentType =
-    contentType?.let { runCatching { ContentType.parse(it) }.getOrNull() }
-        ?: ContentType.defaultForFilePath(path.segments.lastOrNull().orEmpty())
+    if (isCollection) {
+        listingContentType
+    } else {
+        contentType?.let { runCatching { ContentType.parse(it) }.getOrNull() }
+            ?: ContentType.defaultForFilePath(path.segments.lastOrNull().orEmpty())
+    }
 
 internal val Resource.contentLanguage: String? get() = properties[CONTENT_LANGUAGE]?.textContent?.trim()
 
 /** Never in the future, whatever the file says (RFC 9110 section 8.8.2.1). */
-private val Resource.pastModified: Instant get() = minOf(modified, Instant.now())
+internal val Resource.pastModified: Instant get() = minOf(modified, Instant.now())
 
 internal val Resource.lastModified: String get() = GMTDate(pastModified.toEpochMilli()).toHttpDate()
 
-/** Whether GET can have anything to send. */
-private val Resource.hasContent: Boolean get() = !isCollection && redirect == null
+/** Whether this is a file, and not a collection or a redirect. */
+internal val Resource.hasContent: Boolean get() = !isCollection && redirect == null
 
 private fun XmlWriter.resourceType(resource: Resource) {
     if (resource.isCollection) element(dav("collection"))
@@ -171,7 +175,7 @@ private val textProperties: Map<QName, TextProperty> = mapOf(
     dav("getcontentlength") to
         TextProperty("nonNegativeInteger") { if (it.resource.hasContent) it.resource.length.toString() else null },
     dav("getcontenttype") to
-        TextProperty("string") { if (it.resource.hasContent) it.resource.contentTypeAt(it.path).toString() else null },
+        TextProperty("string") { it.resource.contentTypeAt(it.path).toString().takeIf { _ -> it.redirect == null } },
     dav("quota-available-bytes") to TextProperty("nonNegativeInteger") { it.resource.quota?.available?.toString() },
     dav("quota-used-bytes") to TextProperty("nonNegativeInteger") { it.resource.quota?.used?.toString() },
     VERSION_NAME to TextProperty("string") { it.version?.name },

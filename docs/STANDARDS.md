@@ -33,6 +33,7 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 
 - [x] OPTIONS, with `DAV: 1, 2, 3`
 - [x] GET and HEAD, with ETags and conditional requests
+- [x] GET and HEAD on a collection, with a page for browsers
 - [x] PUT
 - [x] DELETE
 - [x] MKCOL

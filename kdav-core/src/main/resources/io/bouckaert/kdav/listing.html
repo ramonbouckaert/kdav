@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#d4d0c8">
+    <title>{path}</title>
+    <style>
+        /* CSS custom properties */
+        :root {
+            --font-large: 18pt;
+            --font-small: 10pt;
+        }
+        @media (max-width: 600px) {
+            :root {
+                --font-large: 15pt;
+                --font-small: 7pt;
+            }
+        }
+
+        /* Basic whole-page styling */
+        body {
+            margin: 0;
+            font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
+            font-size: var(--font-small);
+        }
+        h1 {
+            margin: 0;
+            background: #d4d0c8;
+            padding: 8px 5px;
+            font-size: var(--font-large);
+            font-weight: lighter;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            border-bottom: 2px outset #fff;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 5px solid transparent;
+            box-sizing: border-box;
+            table-layout: fixed;
+        }
+        thead {
+            text-align: left;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        }
+        th > a {
+            text-decoration: none;
+            color: black;
+            font-weight: bold;
+        }
+        thead tr th:first-of-type {
+            width: 59.5%;
+        }
+        thead tr th:nth-of-type(2) {
+            width: 15%;
+        }
+        tbody tr:nth-child(even) {
+            background: #fcfbfa;
+        }
+        tr {
+            overflow: hidden;
+        }
+        td {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        tr.parent a {
+            display: inline-block;
+            position: relative;
+            visibility: hidden;
+        }
+        tr.parent a::after {
+            content: "../";
+            color: inherit;
+            text-decoration: underline;
+            position: absolute;
+            left: 0;
+            top: 0;
+            visibility: visible;
+        }
+        #drive-img {
+            height: var(--font-large);
+            width: auto;
+        }
+
+        /* File icon styling */
+        td.link a::before {
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: right;
+            content: "";
+            display: inline-block;
+            height: var(--font-small);
+            width: var(--font-small);
+            margin-right: 3px;
+            vertical-align: middle;
+        }
+        td.link a[title$=".zip" i]::before,
+        td.link a[title$=".tar" i]::before,
+        td.link a[title$=".tgz" i]::before,
+        td.link a[title$=".7z" i]::before,
+        td.link a[title$=".gz" i]::before {
+            background-image: url("images/archive.webp");
+        }
+        td.link a[title$=".png" i]::before,
+        td.link a[title$=".jpg" i]::before,
+        td.link a[title$=".jpeg" i]::before,
+        td.link a[title$=".webp" i]::before,
+        td.link a[title$=".heic" i]::before,
+        td.link a[title$=".avif" i]::before,
+        td.link a[title$=".gif" i]::before {
+            background-image: url("images/picture.webp");
+        }
+        td.link a[title$=".mp4" i]::before,
+        td.link a[title$=".mkv" i]::before,
+        td.link a[title$=".mov" i]::before,
+        td.link a[title$=".webm" i]::before {
+            background-image: url("images/video.webp");
+        }
+        td.link a[title$=".mp3" i]::before,
+        td.link a[title$=".wav" i]::before,
+        td.link a[title$=".aac" i]::before,
+        td.link a[title$=".m4a" i]::before,
+        td.link a[title$=".ogg" i]::before,
+        td.link a[title$=".wma" i]::before,
+        td.link a[title$=".flac" i]::before,
+        td.link a[title$=".alac" i]::before,
+        td.link a[title$=".aiff" i]::before,
+        td.link a[title$=".aif" i]::before {
+            background-image: url("images/audio.webp");
+        }
+        td.link a[title$=".html" i]::before {
+            background-image: url("images/web.webp");
+        }
+        td.link a[title$=".doc" i]::before,
+        td.link a[title$=".docx" i]::before,
+        td.link a[title$=".pdf" i]::before {
+            background-image: url("images/document.webp");
+        }
+        td.link a[title$=".exe" i]::before {
+            background-image: url("images/program.webp");
+        }
+        td.link a.folder::before {
+            background-image: url("images/folder.webp");
+        }
+        td.link a::before {
+            background-image: url("images/file.webp");
+        }
+    </style>
+</head>
+<body>
+<h1>
+    <img id="drive-img" alt="" src="images/drive.webp">
+    Browser
+    {path}
+</h1>
+<table id="list">
+<thead><tr>
+    <th><a href="?C=N&amp;O=A">File Name</a>&nbsp;<a href="?C=N&amp;O=D">&nbsp;&#8595;&nbsp;</a></th>
+    <th><a href="?C=S&amp;O=A">File Size</a>&nbsp;<a href="?C=S&amp;O=D">&nbsp;&#8595;&nbsp;</a></th>
+    <th><a href="?C=M&amp;O=A">Date</a>&nbsp;<a href="?C=M&amp;O=D">&nbsp;&#8595;&nbsp;</a></th>
+</tr></thead>
+<tbody>
+{rows}</tbody>
+</table>
+</body>
+</html>

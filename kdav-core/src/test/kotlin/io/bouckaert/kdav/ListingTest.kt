@@ -1,0 +1,210 @@
+package io.bouckaert.kdav
+
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsText
+import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.nio.file.attribute.PosixFilePermissions
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.io.path.createDirectory
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+
+/** The page that GET sends for a collection. */
+class ListingTest {
+    /** One line of the page, as a browser shows it. */
+    private data class Row(val href: String, val name: String, val size: String, val date: String)
+
+    private val row = Regex(
+        """<tr[^>]*><td class="link"><a[^>]* href="([^"]*)"[^>]*>([^<]*)</a></td>""" +
+            """<td class="size">([^<]*)</td><td class="date">([^<]*)</td></tr>""",
+    )
+
+    private fun String.unescaped() =
+        replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#x27;", "'").replace("&amp;", "&")
+
+    private suspend fun rows(response: HttpResponse): List<Row> {
+        assertEquals(200, response.status.value)
+        return row.findAll(response.bodyAsText()).map { match ->
+            val (href, name, size, date) = match.destructured
+            Row(href.unescaped(), name.unescaped(), size, date)
+        }.toList()
+    }
+
+    private suspend fun WebDavTestScope.rows(path: String) = rows(send("GET", path))
+
+    private fun Path.modifiedAt(year: Int, month: Int, day: Int) {
+        val time = LocalDateTime.of(year, month, day, 9, 5).atZone(ZoneId.systemDefault()).toInstant()
+        Files.setLastModifiedTime(this, FileTime.from(time))
+    }
+
+    /** Creates a file that takes up hardly any space, whatever its [length]. */
+    private fun Path.withLength(length: Long) = RandomAccessFile(toFile(), "rw").use { it.setLength(length) }
+
+    @Test
+    fun `folders come first, and then the newest`() = webDavTest {
+        directory.resolve("b.txt").apply { writeText("hello") }.modifiedAt(2026, 9, 1)
+        directory.resolve("A.zip").apply { withLength(1_258_291) }.modifiedAt(2026, 11, 30)
+        directory.resolve("old").createDirectory().modifiedAt(2024, 1, 2)
+        directory.resolve("new").createDirectory().modifiedAt(2025, 1, 2)
+        val expected = listOf(
+            Row("/new/", "new/", "-", "02 Jan 2025 09:05"),
+            Row("/old/", "old/", "-", "02 Jan 2024 09:05"),
+            Row("/A.zip", "A.zip", "1.2 MiB", "30 Nov 2026 09:05"),
+            Row("/b.txt", "b.txt", "5 B", "01 Sep 2026 09:05"),
+        )
+        assertEquals(expected, rows("/"))
+    }
+
+    @Test
+    fun `the page can be sorted by each column, and links to folders keep that`() = webDavTest {
+        directory.resolve("c").createDirectory().modifiedAt(2026, 1, 1)
+        for ((name, length, day) in listOf(Triple("b", 10, 1), Triple("A", 30, 2), Triple("d", 20, 3))) {
+            directory.resolve(name).apply { writeText("x".repeat(length)) }.modifiedAt(2026, 5, day)
+        }
+        val expected = mapOf(
+            "C=N&O=A" to "A b d", "C=N&O=D" to "d b A", "C=N" to "A b d",
+            "C=S&O=A" to "b d A", "C=S&O=D" to "A d b",
+            "C=M&O=A" to "b A d", "C=M&O=D" to "d A b",
+        )
+        for ((query, names) in expected) {
+            val rows = rows("/?$query")
+            assertEquals("c/ $names", rows.joinToString(" ") { it.name }, query)
+            assertEquals("/c/?" + if ("O" in query) query else "$query&O=A", rows.first().href)
+            assertEquals("/b", rows.single { it.name == "b" }.href)
+        }
+        assertEquals("/?C=S&O=D", rows("/c/?C=S&O=D").single().href)
+        for (query in listOf("C=X&O=A", "O=A", "C=", "x")) {
+            assertEquals(rows("/"), rows("/?$query"), query)
+        }
+    }
+
+    @Test
+    fun `the first line leads to the parent, except in the root`() = webDavTest("/dav/files") {
+        send("MKCOL", "/dav/files/c%20d")
+        send("MKCOL", "/dav/files/c%20d/e")
+        assertEquals(listOf("/dav/files/c%20d/"), rows("/dav/files/").map { it.href })
+        val expected = listOf("/dav/files/" to "Parent directory/", "/dav/files/c%20d/e/" to "e/")
+        assertEquals(expected, rows("/dav/files/c%20d/").map { it.href to it.name })
+        assertEquals("/dav/files/c%20d/", rows("/dav/files/c%20d/e/").single().href)
+        assertContains(text("/dav/files/c%20d/"), "<title>/dav/files/c d/</title>")
+    }
+
+    @Test
+    fun `without the slash at the end the page is the same`() = webDavTest {
+        send("MKCOL", "/c")
+        send("PUT", "/c/a", "x")
+        val response = send("GET", "/c")
+        assertEquals("/c/", response.headers["Content-Location"])
+        assertEquals(rows("/c/"), rows(response))
+        assertNull(send("GET", "/c/").headers["Content-Location"])
+    }
+
+    @Test
+    fun `any name is shown as it is, and its link works`() = webDavTest {
+        val names = listOf(
+            "<script>alert(1)", "\"onclick='x' &amp;", "a:b", "é #1?.txt", "100%25", "{rows}",
+            "?C=N", "a\\b", "+", ";x", "{path}",
+        )
+        for (name in names) directory.resolve(name).writeText(name)
+        val rows = rows("/?C=N&O=A")
+        assertEquals(names.sortedWith(String.CASE_INSENSITIVE_ORDER), rows.map { it.name })
+        for (row in rows) assertEquals(row.name, text(row.href), row.href)
+
+        directory.resolve("<b>").createDirectory().resolve("<i> & {rows}").createDirectory().resolve("x").writeText("x")
+        val folder = rows("/").first { it.name == "<b>/" }
+        val inner = rows(folder.href).single { it.name == "<i> & {rows}/" }
+        assertEquals("x", text(rows(inner.href).last().href))
+        assertFalse("<i>" in text(inner.href))
+    }
+
+    @Test
+    fun `the images have their own URLs, which a browser can keep`() = webDavTest("/dav/files") {
+        val page = text("/dav/files/")
+        assertFalse("data:" in page)
+        val images = Regex("""(?:url\(|src=)"([^"]*)"""").findAll(page).map { it.groupValues[1] }.toList()
+        assertEquals(10, images.distinct().size)
+        for (image in images) {
+            val (get, head) = listOf("GET", "HEAD").map { send(it, image) }
+            assertEquals("RIFF", get.bodyAsBytes().decodeToString(0, 4), image)
+            for (response in listOf(get, head)) {
+                assertEquals(200, response.status.value, image)
+                assertEquals("image/webp", response.headers["Content-Type"])
+                assertEquals(get.bodyAsBytes().size.toString(), response.headers["Content-Length"])
+                assertEquals("max-age=86400", response.headers["Cache-Control"])
+                assertEquals(get.headers["ETag"], response.headers["ETag"])
+            }
+            assertEquals(304, status("GET", image, "If-None-Match" to get.headers["ETag"]!!))
+            assertEquals(412, status("GET", image, "If-Match" to "\"other\""))
+        }
+    }
+
+    @Test
+    fun `an image can only be read`() = webDavTest {
+        val image = "/.kdav-images/folder.webp"
+        for (method in listOf("PUT", "DELETE", "PROPFIND", "PROPPATCH", "MOVE", "LOCK")) {
+            val response = send(method, image)
+            assertEquals(405, response.status.value, method)
+            assertEquals("OPTIONS, GET, HEAD", response.headers["Allow"])
+        }
+        assertEquals("OPTIONS, GET, HEAD", send("OPTIONS", image).headers["Allow"])
+        for (path in listOf("/.kdav-images", "/.kdav-images/", "$image/", "/.kdav-images/x.webp", "/c/$image")) {
+            assertEquals(404, status("GET", path), path)
+        }
+        assertEquals(emptyList(), rows("/"))
+    }
+
+    @Test
+    fun `sizes have one decimal and the unit that fits`() = webDavTest {
+        val sizes = mapOf(
+            1L to "1 B", 1023L to "1023 B", 1024L to "1.0 KiB", 55_000L to "53.7 KiB", 1_048_575L to "1.0 MiB",
+            1_048_576L to "1.0 MiB", 1_288_490_189L to "1.2 GiB", 1_100_000_000_000L to "1.0 TiB",
+        )
+        send("PUT", "/0", "")
+        for (size in sizes.keys) directory.resolve(size.toString()).withLength(size)
+        val shown = rows("/").associate { it.name.toLong() to it.size }
+        assertEquals(sizes + (0L to "0 B"), shown)
+    }
+
+    @Test
+    fun `a page shows no more than its user may know`() = webDavTest {
+        send("MKCOL", "/c")
+        send("PUT", "/c/a", "x")
+        send("PUT", "/c/b", "x")
+        redirect("/c/ref", "/target")
+        Files.setPosixFilePermissions(directory.resolve("c/a"), PosixFilePermissions.fromString("-w-------"))
+        val rows = rows("/c/").drop(1).associateBy { it.name }
+        assertEquals(listOf("-", "-"), rows.getValue("a").let { listOf(it.size, it.date) })
+        assertEquals("1 B", rows.getValue("b").size)
+        assertEquals("-", rows.getValue("ref").size)
+        Files.setPosixFilePermissions(directory.resolve("c"), PosixFilePermissions.fromString("-wx------"))
+        assertEquals(403, status("GET", "/c/"))
+        assertEquals(404, status("GET", "/missing/"))
+    }
+
+    /** Changing a file does not change the date of its folder, so a browser must not rely on that. */
+    @Test
+    fun `an old page is not used again`() = webDavTest {
+        val file = directory.resolve("a").apply { writeText("x") }
+        val response = send("GET", "/")
+        assertEquals("private, no-cache", response.headers["Cache-Control"])
+        file.writeText("longer")
+        val since = propfind("/").value("/", "getlastmodified")!!
+        assertEquals("6 B", rows(send("GET", "/") { headers["If-Modified-Since"] = since }).single().size)
+    }
+
+    @Test
+    fun `no date is in the future, as in getlastmodified`() = webDavTest {
+        val file = directory.resolve("a").apply { writeText("x") }
+        file.modifiedAt(LocalDateTime.now().year + 2, 1, 1)
+        assertContains(rows("/").single().date, LocalDateTime.now().year.toString())
+    }
+}

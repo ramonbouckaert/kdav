@@ -57,7 +57,7 @@ class WebDavTest {
         send("PUT", "/a", "x")
         val expected = mapOf(
             "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
-                "HEAD, POST, BIND, UNBIND, REBIND, ORDERPATCH",
+                "GET, HEAD, POST, BIND, UNBIND, REBIND, ORDERPATCH",
             "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
                 "GET, HEAD, PUT, VERSION-CONTROL, CHECKIN, UPDATE",
             "/missing" to "OPTIONS, PUT, MKCOL, LOCK, MKREDIRECTREF",
@@ -82,7 +82,7 @@ class WebDavTest {
         val answers = listOf(
             200 to send("GET", "/a"), 201 to send("MKCOL", "/b"), 204 to send("DELETE", "/b"),
             207 to send("PROPFIND", "/"), 304 to send("GET", "/a") { headers["If-None-Match"] = etag },
-            404 to send("GET", "/none"), 405 to send("GET", "/"), 501 to send("CHECKOUT", "/"),
+            404 to send("GET", "/none"), 405 to send("PUT", "/"), 501 to send("CHECKOUT", "/"),
         )
         for ((status, response) in answers) {
             assertEquals(status, response.status.value)
@@ -275,7 +275,7 @@ class WebDavTest {
         send("PUT", "/a", "x")
         redirect("/ref", "/c/")
         for (path in listOf("/c/", "/c/?x", "/c/?action", "/c/?action=other")) {
-            assertEquals(HttpStatusCode.MethodNotAllowed, send("GET", path).status, path)
+            assertEquals("text/html; charset=UTF-8", send("GET", path).headers["Content-Type"], path)
         }
         assertEquals("x", text("/a?action=davmount"))
         assertEquals(404, status("GET", "/missing/?action=davmount"))
@@ -331,11 +331,6 @@ class WebDavTest {
         assertEquals(404, status("HEAD", "/missing/"))
         assertEquals(412, status("HEAD", "/c/", "If-Match" to "\"other\""))
         assertEquals(304, status("HEAD", "/c/", "If-None-Match" to "*"))
-        val get = send("GET", "/c/")
-        assertEquals(405, get.status.value)
-        val allowed = get.headers["Allow"]!!.split(", ")
-        assertContains(allowed, "HEAD")
-        assertFalse("GET" in allowed)
         Files.setPosixFilePermissions(directory.resolve("c"), PosixFilePermissions.fromString("-wx------"))
         assertEquals(403, status("HEAD", "/c/"))
     }

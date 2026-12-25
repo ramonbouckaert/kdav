@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -54,6 +55,33 @@ class LivePropertyTest {
             assertNotNull(headers[header], header)
             assertEquals(headers[header], result.value("/a.html", property), property)
         }
+    }
+
+    /**
+     * [Section 15.5](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.5):
+     *
+     * > This property MUST be defined on any DAV-compliant resource that returns the Content-Type header in response to
+     * > a GET.
+     *
+     * [Section 15.4](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.4),
+     * [section 15.6](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.6) and
+     * [section 15.7](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.7) say the same about `Content-Length`,
+     * `ETag` and `Last-Modified`.
+     *
+     * This holds for collections too. For them GET sends a page for browsers, whose type is therefore a property of the
+     * collection. The page changes with every file in the collection, so kdav does not know its length or entity tag
+     * without making it, and sends neither. It does not send a date either: the collection has one, but that stays the
+     * same when only the content of a file changes, and a browser would go on showing the old page.
+     */
+    @Test
+    fun `15 a collection has the properties for the GET headers that it sends`() = webDavTest {
+        send("MKCOL", "/c")
+        val headers = send("GET", "/c/").headers
+        val result = propfind("/c/")
+        assertEquals("text/html; charset=UTF-8", headers["Content-Type"])
+        assertEquals(headers["Content-Type"], result.value("/c/", "getcontenttype"))
+        for (header in listOf("Content-Length", "ETag", "Last-Modified")) assertNull(headers[header], header)
+        for (property in listOf("getcontentlength", "getetag")) assertNull(result.value("/c/", property), property)
     }
 
     /**

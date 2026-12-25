@@ -75,6 +75,8 @@ internal val principalMethods = listOf(HttpMethod.Options, PROPFIND, REPORT)
 internal val versionMethods =
     listOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, PROPFIND, REPORT, COPY)
 
+private val imageMethods = listOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head)
+
 /** RFC 5842 section 8.1 and RFC 3744 section 7.2 want these from everything on the server. */
 private const val EVERYWHERE = "bind, access-control"
 
@@ -145,6 +147,7 @@ internal class WebDavHandler(
         when {
             target.path.isWithin(Principals.ROOT) -> principal(call, target)
             target.path.isWithin(VersionPath.ROOT) -> version(call, target)
+            target.path.isWithin(ListingImages.ROOT) -> image(call, target)
             // The target of a reference can be a collection, so clients may well add a slash.
             isForReference -> method(call, target.withoutTrailingSlash())
             else -> method(call, target)
@@ -305,6 +308,24 @@ internal class WebDavHandler(
         call.respond(if (method == HttpMethod.Options) HttpStatusCode.OK else HttpStatusCode.MethodNotAllowed)
     }
 
+    /** Answers a request for an image on the page of a collection, which is the same for everybody. */
+    private suspend fun image(call: ApplicationCall, target: Target) {
+        val image = ListingImages.find(target.path)?.takeUnless { target.hasTrailingSlash }
+            ?: throw DavException(HttpStatusCode.NotFound)
+        val method = call.request.httpMethod
+        if (method in imageMethods && method != HttpMethod.Options) {
+            call.response.header(HttpHeaders.ETag, image.etag)
+            call.response.header(HttpHeaders.CacheControl, "max-age=${Duration.ofDays(1).toSeconds()}")
+            call.checkPreconditions(image.etag)
+            val length = image.content.size.toLong()
+            if (method == HttpMethod.Head) return call.respondHead(HttpStatusCode.OK, ContentType.Image.WEBP, length)
+            return call.respondBytes(image.content, ContentType.Image.WEBP)
+        }
+        call.response.header(HttpHeaders.Allow, imageMethods.joinToString { it.value })
+        if (method == HttpMethod.Options) call.response.header(HttpHeaders.DAV, EVERYWHERE)
+        call.respond(if (method == HttpMethod.Options) HttpStatusCode.OK else HttpStatusCode.MethodNotAllowed)
+    }
+
     private fun resources(target: Target) = Resources(store, principals, user, target)
 
     /** What is at the target, which the user must be allowed to read. */
@@ -321,10 +342,8 @@ internal class WebDavHandler(
         val resource = find(target)
         if (resource.isCollection) {
             if (call.request.queryParameters["action"] == "davmount") return mount(call, target)
-            if (call.request.httpMethod != HttpMethod.Head) return call.methodNotAllowed(resource)
-            // Some clients use HEAD to find out whether a collection exists (D-4918-5 in PLAN.md).
             call.checkPreconditions(resource, isRead = true)
-            return call.respond(HttpStatusCode.OK)
+            return list(call, target)
         }
         if (resource.redirect != null) throw DavException(HttpStatusCode.Forbidden) // RFC 4437 section 5
         sendContent(call, target)
@@ -345,6 +364,21 @@ internal class WebDavHandler(
     }
 
     /** Sends a document that opens a collection in the user's WebDAV client (RFC 4709). */
+    /**
+     * Sends a page for browsers. It has no length, entity tag or date: RFC 4918 section 15 would want the first two as
+     * properties of the collection too, and the date of a collection does not change with the files in it.
+     */
+    private suspend fun list(call: ApplicationCall, target: Target) {
+        call.contentLocation(target, isCollection = true)
+        call.response.header(HttpHeaders.CacheControl, "private, no-cache") // it is for this user, and soon outdated
+        if (call.request.httpMethod == HttpMethod.Head) {
+            return call.respondHead(HttpStatusCode.OK, listingContentType, length = null)
+        }
+        // Listed before the response starts, so that a failure can still set the status.
+        val listing = Listing(target, store.members(target.path), user, call.request.queryParameters)
+        call.respondOutputStream(listingContentType) { bufferedWriter().also { listing.writeTo(it) }.flush() }
+    }
+
     private suspend fun mount(call: ApplicationCall, target: Target) {
         val url = call.server + target.href(target.path, isCollection = true)
         val document = mountDocument(url, user?.name).toByteArray()
@@ -1221,7 +1255,7 @@ private fun InputStream.copyTo(output: OutputStream, length: Long) {
 }
 
 /** Answers a HEAD request, for which GET would send this [length] and [type]. */
-private suspend fun ApplicationCall.respondHead(status: HttpStatusCode, type: ContentType, length: Long) =
+private suspend fun ApplicationCall.respondHead(status: HttpStatusCode, type: ContentType, length: Long?) =
     respond(object : OutgoingContent.NoContent() {
         override val status = status
         override val contentLength = length
@@ -1263,7 +1297,8 @@ internal val Resource?.methods: List<HttpMethod>
     get() = when {
         this == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL, LOCK, MKREDIRECTREF)
         redirect != null -> commonMethods + UPDATEREDIRECTREF
-        isCollection -> commonMethods + listOf(HttpMethod.Head, HttpMethod.Post, BIND, UNBIND, REBIND, ORDERPATCH)
+        isCollection -> commonMethods +
+            listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Post, BIND, UNBIND, REBIND, ORDERPATCH)
         else -> commonMethods + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put) +
             if (canHaveVersions) listOf(VERSION_CONTROL, CHECKIN, UPDATE) else emptyList()
     }
