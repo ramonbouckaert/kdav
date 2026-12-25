@@ -175,6 +175,7 @@ private val textProperties: Map<QName, TextProperty> = mapOf(
     dav("quota-available-bytes") to TextProperty("nonNegativeInteger") { it.resource.quota?.available?.toString() },
     dav("quota-used-bytes") to TextProperty("nonNegativeInteger") { it.resource.quota?.used?.toString() },
     VERSION_NAME to TextProperty("string") { it.version?.name },
+    EXECUTABLE to TextProperty("string") { it.resource.isExecutable?.let { can -> if (can) "T" else "F" } },
 )
 
 private fun Instant.toSeconds() = truncatedTo(ChronoUnit.SECONDS).toString()
@@ -245,7 +246,8 @@ private fun checkouts(resource: LocatedResource, version: Version): Write = {
 /**
  * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1, RFC 5842 section 3, RFC 4437 section 13, RFC
  * 3648 section 4.1, RFC 3253 section 3.11, RFC 3744 section 5 and RFC 6578 section 4 ask. RFC 5397 and RFC 5323 do
- * not say, but their properties tell a client nothing that depends on the resource.
+ * not say, but their properties tell a client nothing that depends on the resource. RFC 4918 section 9.1 lets a
+ * server leave out any live property that it does not define itself, such as the last one here.
  */
 private val propertiesNotInAll = setOf(
     dav("quota-available-bytes"),
@@ -276,10 +278,11 @@ private val propertiesNotInAll = setOf(
     SUCCESSORS,
     CHECKOUTS,
     VERSION_NAME,
+    EXECUTABLE,
 )
 
 /** Properties that clients cannot change. */
-internal val protectedProperties: Set<QName> = computedProperties.keys
+internal val protectedProperties: Set<QName> = computedProperties.keys - EXECUTABLE
 
 /** The URL to POST new members to, which is the collection's own (RFC 5995 section 3.2.1). */
 private fun addMember(collection: LocatedResource): Write =

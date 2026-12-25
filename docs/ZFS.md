@@ -13,6 +13,7 @@ sync, versions, and search.
 |---|---|---|
 | Collection, resource | Directory, file | Real names, browsable outside kdav |
 | `getlastmodified` | The file's modification time | Clients can set it, to the second. [Details](#modification-times) |
+| `executable`, from Apache | The permission to execute the file | [Details](#executable-files) |
 | Content type | Extended attribute `user.mime_type` | The freedesktop.org convention, so other programs can read it |
 | Content language | Extended attribute `user.xdg.language` | Also a freedesktop.org convention, though only a proposed one |
 | Dead properties, `displayname` | One extended attribute, `user.kdav.properties`, with `xattr=sa` | 32K in total per resource; more is refused with 507. [Why](#dead-properties) |
@@ -116,6 +117,19 @@ random:
 $ stat --format=%y photo.jpg
 2023-11-15 09:13:20.419737115 +1100
 ```
+
+### Executable files
+
+`T` in the property `executable`, in the namespace `http://apache.org/dav/props/`, means that somebody has permission to
+execute the file. davfs2 and cadaver show and change it, so `chmod +x` in a folder mounted with davfs2 does the same as
+on the server.
+
+- Setting it to `T` gives the permission to everybody who can read the file, including users and groups in its ACL. `F`
+  takes it from everybody. If the property has the value already, nothing changes.
+- Only the owner of the file and root can set it, because Linux allows nobody else to change the mode.
+- A copy is executable if the original is. When COPY overwrites a file that belongs to somebody else, that file's
+  permission stays as it was.
+- It is not part of a version, like the ACL. Going back to an earlier version leaves it alone.
 
 ### Dead properties
 

@@ -622,10 +622,31 @@ public class ZfsStore private constructor(
         Files.setLastModifiedTime(path, FileTime.from(time.truncatedTo(ChronoUnit.SECONDS).plusNanos(fraction)))
     }
 
+    /**
+     * Lets everybody who can read the [file] execute it, or nobody. If it is that way already, whoever can execute it
+     * stays the same.
+     */
+    private fun setExecutable(file: Entry, isExecutable: Boolean) {
+        if (file.isExecutable == isExecutable) return
+        val acl = try {
+            NativeCalls.attribute(file.path, ACL)?.let { PosixAcl.parse(it) }
+        } catch (_: IllegalCallerException) {
+            null // the application does not allow native calls
+        }
+        // Taking it away needs no more than the mode, because in an ACL that sets the mask.
+        if (acl != null && isExecutable) writeAcl(file, acl.executable())
+        else setMode(file.path, file.modeIf(isExecutable))
+    }
+
+    private fun setMode(path: Path, mode: Int) {
+        Files.setAttribute(path, "unix:mode", mode)
+    }
+
     override suspend fun updateProperties(
         path: ResourcePath,
         lockTokens: Set<String>,
         modified: Instant?,
+        isExecutable: Boolean?,
         update: (Resource) -> Map<QName, Element>,
     ): Unit = io {
         val entry = resolve(path) ?: throw StoreException(Reason.NotFound)
@@ -639,10 +660,12 @@ public class ZfsStore private constructor(
             // The content stays the same, and so does the entity tag if this is the time that the file has already.
             val time = modified?.takeIf { it.epochSecond != current.modified.to(TimeUnit.SECONDS) }
             time?.let { setModified(current.path, it) }
+            isExecutable?.let { setExecutable(current, it) }
             try {
                 writeProperties(current.path, updated)
             } catch (e: Exception) {
                 if (time != null) Files.setLastModifiedTime(current.path, current.modified)
+                if (isExecutable != null) setMode(current.path, current.mode)
                 throw e
             }
         }
@@ -742,7 +765,7 @@ public class ZfsStore private constructor(
         if (!currentSource.isSameFile(source)) throw StoreException(Reason.NotFound)
         check(currentSource, resource(current))
         requireToken(current, lockTokens)
-        updating(current, position) { update(currentSource, current) }
+        updating(current, position) { overwrite(current, currentSource) }
         TransferResult(false, emptyList(), resource(statExisting(current.path)))
     }
 
@@ -790,6 +813,7 @@ public class ZfsStore private constructor(
             }
             copyAttributes(source.path, target)
         }
+        setExecutable(statExisting(target), source.isExecutable)
         if (source.isShared) copies[source.file] = target
     }
 
@@ -906,7 +930,7 @@ public class ZfsStore private constructor(
             if (failures.isEmpty() && locks.isNotEmpty()) writeLocks(copy.path, locks)
         }
         if (failures.isEmpty()) {
-            for ((source, member) in changes.updated) collect(failures, member) { update(source, member) }
+            for ((source, member) in changes.updated) collect(failures, member) { overwrite(member, source) }
             for ((source, place) in changes.added) collect(failures, source, place) { add(source, place) }
         }
         val result = if (failures.isEmpty()) resource(statExisting(target)) else null
@@ -929,6 +953,17 @@ public class ZfsStore private constructor(
     private fun add(copy: Entry, target: Path) {
         extendLocks(copy, toPath(target), locksOn(statExisting(target.parent)).filter { it.isInfinite })
         Files.move(copy.path, target, ATOMIC_MOVE)
+    }
+
+    /** Makes [existing] the same as [copy]. Its owner and ACL stay, but it is a program only if the copy is. */
+    private fun overwrite(existing: Entry, copy: Entry) {
+        update(copy, existing)
+        if (existing.isDirectory) return
+        try {
+            setExecutable(existing, copy.isExecutable)
+        } catch (_: FileSystemException) {
+            // Only the file's owner may do this. The content is already written, so carry on.
+        }
     }
 
     /** Gives [existing] the content of [copy], and the attributes that are [wanted] in place of its own. */
@@ -1634,6 +1669,7 @@ public class ZfsStore private constructor(
             canHaveVersions,
             versions = lazy { if (entry.isDirectory || !canHaveVersions.value) null else versionsOf(entry) },
             hasOtherBindings = entry.isShared,
+            isExecutable = if (entry.isDirectory || redirect != null) null else entry.isExecutable,
         )
     }
 
@@ -1688,7 +1724,7 @@ public class ZfsStore private constructor(
         }
         // The dataset does not have acltype=posix.
         if (!acl.isMinimal) throw StoreException(Reason.NamedPermissionsNotSupported)
-        Files.setAttribute(entry.path, "unix:mode", entry.mode and SPECIAL_BITS or acl.mode)
+        setMode(entry.path, entry.mode and SPECIAL_BITS or acl.mode)
     }
 
     /** Null if something else is now at the same path, or the application does not allow native calls. */
@@ -1953,6 +1989,7 @@ public class ZfsStore private constructor(
             sync = lazyOf(null),
             canHaveVersions = lazyOf(true),
             versions = lazyOf(null),
+            isExecutable = entry.isExecutable,
         )
         return Version(
             saved.id.toString(),

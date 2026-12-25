@@ -926,10 +926,8 @@ internal class WebDavHandler(
         val changes = parseProppatch(call.receiveXml())
         val resource = find(target)
         call.checkPreconditions(resource)
-        // Linux has one rule for this and for permissions: only the owner and root may change them.
-        val canSetTime = !resource.isCollection && resource.canChangePermissions
-        val refusals = changes.mapNotNull { change -> change.refusal(canSetTime)?.let { change.name to it } }.toMap()
-            .ifEmpty { updateProperties(call, target, changes, if (canSetTime) changes.fileTime else null) }
+        val refusals = changes.mapNotNull { change -> change.refusal(resource)?.let { change.name to it } }.toMap()
+            .ifEmpty { updateProperties(call, target, changes, changes.fileTime.takeIf { resource.canChangeFile }) }
         if (refusals.isEmpty() && call.preferences.isMinimal) {
             call.preferencesApplied(MINIMAL)
             return call.respond(HttpStatusCode.NoContent)
@@ -950,7 +948,7 @@ internal class WebDavHandler(
         changes: List<PropertyChange>,
         modified: Instant?,
     ): Map<QName, Refusal> = try {
-        store.updateProperties(target.path, call.lockTokens, modified) { current ->
+        store.updateProperties(target.path, call.lockTokens, modified, changes.isExecutable) { current ->
             call.checkPreconditions(current)
             current.properties.after(changes)
         }

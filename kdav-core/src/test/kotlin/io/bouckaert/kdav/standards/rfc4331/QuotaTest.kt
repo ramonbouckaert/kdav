@@ -66,6 +66,7 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         path: ResourcePath,
         lockTokens: Set<String>,
         modified: Instant?,
+        isExecutable: Boolean?,
         update: (Resource) -> Map<QName, Element>,
     ) = throw StoreException(reason)
 

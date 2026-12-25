@@ -1,5 +1,6 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.storage.Resource
 import io.ktor.http.HttpStatusCode
 import org.w3c.dom.Element
 import javax.xml.namespace.QName
@@ -50,16 +51,25 @@ internal fun parseMkcol(body: ByteArray): List<PropertyChange> {
 private fun Element.properties(): List<Element> =
     childElements.filter { it.qName == dav("prop") }.flatMap { it.childElements }
 
-/** With [canSetTime], this is for a file whose modification time the user may set. */
-internal fun PropertyChange.refusal(canSetTime: Boolean = false): Refusal? = when {
+/**
+ * Whether the user may change what Linux itself keeps about this file, such as its modification time. Linux allows that
+ * to the same people as changing its permissions: only the owner and root.
+ */
+internal val Resource.canChangeFile: Boolean get() = !isCollection && canChangePermissions
+
+/** Null if this can be done to [resource], or to a new collection if that is null. */
+internal fun PropertyChange.refusal(resource: Resource? = null): Refusal? = when {
     name in protectedProperties -> Refusal(HttpStatusCode.Forbidden, "cannot-modify-protected-property")
     // Storing it would pretend that it means something here (RFC 3253 section 3.12).
     name in unsupportedVersioningProperties -> Refusal(HttpStatusCode.Forbidden, UNSUPPORTED_PROPERTY)
     // RFC 4316 section 4.2.
     value?.datatype != null && !value.fitsDatatype() ->
         Refusal(HttpStatusCode.UnprocessableEntity, description = "Does not parse as xs:${value.datatype}")
-    name == LAST_MODIFIED && value != null && !canSetTime -> Refusal(HttpStatusCode.Forbidden)
+    name == LAST_MODIFIED && value != null && resource?.canChangeFile != true -> Refusal(HttpStatusCode.Forbidden)
     name == LAST_MODIFIED && value != null && fileTime == null -> Refusal(HttpStatusCode.Conflict)
+    name == EXECUTABLE && (resource?.isExecutable == null || !resource.canChangeFile) ->
+        Refusal(HttpStatusCode.Forbidden)
+    name == EXECUTABLE && isExecutable == null -> Refusal(HttpStatusCode.Conflict, description = "Must be T or F")
     name == CONTENT_LANGUAGE && value != null && !isContentLanguage(value.textContent.trim()) ->
         Refusal(HttpStatusCode.Conflict)
     else -> null
@@ -72,11 +82,14 @@ internal fun PropertyChange.refusalInMkcol(): Refusal? {
     return if (types == setOf(dav("collection"))) null else Refusal(HttpStatusCode.Forbidden, "valid-resourcetype")
 }
 
-/** These properties after [changes] are made in order. [LAST_MODIFIED] is left out, because it changes the file. */
+/** The ones that are not stored as properties, because they change the file itself. */
+private val propertiesOfFile = setOf(LAST_MODIFIED, EXECUTABLE)
+
+/** These properties after [changes] are made in order. */
 internal fun Map<QName, Element>.after(changes: List<PropertyChange>): Map<QName, Element> {
     val result = LinkedHashMap(this)
     for (change in changes) {
-        if (change.value == null || change.name == LAST_MODIFIED) result.remove(change.name)
+        if (change.value == null || change.name in propertiesOfFile) result.remove(change.name)
         else result[change.name] = change.value
     }
     return result

@@ -24,6 +24,18 @@ internal class Entry private constructor(
 ) {
     val name: String get() = path.fileName.toString()
 
+    /** Whether this is a file that anybody has permission to execute. */
+    val isExecutable: Boolean get() = !isDirectory && mode and EXECUTE != 0
+
+    /** The [mode] that lets everybody who can read this file execute it, or if not [isExecutable], nobody. */
+    fun modeIf(isExecutable: Boolean): Int {
+        val permissions = mode and PERMISSIONS
+        // The bits to execute come two after those to read. If nobody can read the file, it is for the owner alone.
+        val readers = permissions and READ shr 2
+        return if (isExecutable) permissions or (if (readers == 0) OWNER_EXECUTE else readers)
+        else permissions and EXECUTE.inv()
+    }
+
     /** Whether this is a file with several paths, which RFC 5842 calls bindings. */
     val isShared: Boolean = !isDirectory && links > 1
 
@@ -33,6 +45,14 @@ internal class Entry private constructor(
     fun isSameFile(other: Entry) = file == other.file
 
     companion object {
+        /** Everything in a mode but the type of file. */
+        private const val PERMISSIONS = 0xFFF
+
+        // The permissions of the owner, the group and everybody else, in one.
+        private const val READ = 0x124
+        private const val EXECUTE = 0x49
+        private const val OWNER_EXECUTE = 0x40
+
         private const val ATTRIBUTES =
             "unix:isDirectory,isRegularFile,dev,ino,size,lastModifiedTime,ctime,creationTime,nlink,mode,uid,gid"
 

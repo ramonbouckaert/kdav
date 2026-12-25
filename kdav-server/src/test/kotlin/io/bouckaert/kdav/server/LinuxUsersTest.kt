@@ -384,6 +384,29 @@ class LinuxUsersTest {
     }
 
     @Test
+    fun `only the owner of a file can make it executable`() {
+        fun patch(value: String) = "<propertyupdate xmlns='DAV:'><set><prop>" +
+            "<executable xmlns='http://apache.org/dav/props/'>$value</executable></prop></set></propertyupdate>"
+
+        fun mode() = PosixFilePermissions.toString(Files.getPosixFilePermissions(server.directory.resolve("c/a")))
+        assertEquals(201, status("alice", "MKCOL", "/c"))
+        assertEquals(201, status("alice", "PUT", "/c/a", body = "alice"))
+        assertEquals(200, acl("alice", "/c/a", "owner" to "read write", bobUrl to "read write"))
+        assertContains(send("bob", "PROPPATCH", "/c/a", body = patch("T")).body(), "HTTP/1.1 403")
+        assertEquals("rw-rw----", mode())
+        assertContains(send("alice", "PROPPATCH", "/c/a", body = patch("T")).body(), "HTTP/1.1 200")
+        assertEquals("rwxrwx---", mode())
+
+        // A copy belongs to whoever makes it, but copying over a file does not change whose it is.
+        assertEquals(201, status("bob", "COPY", "/c/a", "Destination" to "/b"))
+        assertTrue(Files.isExecutable(server.directory.resolve("b")))
+        assertEquals(201, status("bob", "PUT", "/plain", body = "bob"))
+        assertEquals(204, status("bob", "COPY", "/plain", "Destination" to "/c/a"))
+        assertEquals("bob", send("alice", "GET", "/c/a").body())
+        assertEquals("rwxrwx---", mode())
+    }
+
+    @Test
     fun `everything created in a shared folder is shared too`() {
         assertEquals(201, status("alice", "MKCOL", "/c"))
         assertEquals(201, status("alice", "PUT", "/c/old", body = "alice"))

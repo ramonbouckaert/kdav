@@ -70,6 +70,13 @@ class PosixAclTest {
     }
 
     @Test
+    fun `whoever can read a file can execute it, or else its owner`() {
+        val file = acl(Owner to 6, OwningGroup to 0, Others to 4, User(7) to 2, User(8) to 5)
+        assertEquals(acl(Owner to 7, OwningGroup to 0, Others to 5, User(7) to 2, User(8) to 5), file.executable())
+        assertEquals("120".toInt(8), PosixAcl.ofMode("20".toInt(8)).executable().mode)
+    }
+
+    @Test
     fun `permission only to search a directory is kept`() {
         val before = acl(Owner to 7, User(7) to 1, User(8) to 5, OwningGroup to 1, Others to 1)
         val wanted = mapOf(Owner to both, OwningGroup to emptySet(), Others to emptySet())

@@ -72,6 +72,12 @@ internal data class PosixAcl(private val entries: Map<Grantee, Int>) {
         return PosixAcl((basic + kept + permissions.keys).associateWith { bits(it, permissions[it].orEmpty()) })
     }
 
+    /** For a file, the same with permission to execute it for everybody who can read it, or else for the owner. */
+    fun executable(): PosixAcl {
+        val readers = entries.filterValues { it and READ != 0 }.keys.ifEmpty { setOf(Grantee.Owner) }
+        return PosixAcl(entries.mapValues { (grantee, bits) -> if (grantee in readers) bits or EXECUTE else bits })
+    }
+
     /**
      * The default ACL for a directory with this ACL, which gives everyone the same access to what is created in it.
      * That may belong to another user and group than the directory, whose [owner] and [group] must therefore be named.

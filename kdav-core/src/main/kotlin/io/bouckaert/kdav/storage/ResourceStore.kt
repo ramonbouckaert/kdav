@@ -51,6 +51,8 @@ public class Resource(
     versions: Lazy<Versions?>,
     /** Whether this is a file that has other URLs too, which RFC 5842 calls bindings. */
     public val hasOtherBindings: Boolean = false,
+    /** Whether anybody has permission to execute this file. Null unless this is a file with content. */
+    public val isExecutable: Boolean? = null,
 ) {
     /** What the user may do. It is looked up when it is first read. */
     public val access: Set<Access> by access
@@ -291,13 +293,15 @@ public interface ResourceStore {
 
     /**
      * Replaces a resource's properties with the result of [update], and its modification time with [modified], to the
-     * second. This happens all at once or not at all. [update] is called with other changes through this store to that
+     * second. With [isExecutable], whoever can read the file gets permission to execute it, or everybody loses that.
+     * This happens all at once or not at all. [update] is called with other changes through this store to that
      * resource held off. Throwing cancels the change.
      */
     public suspend fun updateProperties(
         path: ResourcePath,
         lockTokens: Set<String> = emptySet(),
         modified: Instant? = null,
+        isExecutable: Boolean? = null,
         update: (Resource) -> Map<QName, Element>,
     )
 

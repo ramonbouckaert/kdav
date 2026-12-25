@@ -144,6 +144,10 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **A resource cannot be moved to another spelling of its own name.** On a dataset with `normalization` or
   `casesensitivity=insensitive` both are the same resource, so MOVE has 403, as RFC 4918 §9.9.4 recommends. That
   includes changing only the case of a name. [How names are found](docs/ZFS.md#names).
+- **The property `executable` is the file's permission to execute.** It comes from Apache's `mod_dav_fs`, and davfs2 and
+  cadaver use it. No RFC defines it. Only the owner of the file and root can set it, as with `chmod`. Apache gives the
+  permission to the owner alone, but kdav gives it to everybody who can read the file, because files can be shared
+  between Linux users. COPY keeps it. [Details](docs/ZFS.md#executable-files).
 - **GET on a collection returns 405**, unless it asks for a mount document. RFC 4918 §9.4 leaves the response open. HEAD
   has 200 (D-4918-5).
 - **GET can ask for one range of bytes.** With several, the answer is the whole file, which RFC 9110 §14.2 allows. A
@@ -233,9 +237,7 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 
 ## Open questions
 
-1. **Executable files.** davfs2 and cadaver have a property for this, `executable`, which Apache's `mod_dav` also has.
-   kdav stores it as a dead property, so it does not change the file's permission to execute. PUT and MOVE keep that
-   permission, but a new file made by COPY does not get it. No client that was tried fails because of this.
+None at the moment.
 
 ## ZFS checks
 

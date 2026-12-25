@@ -47,6 +47,25 @@ class ZfsPermissionsTest {
     }
 
     @Test
+    fun `everybody in an ACL who can read a file can execute it if the owner can`() = aclTest {
+        suspend fun set(value: String) {
+            val property = "<executable xmlns='http://apache.org/dav/props/'>$value</executable>"
+            proppatch("/a", "<propertyupdate xmlns='DAV:'><set><prop>$property</prop></set></propertyupdate>")
+        }
+
+        fun acl() = PosixAcl.parse(NativeCalls.attribute(directory.resolve("a"), "system.posix_acl_access")!!)
+        directory.resolve("a").writeText("x")
+        setAcl("/a", grant("owner", "read write"), grant(BOB, "read write"), grant(STAFF, "write"))
+        val (before, aces) = acl() to aces("/a")
+        set("T")
+        assertEquals(before.executable(), acl())
+        assertEquals("rwxrwx---", permissions("a"))
+        assertEquals(aces, aces("/a")) // no privilege stands for this
+        set("F")
+        assertEquals(before, acl())
+    }
+
+    @Test
     fun `special permission bits and execute permission are kept`() = aclTest {
         directory.resolve("a").writeText("x")
         chmod("a", "rwxr-x---")

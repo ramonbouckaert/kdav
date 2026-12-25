@@ -6,8 +6,11 @@ import io.bouckaert.kdav.client.clientTest
 import io.bouckaert.kdav.dav
 import io.bouckaert.kdav.qName
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import javax.xml.namespace.QName
 import kotlin.io.path.createDirectory
+import kotlin.io.path.createFile
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
@@ -18,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
  * [davfs2](https://savannah.nongnu.org/projects/davfs2), which mounts a server as a file system on Linux.
@@ -108,20 +112,25 @@ class Davfs2Test {
      * - `OPTIONS` must have class 2. Without it, davfs2 does not lock files.
      * - The folder itself must be in the list. Other folders must have a slash at the end and the type `collection`.
      * - The entity tag in the list must be the same as in HEAD, because davfs2 compares the two.
-     * - `executable` has never been set, so it must be reported with 404 and not left out.
+     * - `executable` must be `T` for a program and `F` for other files. A folder does not have it, so there it must be
+     *   reported with 404 and not left out.
      */
     @Test
     fun `mount and list`() = session {
         directory.resolve("a é.txt").writeText("hello")
         directory.resolve("dir").createDirectory()
+        directory.resolve("run").createFile(PosixFilePermissions.asFileAttribute(PosixFilePermission.entries.toSet()))
         val options = expect(200, "OPTIONS /", "Keep-Alive: ")
         assertContains(options.list("DAV"), "2") // without it, davfs2 doesn't lock
 
         val members = list("/")
-        assertEquals(setOf("/", "/a%20%C3%A9.txt", "/dir/"), members.hrefs.toSet())
+        assertEquals(setOf("/", "/a%20%C3%A9.txt", "/dir/", "/run"), members.hrefs.toSet())
         assertEquals("5", members.value("/a%20%C3%A9.txt", "getcontentlength"))
         assertEquals(expect(200, "HEAD /a%20%c3%a9.txt")["ETag"], members.value("/a%20%C3%A9.txt", "getetag"))
-        assertEquals(setOf(executable), members.properties("/a%20%C3%A9.txt", 404).keys)
+        for ((href, value) in mapOf("/a%20%C3%A9.txt" to "F", "/run" to "T")) {
+            assertEquals(value, members.properties(href).getValue(executable).textContent, href)
+        }
+        assertContains(members.properties("/dir/", 404), executable)
         for ((href, types) in mapOf("/dir/" to listOf(dav("collection")), "/a%20%C3%A9.txt" to emptyList())) {
             val type = members.properties(href).getValue(dav("resourcetype"))
             assertEquals(types, type.childElements.map { it.qName }, href)
@@ -248,25 +257,31 @@ class Davfs2Test {
      * would download the file again, or refuse to upload the next change. It asks with GET whether its copy is still
      * good, which must have 304.
      *
-     * kdav stores the property like any other. It does not make the file in ZFS executable.
+     * The file on the server must become executable too, and after `chmod -x` not be so any more.
      */
     @Test
     fun `make a file executable and open it again`() = session {
         val etag = create("/doc", "v2\n")
         val modified = expect(200, "HEAD /doc")["Last-Modified"]
-        val change = expect(
-            207, "PROPPATCH /doc", "Content-Type: application/xml",
-            body = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<D:propertyupdate xmlns:D=\"DAV:\"><D:set><D:prop>" +
-                "<executable xmlns=\"${executable.namespaceURI}\">T</executable></D:prop></D:set>\n" +
-                "</D:propertyupdate>\n",
-        ).multiStatus
-        assertEquals(setOf(executable), change.properties("/doc").keys)
-        assertEquals("T", list("/").properties("/doc").getValue(executable).textContent)
+        fun chmod(value: String) {
+            val change = expect(
+                207, "PROPPATCH /doc", "Content-Type: application/xml",
+                body = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<D:propertyupdate xmlns:D=\"DAV:\"><D:set>" +
+                    "<D:prop><executable xmlns=\"${executable.namespaceURI}\">$value</executable></D:prop></D:set>\n" +
+                    "</D:propertyupdate>\n",
+            ).multiStatus
+            assertEquals(setOf(executable), change.properties("/doc").keys)
+            assertEquals(value, list("/").properties("/doc").getValue(executable).textContent)
+            assertEquals(value == "T", Files.isExecutable(directory.resolve("doc")))
+        }
+        chmod("T")
 
         // davfs2 still has the content, and it has not changed.
         val token = lock(200, "/doc")
         expect(304, "GET /doc", "If-None-Match: $etag", "If-Modified-Since: $modified")
         upload("/doc", "v3\n", etag, token)
         unlock("/doc", token)
+        assertTrue(Files.isExecutable(directory.resolve("doc")))
+        chmod("F")
     }
 }
