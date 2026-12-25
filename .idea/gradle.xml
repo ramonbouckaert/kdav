@@ -10,6 +10,7 @@
             <option value="$PROJECT_DIR$" />
             <option value="$PROJECT_DIR$/kdav-core" />
             <option value="$PROJECT_DIR$/kdav-server" />
+            <option value="$PROJECT_DIR$/kdav-web" />
           </set>
         </option>
         <option name="myGradleHome" value="" />

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#d4d0c8">
+    <title>{path}</title>
+    <link rel="stylesheet" href="/src/style.css">
+    <script type="module" src="/src/main.ts"></script>
+</head>
+<body>
+<h1>
+    <img id="drive-img" alt="" draggable="false" src="/src/images/drive.webp">
+    Browser
+    {path}
+</h1>
+<table id="list" data-can="{can}">
+<thead><tr>
+    <th><a href="?C=N&amp;O=A">File Name</a>&nbsp;<a href="?C=N&amp;O=D">&nbsp;&#8595;&nbsp;</a></th>
+    <th><a href="?C=S&amp;O=A">File Size</a>&nbsp;<a href="?C=S&amp;O=D">&nbsp;&#8595;&nbsp;</a></th>
+    <th><a href="?C=M&amp;O=A">Date</a>&nbsp;<a href="?C=M&amp;O=D">&nbsp;&#8595;&nbsp;</a></th>
+</tr></thead>
+<tbody>
+{rows}</tbody>
+</table>
+</body>
+</html>

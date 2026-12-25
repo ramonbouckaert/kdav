@@ -13,6 +13,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 |---|---|
 | Shape | `kdav-core` is an embeddable library; `kdav-server` is a runnable server on top of it |
 | HTTP | Ktor |
+| Page for browsers | Its own module, `kdav-web`, in TypeScript without a framework. Vite builds it, and `kdav-core` has the result in its resources, so that applications that embed kdav have the page too |
 | Storage | ZFS, used idiomatically, with no side database. Where ZFS has no idiomatic answer, the project owner decides |
 | Platform | Linux with stock OpenZFS |
 | Access control (RFC 3744) | The files' own POSIX ACLs (`acltype=posix`) |
@@ -148,11 +149,14 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   permission to the owner alone, but kdav gives it to everybody who can read the file, because files can be shared
   between Linux users. COPY keeps it. [Details](docs/ZFS.md#executable-files).
 - **GET on a collection returns a page for browsers**, unless it asks for a mount document. RFC 4918 §9.4 leaves the
-  response open. The page is `listing.html` in the resources of `kdav-core`. It can be sorted with `?C=N&O=A`, like the
-  pages of Apache and nginx. Because GET sends its type, a collection has the property `getcontenttype` (§15.5). The
-  page has no length, entity tag or date: §15 would want the first two as properties as well, and the date of a
-  collection does not change with the files in it. Its images are at `/.kdav-images/<name>.webp`, and browsers keep them
-  for a day. They can only be read, and are not WebDAV resources: PROPFIND has 405.
+  response open. The page is the module `kdav-web`. It can be sorted with `?C=N&O=A`, like the pages of Apache and
+  nginx. Because GET sends its type, a collection has the property `getcontenttype` (§15.5). The page has no length,
+  entity tag or date: §15 would want the first two as properties as well, and the date of a collection does not change
+  with the files in it. Its script, style and images are at `/.kdav-listing/assets/`. Their names change with their
+  content, so browsers can keep them for good. They can only be read, and are not WebDAV resources: PROPFIND has 405.
+- **The page can change a collection only with WebDAV.** Its script sends PUT, MKCOL, MOVE and DELETE, so there is
+  nothing on the server that only the page uses. It offers only what the user has the privileges for, and the server
+  checks them as always. Other sites cannot show the page in a frame, where they could trick people into a click.
 - **GET can ask for one range of bytes.** With several, the answer is the whole file, which RFC 9110 §14.2 allows. A
   download that `If-Range` continues needs the entity tag: a date is not enough, because a file can change twice in one
   second (§8.8.2.2). macOS sends a date, so it starts again.
@@ -169,8 +173,8 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **ORDERPATCH needs the `write-properties` privilege, and a `Position` header needs `bind`.** RFC 3744 mentions
   neither.
 - **Symlinks and special files are not served**, so nothing outside the served directory is reachable.
-- **The names `.zfs` and `.kdav-*` are reserved** at every level, for snapshots, principals, images, and unfinished
-  uploads and copies.
+- **The names `.zfs` and `.kdav-*` are reserved** at every level, for snapshots, principals, the files of the page for
+  browsers, and unfinished uploads and copies.
 - **Principals are system users and groups only.** Accounts in `config.json` that share a Linux user share its
   principal, because file permissions cannot tell them apart.
 - **Everyone who is logged in can find the Linux users in `config.json` and their groups**, to give them access.

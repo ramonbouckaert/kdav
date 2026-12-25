@@ -1,0 +1,51 @@
+/* The box at the bottom, with the progress of uploads and with everything that has failed. */
+
+import { element } from './dom';
+import { Failure } from './webdav';
+
+const message = element('p');
+const progress = element('progress');
+const failures = element('ul', { role: 'alert' });
+const button = element('button', { type: 'button', onclick: () => cancel === null ? closeStatus() : cancel() });
+
+export const statusBox = element('section', { id: 'status', hidden: true }, message, progress, failures, button);
+
+/** Stops what is in progress. If nothing is, this is null. */
+let cancel: (() => void) | null = null;
+
+export const isInProgress = () => cancel !== null;
+
+function update() {
+    message.hidden = progress.hidden = !isInProgress();
+    button.textContent = isInProgress() ? 'Cancel' : 'Close';
+    statusBox.hidden = !isInProgress() && failures.childElementCount === 0;
+}
+
+export function closeStatus() {
+    failures.replaceChildren();
+    update();
+}
+
+/** Until [endProgress], people can see what happens and stop it with [onCancel]. */
+export function startProgress(onCancel: () => void) {
+    cancel = onCancel;
+    closeStatus();
+}
+
+export function showProgress(text: string, done = 0, total = 0) {
+    message.textContent = text;
+    progress.max = total || 1;
+    progress.value = done;
+}
+
+export function endProgress() {
+    cancel = null;
+    update();
+}
+
+export function report(name: string, failure: unknown) {
+    if (!(failure instanceof Failure)) console.error(failure);
+    const reason = failure instanceof Failure ? failure.message : 'It cannot be read.';
+    failures.append(element('li', {}, element('b', { textContent: name }), ` ${reason}`));
+    update();
+}

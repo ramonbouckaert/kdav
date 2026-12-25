@@ -1,6 +1,7 @@
 package io.bouckaert.kdav
 
 import io.bouckaert.kdav.storage.Member
+import io.bouckaert.kdav.storage.Resource
 import io.ktor.http.ContentType
 import io.ktor.http.Parameters
 import io.ktor.http.decodeURLPart
@@ -9,29 +10,37 @@ import io.ktor.util.escapeHTML
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 internal val listingContentType = ContentType.Text.Html.withCharset(Charsets.UTF_8)
 
-/** The page. `{path}` stands for the path of the collection, and `{rows}` for its members. */
-private val template: String by lazy {
-    Listing::class.java.getResourceAsStream("listing.html")!!.use { it.readBytes().decodeToString() }
-}
+/** Where the page has the relative URL of one of the [ListingFiles]. */
+private val fileUrl = Regex("""(?<= (?:href|src)=")\./""")
 
 private val dateFormat = DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm", Locale.ENGLISH)
 
 private const val KIBI = 1024
 
-/** A page on which people can look through the collection at [target] with a browser. */
-internal class Listing(private val target: Target, members: List<Member>, user: User?, parameters: Parameters) {
+/**
+ * A page on which people can look through the [collection] at [target] with a browser, and change it. In the page from
+ * `kdav-web`, `{path}` stands for the path of the collection, `{rows}` for its members, and `{can}` for what to offer.
+ */
+internal class Listing(
+    private val target: Target,
+    private val collection: Resource,
+    members: List<Member>,
+    private val user: User?,
+    parameters: Parameters,
+) {
     private val order = Order.of(parameters)
     private val rows = members.map { Row(it, isReadable = user.has(Privilege.Read, it.resource)) }
 
     fun writeTo(out: Appendable) {
         val path = target.href(target.path, isCollection = true).decodeURLPart().escapeHTML()
-        val (start, end) = template.split("{rows}")
-        val images = target.href(ListingImages.ROOT, isCollection = false)
-        out.append(start.replace("\"images/", "\"$images/").replace("{path}", path))
+        val (start, end) = ListingFiles.page.split("{rows}")
+        val files = target.href(ListingFiles.ROOT, isCollection = true)
+        out.append(start.replace(fileUrl, Regex.escapeReplacement(files)).replace("{can}", can).replace("{path}", path))
         if (!target.path.isRoot) {
             val parent = target.href(target.path.parent, isCollection = true) + order.query
             out.row("""<a href="${parent.escapeHTML()}">Parent directory/</a>""", null, null, " class=\"parent\"")
@@ -39,6 +48,11 @@ internal class Listing(private val target: Target, members: List<Member>, user: 
         for (row in rows.sortedWith(order.comparator)) out.row(link(row), row.size, row.modified)
         out.append(end)
     }
+
+    /** What the page should offer. Whether it is really possible turns out when somebody tries. */
+    private val can: String
+        get() = mapOf(Privilege.Bind to "add", Privilege.Unbind to "remove")
+            .filterKeys { user.has(it, collection) }.values.joinToString(" ")
 
     private fun link(row: Row): String {
         val href = target.href(target.path / row.name, row.isCollection)
@@ -83,7 +97,13 @@ private class Order(val comparator: Comparator<Row>, val query: String) {
 private fun Appendable.row(link: String, size: Long?, modified: Instant?, attributes: String = "") {
     append("<tr$attributes><td class=\"link\">$link</td>")
     append("<td class=\"size\">${size?.let(::sizeText) ?: "-"}</td>")
-    append("<td class=\"date\">${modified?.atZone(ZoneId.systemDefault())?.format(dateFormat) ?: "-"}</td></tr>\n")
+    append("<td class=\"date\">${modified?.let(::timeElement) ?: "-"}</td></tr>\n")
+}
+
+/** Shows the time as it is on the server. The script changes that to the time where the user is. */
+private fun timeElement(time: Instant): String {
+    val local = time.atZone(ZoneId.systemDefault()).format(dateFormat)
+    return """<time datetime="${time.truncatedTo(ChronoUnit.SECONDS)}">$local</time>"""
 }
 
 /** Like `944 B` or `53.7 KiB`. */

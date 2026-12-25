@@ -9,4 +9,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "kdav"
-include("kdav-core", "kdav-server")
+include("kdav-core", "kdav-server", "kdav-web")

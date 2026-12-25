@@ -1,0 +1,247 @@
+/* CSS custom properties */
+:root {
+    --font-large: 18pt;
+    --font-small: 10pt;
+}
+@media (max-width: 600px) {
+    :root {
+        --font-large: 15pt;
+        --font-small: 7pt;
+    }
+}
+
+/* Basic whole-page styling */
+body {
+    margin: 0;
+    font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: var(--font-small);
+}
+h1 {
+    margin: 0;
+    background: #d4d0c8;
+    padding: 8px 5px;
+    font-size: var(--font-large);
+    font-weight: lighter;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    border-bottom: 2px outset #fff;
+}
+table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 5px solid transparent;
+    box-sizing: border-box;
+    table-layout: fixed;
+}
+thead {
+    text-align: left;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+th > a {
+    text-decoration: none;
+    color: black;
+    font-weight: bold;
+}
+thead tr th:first-of-type {
+    width: 59.5%;
+}
+thead tr th:nth-of-type(2) {
+    width: 15%;
+}
+tbody tr:nth-child(even) {
+    background: #fcfbfa;
+}
+tr {
+    overflow: hidden;
+}
+td {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+tr.parent a {
+    display: inline-block;
+    position: relative;
+    visibility: hidden;
+}
+tr.parent a::after {
+    content: "../";
+    color: inherit;
+    text-decoration: underline;
+    position: absolute;
+    left: 0;
+    top: 0;
+    visibility: visible;
+}
+#drive-img {
+    height: var(--font-large);
+    width: auto;
+}
+
+/* File icon styling */
+td.link a::before {
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: right;
+    content: "";
+    display: inline-block;
+    height: var(--font-small);
+    width: var(--font-small);
+    margin-right: 3px;
+    vertical-align: middle;
+}
+td.link a[title$=".zip" i]::before,
+td.link a[title$=".tar" i]::before,
+td.link a[title$=".tgz" i]::before,
+td.link a[title$=".7z" i]::before,
+td.link a[title$=".gz" i]::before {
+    background-image: url("images/archive.webp");
+}
+td.link a[title$=".png" i]::before,
+td.link a[title$=".jpg" i]::before,
+td.link a[title$=".jpeg" i]::before,
+td.link a[title$=".webp" i]::before,
+td.link a[title$=".heic" i]::before,
+td.link a[title$=".avif" i]::before,
+td.link a[title$=".gif" i]::before {
+    background-image: url("images/picture.webp");
+}
+td.link a[title$=".mp4" i]::before,
+td.link a[title$=".mkv" i]::before,
+td.link a[title$=".mov" i]::before,
+td.link a[title$=".webm" i]::before {
+    background-image: url("images/video.webp");
+}
+td.link a[title$=".mp3" i]::before,
+td.link a[title$=".wav" i]::before,
+td.link a[title$=".aac" i]::before,
+td.link a[title$=".m4a" i]::before,
+td.link a[title$=".ogg" i]::before,
+td.link a[title$=".wma" i]::before,
+td.link a[title$=".flac" i]::before,
+td.link a[title$=".alac" i]::before,
+td.link a[title$=".aiff" i]::before,
+td.link a[title$=".aif" i]::before {
+    background-image: url("images/audio.webp");
+}
+td.link a[title$=".html" i]::before {
+    background-image: url("images/web.webp");
+}
+td.link a[title$=".doc" i]::before,
+td.link a[title$=".docx" i]::before,
+td.link a[title$=".pdf" i]::before {
+    background-image: url("images/document.webp");
+}
+td.link a[title$=".exe" i]::before {
+    background-image: url("images/program.webp");
+}
+td.link a.folder::before {
+    background-image: url("images/folder.webp");
+}
+td.link a::before {
+    background-image: url("images/file.webp");
+}
+
+/* What the script adds */
+button,
+dialog,
+#status {
+    background: #d4d0c8;
+    border: 2px outset #fff;
+    color: black;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: var(--font-small);
+}
+button {
+    cursor: pointer;
+    padding: 3px 8px;
+}
+button:active {
+    border-style: inset;
+}
+#tools {
+    float: right;
+}
+#tools button {
+    margin-left: 5px;
+}
+th.actions {
+    width: 4em;
+}
+td.actions {
+    text-align: right;
+}
+@media (max-width: 600px) {
+    /* Leaves enough room for the date */
+    thead tr:has(.actions) th:first-of-type {
+        width: 50%;
+    }
+}
+td.actions button {
+    background: none;
+    border: none;
+    color: #808080;
+    padding: 0 4px;
+}
+tr:hover td.actions button,
+td.actions button:focus-visible {
+    color: black;
+}
+dialog {
+    max-width: 30em;
+    overflow-wrap: anywhere;
+}
+dialog p,
+#status p {
+    margin: 0 0 8px;
+}
+dialog input[type="text"] {
+    box-sizing: border-box;
+    font: inherit;
+    width: 100%;
+}
+dialog menu {
+    display: flex;
+    gap: 5px;
+    justify-content: flex-end;
+    margin: 12px 0 0;
+    padding: 0;
+}
+#status {
+    bottom: 0;
+    box-sizing: border-box;
+    max-height: 50vh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: 8px;
+    position: fixed;
+    width: 100%;
+}
+#status progress {
+    box-sizing: border-box;
+    display: block;
+    margin-bottom: 8px;
+    width: 100%;
+}
+#status [hidden] {
+    display: none;
+}
+#status ul {
+    margin: 0 0 8px;
+    padding-left: 20px;
+}
+#status ul:empty {
+    display: none;
+}
+body.dropping::after {
+    align-items: center;
+    background: rgb(255 255 255 / 80%);
+    border: 5px dashed #808080;
+    box-sizing: border-box;
+    content: "Drop here to upload to this folder";
+    display: flex;
+    font-size: var(--font-large);
+    inset: 0;
+    justify-content: center;
+    pointer-events: none;
+    position: fixed;
+}

@@ -3,8 +3,14 @@ plugins {
     `java-library`
 }
 
+/** The page for browsers, which `kdav-web` builds. */
+val page = configurations.create("page") {
+    isCanBeConsumed = false
+}
+
 dependencies {
     api(libs.ktor.server.core)
+    page(project(":kdav-web", configuration = "page"))
     testImplementation(kotlin("test"))
     testImplementation(libs.ktor.server.netty)
     testImplementation(libs.ktor.server.test.host)
@@ -13,6 +19,12 @@ dependencies {
 kotlin {
     explicitApi()
     jvmToolchain(27)
+}
+
+tasks.processResources {
+    from(page) {
+        into("io/bouckaert/kdav/listing")
+    }
 }
 
 tasks.test {

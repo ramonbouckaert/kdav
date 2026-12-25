@@ -8,6 +8,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.io.path.createDirectory
@@ -17,6 +18,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The page that GET sends for a collection. */
 class ListingTest {
@@ -25,7 +27,7 @@ class ListingTest {
 
     private val row = Regex(
         """<tr[^>]*><td class="link"><a[^>]* href="([^"]*)"[^>]*>([^<]*)</a></td>""" +
-            """<td class="size">([^<]*)</td><td class="date">([^<]*)</td></tr>""",
+            """<td class="size">([^<]*)</td><td class="date">(?:<time[^>]*>)?([^<]*)(?:</time>)?</td></tr>""",
     )
 
     private fun String.unescaped() =
@@ -126,40 +128,90 @@ class ListingTest {
         assertFalse("<i>" in text(inner.href))
     }
 
+    /** The files that the page at [url] and its style use. Their names have a hash of what is in them. */
+    private suspend fun WebDavTestScope.files(url: String): Set<String> {
+        val inPage = Regex("""(?:href|src)="([^"?]*/\.kdav-[^"]*)"""").findAll(text(url))
+            .map { it.groupValues[1] }.toSet()
+        val style = inPage.single { it.endsWith(".css") }
+        val inStyle = Regex("""url\("?\./([^")]*)"?\)""").findAll(text(style))
+        return inPage + inStyle.map { style.substringBeforeLast('/') + "/" + it.groupValues[1] }
+    }
+
     @Test
-    fun `the images have their own URLs, which a browser can keep`() = webDavTest("/dav/files") {
-        val page = text("/dav/files/")
-        assertFalse("data:" in page)
-        val images = Regex("""(?:url\(|src=)"([^"]*)"""").findAll(page).map { it.groupValues[1] }.toList()
-        assertEquals(10, images.distinct().size)
-        for (image in images) {
-            val (get, head) = listOf("GET", "HEAD").map { send(it, image) }
-            assertEquals("RIFF", get.bodyAsBytes().decodeToString(0, 4), image)
+    fun `the page has files with their own URLs, which a browser can keep`() = webDavTest("/dav/files") {
+        val files = files("/dav/files/")
+        val types = mapOf(
+            "css" to "text/css; charset=UTF-8",
+            "js" to "text/javascript; charset=UTF-8",
+            "webp" to "image/webp",
+        )
+        val counts = files.groupingBy { it.substringAfterLast('.') }.eachCount()
+        assertEquals(mapOf("css" to 1, "js" to 1, "webp" to 10), counts)
+        for (url in files) {
+            assertTrue(Regex("""/dav/files/\.kdav-listing/assets/[a-z]+-[\w-]{8}\.[a-z]+""").matches(url), url)
+            val (get, head) = listOf("GET", "HEAD").map { send(it, url) }
             for (response in listOf(get, head)) {
-                assertEquals(200, response.status.value, image)
-                assertEquals("image/webp", response.headers["Content-Type"])
+                assertEquals(200, response.status.value, url)
+                assertEquals(types[url.substringAfterLast('.')], response.headers["Content-Type"], url)
+                assertEquals("max-age=31536000, immutable", response.headers["Cache-Control"], url)
                 assertEquals(get.bodyAsBytes().size.toString(), response.headers["Content-Length"])
-                assertEquals("max-age=86400", response.headers["Cache-Control"])
                 assertEquals(get.headers["ETag"], response.headers["ETag"])
             }
-            assertEquals(304, status("GET", image, "If-None-Match" to get.headers["ETag"]!!))
-            assertEquals(412, status("GET", image, "If-Match" to "\"other\""))
+            assertEquals(304, status("GET", url, "If-None-Match" to get.headers["ETag"]!!))
+            assertEquals(412, status("GET", url, "If-Match" to "\"other\""))
         }
     }
 
     @Test
-    fun `an image can only be read`() = webDavTest {
-        val image = "/.kdav-images/folder.webp"
+    fun `the files of the page can only be read`() = webDavTest {
+        val image = files("/").first { it.endsWith(".webp") }
         for (method in listOf("PUT", "DELETE", "PROPFIND", "PROPPATCH", "MOVE", "LOCK")) {
             val response = send(method, image)
             assertEquals(405, response.status.value, method)
             assertEquals("OPTIONS, GET, HEAD", response.headers["Allow"])
         }
         assertEquals("OPTIONS, GET, HEAD", send("OPTIONS", image).headers["Allow"])
-        for (path in listOf("/.kdav-images", "/.kdav-images/", "$image/", "/.kdav-images/x.webp", "/c/$image")) {
-            assertEquals(404, status("GET", path), path)
-        }
+        val name = image.substringAfterLast('/')
+        val others = listOf(
+            "", "/", "/assets", "/assets/", "/assets/x.webp", "/index.html", "/assets/index.html", "/$name",
+            "/assets/assets/$name", "/assets/$name/",
+        )
+        for (path in others.map { "/.kdav-listing$it" } + "/c$image") assertEquals(404, status("GET", path), path)
+        assertEquals(400, status("GET", "/.kdav-listing/assets/..%2Findex.html"))
         assertEquals(emptyList(), rows("/"))
+    }
+
+    /** The script adds buttons only for these. */
+    @Test
+    fun `the page says what its user can do here`() {
+        val expected = mapOf(
+            emptySet<Privilege>() to "add remove",
+            setOf(Privilege.WriteContent) to "add remove",
+            setOf(Privilege.Unbind) to "add",
+            setOf(Privilege.Bind) to "remove",
+            setOf(Privilege.Bind, Privilege.Unbind) to "",
+        )
+        for ((denied, can) in expected) webDavTest(user = { User("alice", denied = denied) }) {
+            assertContains(text("/"), " data-can=\"$can\"")
+        }
+        webDavTest {
+            send("MKCOL", "/c")
+            Files.setPosixFilePermissions(directory.resolve("c"), PosixFilePermissions.fromString("r-xr-xr-x"))
+            assertContains(text("/c/"), " data-can=\"\"")
+        }
+    }
+
+    @Test
+    fun `no other site can show the page as its own`() = webDavTest {
+        assertEquals("frame-ancestors 'self'", send("GET", "/").headers["Content-Security-Policy"])
+    }
+
+    /** The page shows the time where the server is. From this, the script knows the time where the user is. */
+    @Test
+    fun `times are there for the script too`() = webDavTest {
+        val time = Instant.parse("2026-02-03T04:05:06Z")
+        Files.setLastModifiedTime(directory.resolve("a").apply { writeText("x") }, FileTime.from(time))
+        assertContains(text("/"), """<time datetime="2026-02-03T04:05:06Z">""")
     }
 
     @Test

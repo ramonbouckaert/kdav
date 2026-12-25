@@ -4,6 +4,7 @@ A WebDAV server for the JVM, written in Kotlin and backed by ZFS.
 
 - `kdav-core`: the protocol, embeddable in any Ktor application with `routing { webDav(store) }`
 - `kdav-server`: a runnable server, configured with a [`config.json`](#configuration) file
+- `kdav-web`: the page that `kdav-core` shows for a folder in a browser, made with TypeScript and Vite
 
 An application that embeds `kdav-core` should run with `--enable-native-access=ALL-UNNAMED`. Without it, Java prints a
 warning, and may in future refuse. kdav would then be unable to act as other Linux users, to report `DAV:resource-id`
@@ -11,7 +12,7 @@ or to support access control, and would recognise a full disk or an exceeded quo
 in English.
 
 It needs Java 27. The tests also need two small ZFS datasets and the litmus WebDAV test suite (see
-[CLAUDE.md](CLAUDE.md)).
+[CLAUDE.md](CLAUDE.md)). For `kdav-web`, the first build downloads Node.js and Vite into the folder of that module.
 
 ```
 ./gradlew build
@@ -19,10 +20,13 @@ It needs Java 27. The tests also need two small ZFS datasets and the litmus WebD
 kdav-server/build/install/kdav-server/bin/kdav-server config.json
 ```
 
-In a browser, the URL of a folder shows a page with its files, newest first. A click on a column's name sorts it. Dates
-are in the server's time zone. The look of the page is in
-[`listing.html`](kdav-core/src/main/resources/io/bouckaert/kdav/listing.html), with its images in the folder
-[`images`](kdav-core/src/main/resources/io/bouckaert/kdav/images) next to it.
+In a browser, the URL of a folder shows a page with its files, newest first. A click on a column's name sorts it. Drop
+files or folders onto the page to upload them. There are also buttons to upload files, to create a folder, and to rename
+and delete things, for users who may do that. Without JavaScript the page only shows the folder.
+
+To work on that page, start kdav, and then run `npm install` once and `npm run dev` in `kdav-web`. This needs Node.js.
+It prints an address where you see the folders of kdav, and where changes to the style and the script show at once.
+After a change to `index.html`, build and restart kdav. If kdav is not at `http://localhost:8080`, set `KDAV_URL`.
 
 To let people open a folder in their WebDAV client from a web page, link to the folder's URL with
 `?action=davmount` added (RFC 4709). The client has to support that.

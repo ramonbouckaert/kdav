@@ -9,6 +9,7 @@ starting work: it holds the decisions, RFC deviations, open questions and order 
 ./gradlew build                                      # compile and run all tests
 ./gradlew :kdav-core:test --tests '*standards.rfc4918*'   # one RFC
 ./gradlew :kdav-server:run --args=/path/to/config.json    # see README.md
+cd kdav-web && npm run dev                           # the page for browsers, see README.md
 ```
 
 The build uses Java 27. If `java` is not on the PATH, set `JAVA_HOME` to a JDK that Gradle supports
@@ -22,10 +23,12 @@ Java, Kotlin and Gradle versions depend on each other. Before changing one, chec
 
 - `kdav-core`: protocol library, with explicit API mode on
 - `kdav-server`: runnable server; keep protocol logic out of it
+- `kdav-web`: the page for browsers, in TypeScript with Vite. The build puts it into the resources of `kdav-core`
 - `docs/STANDARDS.md`: per-RFC checklist
 - `docs/ZFS.md`: WebDAV to ZFS mapping
 - `docs/CLIENTS.md`: real clients, and how to try one
-- `gradle/libs.versions.toml`: all dependency versions
+- `gradle/libs.versions.toml`: all dependency versions, except those of npm packages, which are in
+  `kdav-web/package.json`
 
 ## Rules
 
@@ -60,5 +63,6 @@ Java, Kotlin and Gradle versions depend on each other. Before changing one, chec
   `sudo zfs allow $USER snapshot,destroy,mount,hold,release kdavtest`
 - `kdav-server` tests also run the server in a user namespace, where it can act as several Linux users. This
   needs the `uidmap` package, and a range for the current user in `/etc/subuid` and `/etc/subgid`.
+- No test runs the script in `kdav-web`. The build only checks its types. After changing it, try it in a browser.
 - In `standards/`, use `@Ignore("D-...: reason")` only for deviations recorded in PLAN.md, never for
   unfinished or failing work.

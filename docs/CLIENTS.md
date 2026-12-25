@@ -15,7 +15,7 @@ what they need:
 | `photosync/` | PhotoSync, an app that copies photos from a phone | Server logs that others have published. Those for logging in and for file dates are a guess |
 | `rclone/` | rclone 1.60.1 | Recorded with kdav. One for file dates is from the source of a newer version |
 | `davix/` | davix 0.8.10 | Recorded with kdav |
-| `firefox/` | Firefox 149, which shows a page for each folder | Recorded with kdav. The one for following a link is a guess |
+| `firefox/` | Firefox 149, with the page that kdav has for each folder | Recorded with kdav. The one for following a link is a guess |
 | `curl/` | curl 8.18.0 and Wget 1.25.0 | Recorded with kdav |
 
 **kdav has not been used with a real Windows, macOS, Microsoft Office or PhotoSync yet.** The Nextcloud clients cannot
