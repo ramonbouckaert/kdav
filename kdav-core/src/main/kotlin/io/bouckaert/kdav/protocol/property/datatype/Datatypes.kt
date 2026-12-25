@@ -87,6 +87,10 @@ internal fun Element.withoutObviousDatatype(): Element {
 /** Writes an empty element for a property, with its [datatype] if that is not null. */
 internal fun XmlWriter.typedElement(name: QName, datatype: String?) {
     if (datatype == null) return element(name)
-    val namespaces = "xmlns:xsi=\"$W3C_XML_SCHEMA_INSTANCE_NS_URI\" xmlns:xs=\"$W3C_XML_SCHEMA_NS_URI\""
-    raw("<${startTag(name)} $namespaces xsi:type=\"xs:$datatype\"/>")
+    val attributes = mapOf(
+        "xmlns:xsi" to W3C_XML_SCHEMA_INSTANCE_NS_URI,
+        "xmlns:xs" to W3C_XML_SCHEMA_NS_URI,
+        "xsi:type" to "xs:$datatype",
+    )
+    element(name, attributes)
 }

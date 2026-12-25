@@ -17,12 +17,14 @@ internal class XmlWriter(private val out: Appendable) {
         raw("</D:$root>")
     }
 
-    fun element(name: QName) = raw("<${startTag(name)}/>")
+    /** The names of [attributes] are written as they are, so any prefix has to be declared, unless it is `xml`. */
+    fun element(name: QName, attributes: Map<String, String> = emptyMap()) = raw("<${startTag(name, attributes)}/>")
 
-    fun element(name: QName, text: String) = element(name) { text(text) }
+    fun element(name: QName, text: String, attributes: Map<String, String> = emptyMap()) =
+        element(name, attributes) { text(text) }
 
-    inline fun element(name: QName, content: XmlWriter.() -> Unit) {
-        val tag = startTag(name)
+    inline fun element(name: QName, attributes: Map<String, String> = emptyMap(), content: XmlWriter.() -> Unit) {
+        val tag = startTag(name, attributes)
         raw("<$tag>")
         content()
         raw("</${tag.substringBefore(' ')}>")
@@ -36,11 +38,7 @@ internal class XmlWriter(private val out: Appendable) {
      */
     fun copy(element: Element, replacement: (Element) -> String? = { null }) {
         raw("<${element.tagName}")
-        for (attribute in element.attributeList) {
-            raw(" ${attribute.name}=\"")
-            escape(attribute.value, isAttribute = true)
-            raw("\"")
-        }
+        for (attribute in element.attributeList) attribute(attribute.name, attribute.value)
         raw(">")
         for (i in 0 until element.childNodes.length) {
             when (val child = element.childNodes.item(i)) {
@@ -55,15 +53,25 @@ internal class XmlWriter(private val out: Appendable) {
         out.append(xml)
     }
 
-    /** The tag for [name], followed by a declaration if its namespace needs one. */
-    fun startTag(name: QName): String = when (name.namespaceURI) {
-        DAV_NAMESPACE -> "D:${name.localPart}"
-        XML_NS_URI -> "xml:${name.localPart}"
-        "" -> name.localPart
-        else -> {
-            val namespace = StringBuilder().also { XmlWriter(it).escape(name.namespaceURI, isAttribute = true) }
-            "x:${name.localPart} xmlns:x=\"$namespace\""
+    /** What is in the tag for [name]: also a declaration if its namespace needs one, and the [attributes]. */
+    fun startTag(name: QName, attributes: Map<String, String>): String = buildString {
+        val writer = XmlWriter(this)
+        when (name.namespaceURI) {
+            DAV_NAMESPACE -> append("D:${name.localPart}")
+            XML_NS_URI -> append("xml:${name.localPart}")
+            "" -> append(name.localPart)
+            else -> {
+                append("x:${name.localPart}")
+                writer.attribute("xmlns:x", name.namespaceURI)
+            }
         }
+        for ((attribute, value) in attributes) writer.attribute(attribute, value)
+    }
+
+    private fun attribute(name: String, value: String) {
+        raw(" $name=\"")
+        escape(value, isAttribute = true)
+        raw("\"")
     }
 
     private fun escape(value: String, isAttribute: Boolean) {

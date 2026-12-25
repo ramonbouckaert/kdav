@@ -20,7 +20,7 @@ internal object SearchablePropertiesReport : Report, ReportType {
         call.respondXml(HttpStatusCode.OK, name.localPart) {
             element(dav("principal-search-property")) {
                 element(dav("prop")) { element(DISPLAY_NAME) }
-                raw("<D:description xml:lang=\"en\">Name of the Linux user or group</D:description>")
+                element(dav("description"), "Name of the Linux user or group", mapOf("xml:lang" to "en"))
             }
         }
 }

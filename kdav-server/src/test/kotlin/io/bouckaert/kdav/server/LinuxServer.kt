@@ -108,6 +108,17 @@ internal class LinuxServer(vararg users: String) : AutoCloseable {
         return client.send(request.build(), BodyHandlers.ofString())
     }
 
+    /** Watches a directory, and runs [test] with the lines of the answer when that has begun. */
+    fun watch(path: String, user: String, password: String, test: (lines: Sequence<String>) -> Unit) {
+        val request = HttpRequest.newBuilder(URI(url).resolve("$path?action=watch"))
+            .header("Authorization", authorization(user, password))
+        val response = client.send(request.build(), BodyHandlers.ofInputStream())
+        response.body().use { body ->
+            check(response.statusCode() == 200) { "GET $path?action=watch got ${response.statusCode()}" }
+            test(body.bufferedReader().lineSequence())
+        }
+    }
+
     private fun authorization(user: String, password: String) =
         "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray())
 

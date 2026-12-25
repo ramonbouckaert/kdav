@@ -14,6 +14,7 @@ import io.bouckaert.kdav.storage.RedirectStore
 import io.bouckaert.kdav.storage.ResourceReader
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.SyncStore
+import io.bouckaert.kdav.storage.WatchStore
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 
 /**
@@ -36,6 +37,7 @@ internal class StorageEngine private constructor(
     MoveStore by parts.moves,
     LockStore by parts.lockStore,
     SyncStore by parts.sync,
+    WatchStore by parts.watches,
     Housekeeping by parts.housekeeping {
     /** Acts for the user with this name. Null means nobody in particular. */
     constructor(shared: SharedParts, fileSystem: FileSystem, user: String? = null) :

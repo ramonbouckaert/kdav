@@ -89,6 +89,8 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
   was moved or the user lost permission, and `Leftovers` finds what a crash left. Both use more than the user's
   permissions, so never put anything there that existed before. A directory that makes way for something is renamed
   instead (`Removal.deleteAtOnce`), and deleted only as the user.
+- A new thread starts with the identity of the thread that starts it. Whatever starts one that stays must do so as the
+  process, like `Inotify`.
 - Changes go through `coordinator.change(entries) { }`. It holds `changes` for reading and the mutexes, striped by
   inode, of all entries. Take all of them in one call: nesting can deadlock. Changes to WebDAV locks go through
   `changeLocks`, which holds `changes` for writing.
@@ -102,7 +104,10 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
 
 GET on a collection returns a page. `Listing` fills `{path}`, `{rows}` and `{can}` in the built `index.html` of
 `kdav-web`, and has to work without JavaScript. The script only adds changes, which it makes with ordinary WebDAV
-requests. No test runs it, so try changes in a browser. After a change to `index.html`, rebuild and restart kdav.
+requests. While the page is visible, `?action=watch` sends it an event when something has changed (`WatchStore`, with
+inotify), and it loads the list again. The events say nothing about what has changed, so they need no snapshots and no
+other check of permissions. No test runs the script, so try changes in a browser. After a change to `index.html`,
+rebuild and restart kdav.
 
 ## Tests
 

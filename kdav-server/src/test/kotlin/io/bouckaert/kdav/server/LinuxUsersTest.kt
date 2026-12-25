@@ -86,6 +86,22 @@ class LinuxUsersTest {
     }
 
     @Test
+    fun `users can watch only the directories that their Linux user can read`() {
+        for (user in listOf("alice", "bob")) {
+            assertEquals(201, status(user, "MKCOL", "/$user"))
+            server.chmod("700", user)
+        }
+        // Whoever comes first must not be who the server watches all directories as.
+        for ((user, other) in listOf("alice" to "bob", "bob" to "alice")) {
+            assertEquals(403, status(user, "GET", "/$other/?action=watch"))
+            server.watch("/$user/", user, "secret") { events ->
+                assertEquals(201, status(user, "PUT", "/$user/a", body = "x"))
+                assertEquals("data: changed", events.first { it.isNotEmpty() && it != ":" })
+            }
+        }
+    }
+
+    @Test
     fun `a user cannot read what their Linux user cannot`() {
         directory("private", "rwx------").resolve("a").writeText("secret")
         val file = server.directory.resolve("file").apply { writeText("secret") }

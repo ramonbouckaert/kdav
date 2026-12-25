@@ -216,17 +216,17 @@ class RedirectMethodsTest {
      * > (DAV:legal-reftarget): The specified is a legal URI or relative-ref.
      *
      * Each value breaks the syntax of RFC 3986 in another way: characters that must be escaped, broken escapes, a
-     * scheme that is not valid, brackets in the wrong place, a port that is not a number, or two fragments. The last
-     * one would matter for security as well. It has a line break and what looks like another header. If it got into
-     * `Location`, an attacker could add headers to the answers that others receive.
+     * scheme that is not valid, brackets in the wrong place or without an IP address, a port that is not a number, or
+     * two fragments. The last one would matter for security as well. It has a line break and what looks like another
+     * header. If it got into `Location`, an attacker could add headers to the answers that others receive.
      */
     @Test
     fun `6 and 7 legal-reftarget`() = webDavTest {
         redirect("/ref", "/target")
         val illegal = listOf(
             "a b", "%zz", "/%4", "é", "1a:b", "a_b:c", ":a", "http://a b/", "http://[::1/", "http://a:b/",
-            "http://a@b@c/", "/a[b]", "/a\\b", "a#b#c", "/a|b", "/a^b", "/a`b", "/a{b}", "&quot;", "&lt;a&gt;",
-            "/a&#10;b", "/a&#13;&#10;X: y",
+            "http://a@b@c/", "http://[zz]/", "/a[b]", "/a\\b", "a#b#c", "/a|b", "/a^b", "/a`b", "/a{b}", "&quot;",
+            "&lt;a&gt;", "/a&#10;b", "/a&#13;&#10;X: y",
         )
         for (target in illegal) {
             assertRefused(403, "legal-reftarget", changeRedirect(creating, "/new", target))

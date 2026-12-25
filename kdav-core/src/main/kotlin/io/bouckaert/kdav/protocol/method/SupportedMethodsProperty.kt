@@ -6,5 +6,5 @@ import io.bouckaert.kdav.xml.dav
 
 /** RFC 3253 section 3.1.3. */
 internal val supportedMethods = StructuredProperty<Described>(dav("supported-method-set")) {
-    { for (method in SupportedMethods.of(it)) raw("<D:supported-method name=\"${method.value}\"/>") }
+    { for (method in SupportedMethods.of(it)) element(dav("supported-method"), mapOf("name" to method.value)) }
 }

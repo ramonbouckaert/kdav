@@ -15,6 +15,13 @@ const table = document.querySelector<HTMLTableElement>('#list')!;
 const allowed = table.dataset.can!.split(' ');
 let actions: RowAction[] = [];
 
+/** The rows as the server wrote them, without what this has added. */
+let written = table.tBodies[0].innerHTML;
+/** What loads the list at the moment, if anything does. */
+let refreshing: Promise<void> | null = null;
+/** Whether something can have changed since that has asked the server. */
+let isOutdated = false;
+
 export const mayAdd = allowed.includes('add');
 export const mayRemove = allowed.includes('remove');
 
@@ -52,14 +59,41 @@ export function completeList(rowActions: RowAction[]) {
     completeRows();
 }
 
-/** Shows what is in the folder now. */
-export async function refresh() {
-    try {
-        const response = await send('GET', location.pathname + location.search);
-        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-        table.tBodies[0].replaceWith(page.querySelector('#list tbody')!);
-        completeRows();
-    } catch (failure) {
-        report('This folder', failure);
-    }
+/** Shows what is in the folder now. Only one request at a time does this, so that no older answer comes last. */
+export function refresh(): Promise<void> {
+    isOutdated = true;
+    refreshing ??= loadUntilCurrent();
+    return refreshing;
 }
+
+async function loadUntilCurrent() {
+    while (isOutdated) {
+        isOutdated = false;
+        try {
+            const response = await send('GET', location.pathname + location.search);
+            const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+            show(page.querySelector<HTMLTableSectionElement>('#list tbody')!);
+        } catch (failure) {
+            report('This folder', failure);
+        }
+    }
+    refreshing = null;
+}
+
+/** Replaces the rows if they are different. What has the keyboard focus keeps it, if it is still there. */
+function show(rows: HTMLTableSectionElement) {
+    if (rows.innerHTML === written) return;
+    written = rows.innerHTML;
+    const focused = document.activeElement;
+    const row = focused?.closest<HTMLTableRowElement>('#list tbody tr');
+    const href = row && hrefOf(row);
+    const index = row ? controlsOf(row).indexOf(focused as HTMLElement) : -1;
+    table.tBodies[0].replaceWith(rows);
+    completeRows();
+    const sameRow = row && [...rows.rows].find((it) => hrefOf(it) === href);
+    if (sameRow) controlsOf(sameRow)[index]?.focus({ preventScroll: true });
+}
+
+const hrefOf = (row: HTMLTableRowElement) => row.querySelector('a')!.getAttribute('href');
+
+const controlsOf = (row: HTMLTableRowElement) => [...row.querySelectorAll<HTMLElement>('a, button')];

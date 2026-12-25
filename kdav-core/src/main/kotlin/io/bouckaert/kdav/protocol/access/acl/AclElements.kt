@@ -22,7 +22,7 @@ internal fun XmlWriter.supportedPrivilege(privilege: SupportedPrivilege) {
     element(dav("supported-privilege")) {
         privilege(privilege.name)
         if (privilege.isAbstract) element(dav("abstract"))
-        raw("<D:description xml:lang=\"en\">${privilege.description}</D:description>")
+        element(dav("description"), privilege.description, mapOf("xml:lang" to "en"))
         privilege.parts.forEach { supportedPrivilege(it) }
     }
 }

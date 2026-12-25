@@ -28,7 +28,7 @@ internal class UriReference private constructor(
 
     companion object {
         private const val COMMON = """\w.~!$&'()*+,;=%-"""
-        private const val AUTHORITY = "(?:[$COMMON:]*+@)?+(?:\\[[$COMMON:]++]|[$COMMON]*+)(?::\\d*+)?+"
+        private const val AUTHORITY = "(?:[$COMMON:]*+@)?+(?:\\[([$COMMON:]++)]|[$COMMON]*+)(?::\\d*+)?+"
 
         // Possessive, so that a long reference takes no longer to refuse than to accept.
         private val syntax = Regex(
@@ -42,7 +42,8 @@ internal class UriReference private constructor(
             if (badEscape.containsMatchIn(text)) return null
             val groups = syntax.matchEntire(text)?.groups ?: return null
             val (scheme, authority) = (1..2).map { groups[it]?.value }
-            val path = groups[3]?.value.orEmpty()
+            if (groups[3]?.let { isIpLiteral(it.value) } == false) return null
+            val path = groups[4]?.value.orEmpty()
             val isLegalPath = when {
                 authority != null -> path.isEmpty() || path.startsWith('/')
                 path.startsWith("//") -> false

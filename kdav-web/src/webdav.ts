@@ -35,7 +35,7 @@ export const hasStatus = (failure: unknown, ...statuses: number[]) =>
 export const pathOf = (names: string[]) => folder + names.map(encodeURIComponent).join('/');
 
 /** Without a username and password from the address, which requests must not have in their URL. */
-const urlOf = (path: string) => location.origin + path;
+export const urlOf = (path: string) => location.origin + path;
 
 export async function send(method: string, path: string, headers: Record<string, string> = {}): Promise<Response> {
     let response: Response;

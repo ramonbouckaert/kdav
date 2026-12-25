@@ -12,6 +12,7 @@ import io.bouckaert.kdav.storage.PropertyStore
 import io.bouckaert.kdav.storage.RedirectStore
 import io.bouckaert.kdav.storage.ResourceReader
 import io.bouckaert.kdav.storage.SyncStore
+import io.bouckaert.kdav.storage.WatchStore
 import io.bouckaert.kdav.storage.engine.collection.FileCollectionStore
 import io.bouckaert.kdav.storage.engine.collection.RecordedOrdering
 import io.bouckaert.kdav.storage.engine.content.FileContentStore
@@ -50,6 +51,7 @@ import io.bouckaert.kdav.storage.engine.tree.FileMoveStore
 import io.bouckaert.kdav.storage.engine.tree.Removal
 import io.bouckaert.kdav.storage.engine.tree.Renaming
 import io.bouckaert.kdav.storage.engine.tree.TreeCopier
+import io.bouckaert.kdav.storage.engine.watch.DirectoryWatchStore
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.metadata.AttributeMetadataStore
 import io.bouckaert.kdav.storage.metadata.MetadataStore
@@ -116,5 +118,6 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
         shared.clock, user,
     )
     val sync: SyncStore = snapshotSync
+    val watches: WatchStore = DirectoryWatchStore(session, files, fileSystem)
     val housekeeping: Housekeeping = Housekeeper(shared.root, session, shared.snapshots, leftovers)
 }

@@ -6,6 +6,7 @@
 import { addFolder, remove, rename } from './changes';
 import { element } from './dom';
 import { completeList, mayAdd, mayRemove, type RowAction } from './list';
+import { followChanges } from './live';
 import { isInProgress, statusBox } from './status';
 import { uploadDropped, uploadFiles } from './upload';
 
@@ -38,6 +39,7 @@ function rowActions(): RowAction[] {
 document.body.append(statusBox);
 if (mayAdd) document.querySelector('h1')!.append(tools());
 completeList(rowActions());
+followChanges();
 
 const hasFiles = (data: DataTransfer | null): data is DataTransfer => data !== null && data.types.includes('Files');
 

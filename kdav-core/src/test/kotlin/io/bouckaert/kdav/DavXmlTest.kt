@@ -1,8 +1,12 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.xml.Write
 import io.bouckaert.kdav.xml.XmlWriter
 import io.bouckaert.kdav.xml.parseDocument
+import io.bouckaert.kdav.xml.toElement
 import org.xml.sax.SAXException
+import javax.xml.XMLConstants.XML_NS_URI
+import javax.xml.namespace.QName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -15,6 +19,27 @@ class DavXmlTest {
     fun `an element with very many attributes can be read back`() {
         val attributes = (1..1000).joinToString(" ") { "xmlns:n$it='urn:$it' n$it:a='$it'" }
         assertEquals(2000, rewritten("<a $attributes/>").attributes.length)
+    }
+
+    @Test
+    fun `attributes and namespaces are read back as they were written`() {
+        val value = "<a href=\"x\">'&amp;'\r\n\t]]> é 🎄"
+        val attributes = mapOf("xml:lang" to "en", "xmlns:n" to "urn:$value", "n:a" to value, "b" to value)
+        for (name in listOf(dav("a"), QName("a"), QName("urn:$value", "a"))) {
+            val writes = listOf<Write>(
+                { element(name, attributes) },
+                { element(name, value, attributes) },
+                { element(name, attributes) { text(value) } },
+            )
+            for ((i, write) in writes.withIndex()) {
+                val element = write.toElement()
+                assertEquals(name, element.qName)
+                assertEquals(if (i == 0) "" else value, element.textContent)
+                assertEquals("en", element.getAttributeNS(XML_NS_URI, "lang"))
+                assertEquals(value, element.getAttributeNS("urn:$value", "a"))
+                assertEquals(value, element.getAttribute("b"))
+            }
+        }
     }
 
     @Test

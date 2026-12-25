@@ -29,6 +29,7 @@ public interface ResourceStore :
     MoveStore,
     LockStore,
     SyncStore,
+    WatchStore,
     Housekeeping {
     /**
      * This store as [user] sees it: with their file permissions, and able to use only their own locks.

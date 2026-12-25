@@ -11,6 +11,7 @@ import java.io.IOException
 internal interface FileSystem : Identity, FileTree, FileContents {
     val attributes: ExtendedAttributes
     val permissions: FilePermissions
+    val watcher: DirectoryWatcher
 
     /**
      * The same file system as [user] can use it, or if that is null, the Linux user that runs this process. Fails if
