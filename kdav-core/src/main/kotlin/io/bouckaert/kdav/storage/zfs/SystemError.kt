@@ -16,6 +16,7 @@ internal enum class SystemError(number: Int, english: String) {
     ArgumentListTooLong(7, "Argument list too long"),
     NoSpaceLeft(28, "No space left on device"),
     NameTooLong(36, "File name too long"),
+    NoData(61, "No data available"),
     QuotaExceeded(122, "Disk quota exceeded"),
     ;
 

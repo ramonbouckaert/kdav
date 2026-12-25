@@ -694,7 +694,7 @@ public class ZfsStore private constructor(
 
     private fun attributesToCopy(source: Path): Map<String, ByteArray> {
         val view = attributeView(source)
-        return (view.list() - ATTRIBUTES_NOT_COPIED).associateWith { view.readBytes(it) }
+        return view.readAll { it !in ATTRIBUTES_NOT_COPIED }
     }
 
     /** What has to happen for a copy to take effect at [parent]'s member. */
@@ -1538,11 +1538,27 @@ public class ZfsStore private constructor(
     private fun attributeView(path: Path) =
         Files.getFileAttributeView(path, UserDefinedFileAttributeView::class.java, NOFOLLOW_LINKS)
 
-    private fun UserDefinedFileAttributeView.readBytes(name: String): ByteArray {
-        val buffer = ByteBuffer.allocate(size(name))
-        read(name, buffer)
-        return buffer.array().copyOf(buffer.position())
+    /** Null if there is no such attribute. */
+    private fun UserDefinedFileAttributeView.readBytes(name: String): ByteArray? {
+        fun read(capacity: Int): ByteArray {
+            val buffer = ByteBuffer.allocate(capacity)
+            read(name, buffer)
+            return buffer.array().copyOf(buffer.position())
+        }
+        return try {
+            try {
+                read(size(name))
+            } catch (_: FileSystemException) {
+                read(MAX_ATTRIBUTE_SIZE) // it may have become longer since its size was read
+            }
+        } catch (e: FileSystemException) {
+            if (SystemError.NoData.isCauseOf(e)) null else throw e
+        }
     }
+
+    /** The attributes that are [wanted]. Others can change while this runs. */
+    private fun UserDefinedFileAttributeView.readAll(wanted: (String) -> Boolean): Map<String, ByteArray> =
+        list().filter(wanted).mapNotNull { name -> readBytes(name)?.let { name to it } }.toMap()
 
     private fun UserDefinedFileAttributeView.replace(name: String, value: ByteArray?) {
         if (value != null) write(name, ByteBuffer.wrap(value)) else if (name in list()) delete(name)
@@ -1550,7 +1566,7 @@ public class ZfsStore private constructor(
 
     private fun readAttributes(path: Path): Map<String, ByteArray> {
         val view = attributeView(path)
-        return view.list().filter { it in ATTRIBUTES_READ }.associateWith { view.readBytes(it) }
+        return view.readAll { it in ATTRIBUTES_READ }
     }
 
     private fun writeAttributes(path: Path, upload: Upload) {
@@ -1657,6 +1673,9 @@ public class ZfsStore private constructor(
 
         /** The bit in a directory's mode that restricts deletion. */
         const val STICKY = 0x200
+
+        /** In Linux, for one extended attribute. */
+        const val MAX_ATTRIBUTE_SIZE = 64 * 1024
         const val ATTRIBUTES = "unix:isDirectory,isRegularFile,dev,ino,size,lastModifiedTime,creationTime,nlink"
 
         // Extended attributes, in Linux's "user." namespace. The first two are freedesktop.org conventions.

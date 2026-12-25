@@ -15,6 +15,9 @@ import io.bouckaert.kdav.storage.StoreException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.w3c.dom.Element
@@ -353,6 +356,24 @@ class ZfsStoreTest {
     }
 
     private fun property(name: String, text: String) = dav(name).let { mapOf(it to davElement(it, text)) }
+
+    @Test
+    fun `properties do not disappear while they are being changed`() = runBlocking<Unit> {
+        put("x")
+        store.updateProperties(file) { property("p", "") }
+        val writer = launch(Dispatchers.IO) {
+            var size = 1
+            while (isActive) {
+                size = size * 7 % 5_003 // both longer and shorter than the one before
+                store.updateProperties(file) { property("p", "x".repeat(size)) }
+            }
+        }
+        val missing = (1..4).map {
+            async(Dispatchers.IO) { (1..3_000).count { store.find(file)!!.properties.isEmpty() } }
+        }.awaitAll().sum()
+        writer.cancelAndJoin()
+        assertEquals(0, missing)
+    }
 
     @Test
     fun `concurrent property updates are all kept`() = runBlocking<Unit> {
