@@ -120,7 +120,8 @@ rebuild and restart kdav.
   that explains why in full. Never use `@Ignore` there for unfinished or failing work.
 - `client/<client>/` repeats what real clients send, byte for byte over a socket (`clientTest`). Doc comments say what the
   client does and why.
-- All other tests are outside both. Most use `webDavTest { }` (`WebDavTestScope.kt`), which serves an empty directory on
-  the test dataset with Ktor's test host.
+- All other tests are in the package of what they test. Tests of `Route.webDav` as a whole, and helpers that tests in
+  several packages share, are in the root package. Most tests use `webDavTest { }` (`WebDavTestScope.kt`), which serves
+  an empty directory on the test dataset with Ktor's test host.
 - Test classes run in parallel on one dataset. Make stores with `testStore(directory)`, which sees only its own snapshots.
 - `LinuxServer` in `kdav-server` starts the real server in a user namespace, to test acting as several Linux users.

@@ -1,9 +1,6 @@
-package io.bouckaert.kdav
+package io.bouckaert.kdav.xml
 
-import io.bouckaert.kdav.xml.Write
-import io.bouckaert.kdav.xml.XmlWriter
-import io.bouckaert.kdav.xml.parseDocument
-import io.bouckaert.kdav.xml.toElement
+import io.bouckaert.kdav.detached
 import org.xml.sax.SAXException
 import javax.xml.XMLConstants.XML_NS_URI
 import javax.xml.namespace.QName

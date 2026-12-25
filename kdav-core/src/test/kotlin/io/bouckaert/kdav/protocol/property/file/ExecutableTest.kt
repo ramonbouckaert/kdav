@@ -1,5 +1,7 @@
-package io.bouckaert.kdav
+package io.bouckaert.kdav.protocol.property.file
 
+import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.webDavTest
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions

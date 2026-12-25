@@ -1,9 +1,23 @@
-package io.bouckaert.kdav
+package io.bouckaert.kdav.protocol.search
 
+import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.compare
+import io.bouckaert.kdav.filesWith
+import io.bouckaert.kdav.found
+import io.bouckaert.kdav.hrefs
+import io.bouckaert.kdav.pretendUsersTest
 import io.bouckaert.kdav.protocol.property.value.scalar
 import io.bouckaert.kdav.protocol.search.condition.Pattern
+import io.bouckaert.kdav.requestSearch
+import io.bouckaert.kdav.scope
+import io.bouckaert.kdav.search
+import io.bouckaert.kdav.searchBody
+import io.bouckaert.kdav.setProperty
+import io.bouckaert.kdav.snapshotsFor
+import io.bouckaert.kdav.sorted
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
+import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsText
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions

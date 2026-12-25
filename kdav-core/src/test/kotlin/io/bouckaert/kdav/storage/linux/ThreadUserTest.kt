@@ -1,8 +1,7 @@
-package io.bouckaert.kdav.storage.zfs
+package io.bouckaert.kdav.storage.linux
 
 import io.bouckaert.kdav.createTestDirectory
 import io.bouckaert.kdav.storage.SystemUser
-import io.bouckaert.kdav.storage.linux.ThreadUser
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import kotlin.io.path.deleteExisting

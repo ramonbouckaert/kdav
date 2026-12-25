@@ -1,5 +1,7 @@
-package io.bouckaert.kdav
+package io.bouckaert.kdav.protocol.http
 
+import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import kotlin.test.Test

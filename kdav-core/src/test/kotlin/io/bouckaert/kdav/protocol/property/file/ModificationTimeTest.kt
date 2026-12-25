@@ -1,5 +1,8 @@
-package io.bouckaert.kdav
+package io.bouckaert.kdav.protocol.property.file
 
+import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.sync
+import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.HttpResponse
 import org.w3c.dom.Element
 import java.nio.file.Files

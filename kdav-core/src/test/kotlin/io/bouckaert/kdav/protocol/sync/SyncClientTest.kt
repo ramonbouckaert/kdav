@@ -1,5 +1,8 @@
-package io.bouckaert.kdav
+package io.bouckaert.kdav.protocol.sync
 
+import io.bouckaert.kdav.lockInfo
+import io.bouckaert.kdav.sync
+import io.bouckaert.kdav.webDavTest
 import io.ktor.http.encodeURLPathPart
 import kotlin.random.Random
 import kotlin.test.Test

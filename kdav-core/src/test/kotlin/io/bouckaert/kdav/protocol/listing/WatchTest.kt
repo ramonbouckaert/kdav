@@ -1,5 +1,7 @@
-package io.bouckaert.kdav
+package io.bouckaert.kdav.protocol.listing
 
+import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.webDavTest
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.ByteReadChannel

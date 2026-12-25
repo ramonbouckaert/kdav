@@ -1,5 +1,12 @@
-package io.bouckaert.kdav
+package io.bouckaert.kdav.authentication
 
+import io.bouckaert.kdav.Account
+import io.bouckaert.kdav.Authentication
+import io.bouckaert.kdav.DigestClient
+import io.bouckaert.kdav.PasswordHash
+import io.bouckaert.kdav.User
+import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.HttpResponse
 import java.time.Duration
 import java.time.Instant

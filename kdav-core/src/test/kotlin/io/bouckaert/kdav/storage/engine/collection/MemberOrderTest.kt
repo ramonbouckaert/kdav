@@ -1,7 +1,6 @@
-package io.bouckaert.kdav.storage.zfs
+package io.bouckaert.kdav.storage.engine.collection
 
 import io.bouckaert.kdav.storage.Position
-import io.bouckaert.kdav.storage.engine.collection.MemberOrder
 import io.bouckaert.kdav.storage.metadata.format.OrderFormat
 import io.bouckaert.kdav.storage.metadata.record.RecordedOrder
 import kotlin.random.Random

@@ -1,4 +1,4 @@
-package io.bouckaert.kdav.storage.zfs
+package io.bouckaert.kdav.storage.engine.operation
 
 import io.bouckaert.kdav.createTestDirectory
 import io.bouckaert.kdav.snapshotPrefix
@@ -11,6 +11,9 @@ import io.bouckaert.kdav.storage.engine.SharedParts
 import io.bouckaert.kdav.storage.engine.StorageEngine
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.zfs.Snapshots
+import io.bouckaert.kdav.storage.zfs.StoredNames
+import io.bouckaert.kdav.storage.zfs.ZfsFileSystem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers

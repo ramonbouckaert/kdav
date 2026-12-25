@@ -1,8 +1,15 @@
-package io.bouckaert.kdav
+package io.bouckaert.kdav.protocol.sync
 
+import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.davName
+import io.bouckaert.kdav.property
+import io.bouckaert.kdav.snapshotsFor
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.SYNC_TOKEN_PREFIX
+import io.bouckaert.kdav.sync
+import io.bouckaert.kdav.syncToken
+import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import java.nio.file.Files
