@@ -3,6 +3,7 @@ package io.bouckaert.kdav.standards.rfc3744
 import io.bouckaert.kdav.ALICE
 import io.bouckaert.kdav.BOB
 import io.bouckaert.kdav.STAFF
+import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.ace
 import io.bouckaert.kdav.aces
 import io.bouckaert.kdav.acl
@@ -133,6 +134,14 @@ class AclTest {
         )
     }
 
+    @Ignore("D-3744-2: a POSIX ACL cannot deny anything, and its order has no meaning")
+    @Test
+    fun `5_5 an ACE can deny a group what a later one grants to a member`() = aclTest {
+        send("PUT", "/a", "x")
+        setAcl("/a", grant("owner", "read write"), deny(STAFF, "read"), grant(BOB, "read"))
+        assertEquals(listOf(ownerHasAll, "$STAFF deny read", "$BOB grant read"), changeableAces("/a"))
+    }
+
     @Test
     fun `8_1_1 no-ace-conflict for the privilege to change the ACL`() = aclTest {
         send("PUT", "/a", "x")
@@ -190,6 +199,28 @@ class AclTest {
         }
     }
 
+    /** Those of [privileges] that can be granted to somebody without any others. */
+    private suspend fun WebDavTestScope.grantable(path: String, privileges: List<String>) = privileges.filter {
+        val response = acl(path, grant("owner", "read write"), grant(BOB, it))
+        response.status.value == 200 && "$BOB grant $it" in changeableAces(path)
+    }
+
+    @Ignore("D-3744-4: POSIX has one permission for everything that changes a file or collection")
+    @Test
+    fun `3_3 3_4 3_9 and 3_10 the parts of write can be granted separately`() = aclTest {
+        send("MKCOL", "/c")
+        val privileges = listOf("write-content", "write-properties", "bind", "unbind")
+        assertEquals(privileges, grantable("/c", privileges))
+    }
+
+    @Ignore("D-3744-5: POSIX has no permission for these")
+    @Test
+    fun `3_5 to 3_8 unlocking and the use of the ACL can be granted`() = aclTest {
+        send("PUT", "/a", "x")
+        val privileges = listOf("unlock", "read-acl", "read-current-user-privilege-set", "write-acl")
+        assertEquals(privileges, grantable("/a", privileges))
+    }
+
     @Test
     fun `8_1_1 not-supported-privilege`() = aclTest {
         send("PUT", "/a", "x")
@@ -225,6 +256,17 @@ class AclTest {
         for (kind in listOf("users", "groups")) {
             assertEquals("allowed-principal", aclError("/a", grant("/.kdav-principals/$kind/77", "read")))
         }
+    }
+
+    @Ignore("D-3744-3: a POSIX ACL has no entries for these")
+    @Test
+    fun `5_5_1 an ACE can be for everybody who is logged in, or not, or for the principal itself`() = aclTest {
+        send("PUT", "/a", "x")
+        val principals = listOf("authenticated", "unauthenticated", "self")
+        val accepted = principals.filter {
+            acl("/a", grant(it, "read")).status.value == 200 && "$it grant read" in changeableAces("/a")
+        }
+        assertEquals(principals, accepted)
     }
 
     @Test

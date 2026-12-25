@@ -1,8 +1,13 @@
 package io.bouckaert.kdav.standards.rfc5842
 
 import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.child
+import io.bouckaert.kdav.childElements
+import io.bouckaert.kdav.davName
+import io.bouckaert.kdav.property
 import io.bouckaert.kdav.webDavTest
 import javax.xml.namespace.QName
+import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -237,6 +242,17 @@ class BindingTest {
         // Version 5 UUIDs (RFC 9562 section 5.5).
         val uuid = Regex("urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
         for (path in listOf("/", "/c/", "/c/a")) assertTrue(resourceId(path).matches(uuid), resourceId(path))
+    }
+
+    @Ignore("D-5842-3: ZFS does not say where the hard links of a file are")
+    @Test
+    fun `3_2 parent-set has every collection with a binding to the resource`() = webDavTest {
+        create("/a", "/c/")
+        bind("/c/", "b", "/a")
+        val parents = property("/a", "parent-set").childElements.map { parent ->
+            parent.child(davName("href"))?.textContent to parent.child(davName("segment"))?.textContent
+        }
+        assertEquals(setOf<Pair<String?, String?>>("/" to "a", "/c/" to "b"), parents.toSet())
     }
 
     @Test

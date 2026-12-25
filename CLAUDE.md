@@ -32,7 +32,8 @@ Java, Kotlin and Gradle versions depend on each other. Before changing one, chec
 - **Check the RFC text**, not memory, when implementing or testing a requirement:
   `https://www.rfc-editor.org/rfc/rfcNNNN.txt`
 - **Deviations:** never depart from an RFC silently. Ask the user, then record it in PLAN.md with a
-  new `D-<rfc>-<n>` ID.
+  new `D-<rfc>-<n>` ID, and add a test with `@Ignore("D-...: reason")` to the folder of that RFC. This includes
+  optional features that are left out.
 - **Storage:** use idiomatic ZFS features and no side database. If there is no idiomatic ZFS way, ask
   the user before choosing an alternative.
 - **Advertise only what works:** add a method to `Allow`, or a token to the `DAV` header, only once it

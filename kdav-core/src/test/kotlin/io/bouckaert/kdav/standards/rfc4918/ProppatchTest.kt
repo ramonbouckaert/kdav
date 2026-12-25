@@ -6,17 +6,25 @@ import io.bouckaert.kdav.child
 import io.bouckaert.kdav.childElements
 import io.bouckaert.kdav.davName
 import io.bouckaert.kdav.parseXml
+import io.bouckaert.kdav.snapshot
+import io.bouckaert.kdav.testRoot
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.w3c.dom.Attr
 import org.w3c.dom.Element
 import org.w3c.dom.Text
+import java.nio.file.Files
 import javax.xml.XMLConstants.XMLNS_ATTRIBUTE_NS_URI
 import javax.xml.XMLConstants.XML_NS_URI
 import javax.xml.namespace.QName
 import kotlin.test.Ignore
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -188,6 +196,28 @@ class ProppatchTest {
         assertEquals("1", all.properties("/a")[name("p")]?.textContent)
         val names = propfind("/a", body = """<D:propfind xmlns:D="DAV:"><D:propname/></D:propfind>""")
         assertFalse(assertNotNull(names.properties("/a")[name("p")]).hasChildNodes())
+    }
+
+    /** A snapshot has what could be left on the disk if the power went off. */
+    @Ignore("D-4918-1: the language has an attribute of its own, so a power cut can separate it from the others")
+    @Test
+    fun `9_2 a power cut leaves all of the changes or none`() = webDavTest {
+        send("PUT", "/a", "x")
+        suspend fun setBoth(value: String) =
+            update("/a", set("<D:getcontentlanguage>$value</D:getcontentlanguage><Z:p>$value</Z:p>"))
+        setBoth("en-0")
+        coroutineScope {
+            val changes = launch { for (i in generateSequence(1) { it + 1 }) setBoth("en-$i") }
+            repeat(200) {
+                val label = withContext(Dispatchers.IO) { snapshot("$it") }
+                val file = testRoot.resolve(".zfs/snapshot/$label/${directory.fileName}/a")
+                val (language, others) = listOf("xdg.language", "kdav.properties").map { name ->
+                    (Files.getAttribute(file, "user:$name") as ByteArray).decodeToString()
+                }
+                assertContains(others, ">$language<")
+            }
+            changes.cancel()
+        }
     }
 
     @Test

@@ -1,12 +1,15 @@
 package io.bouckaert.kdav.standards.rfc5323
 
 import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.child
+import io.bouckaert.kdav.childElements
 import io.bouckaert.kdav.compare
 import io.bouckaert.kdav.compareTyped
 import io.bouckaert.kdav.davName
 import io.bouckaert.kdav.filesWith
 import io.bouckaert.kdav.found
 import io.bouckaert.kdav.nextVersion
+import io.bouckaert.kdav.parseXml
 import io.bouckaert.kdav.requestSearch
 import io.bouckaert.kdav.scope
 import io.bouckaert.kdav.search
@@ -15,11 +18,14 @@ import io.bouckaert.kdav.setProperty
 import io.bouckaert.kdav.sorted
 import io.bouckaert.kdav.versionedFile
 import io.bouckaert.kdav.webDavTest
+import io.ktor.client.statement.bodyAsBytes
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.time.Instant
 import kotlin.io.path.writeText
+import kotlin.test.Ignore
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -401,6 +407,20 @@ class BasicSearchTest {
         for (name in listOf("a.gif", "b.png", "c.txt")) directory.resolve(name).writeText("x")
         val condition = compare("like", "image/%", "caseless='yes'", "<getcontenttype/>")
         assertEquals(listOf("/a.gif", "/b.png"), found(condition))
+    }
+
+    @Ignore("D-5323-1: ZFS has no index of contents, so each search would read every file")
+    @Test
+    fun `5_16 contains searches the contents of files, and gives each result a score`() = webDavTest {
+        send("PUT", "/a", "Peter Forsberg")
+        send("PUT", "/b", "somebody else")
+        val response = requestSearch(
+            searchBody("<contains>Peter</contains>", order = "<order><score/><descending/></order>"),
+        )
+        assertEquals(207, response.status.value)
+        val result = parseXml(response.bodyAsBytes()).childElements.single()
+        assertEquals("/a", result.child(davName("href"))?.textContent)
+        assertContains(0..10_000, result.child(davName("score"))?.textContent?.toInt())
     }
 
     @Test

@@ -1,9 +1,12 @@
 package io.bouckaert.kdav.standards.rfc5842
 
 import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.testRoot
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import java.nio.file.Files
+import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -191,6 +194,34 @@ class BindMethodsTest {
         create("/c/", "/d/")
         for (href in listOf("/c/", "/c", "/")) {
             assertRefused(403, "binding-allowed", changeBinding("BIND", "/d/", "x", href))
+        }
+    }
+
+    @Ignore("D-5842-1: ZFS cannot make hard links to directories")
+    @Test
+    fun `4 a collection can have several bindings`() = webDavTest {
+        create("/c/")
+        bind("/", "d", "/c/")
+        assertEquals(resourceId("/c/"), resourceId("/d/"))
+        create("/d/a")
+        assertEquals("/d/a", text("/c/a"))
+    }
+
+    @Ignore("D-5842-2: a hard link cannot lead to another dataset")
+    @Test
+    fun `4 and 6 a binding can be in another dataset than the file`() = webDavTest(root = { testRoot }) {
+        val other = Files.createTempDirectory(testRoot.resolve("quota"), "test-")
+        try {
+            val here = "/${directory.fileName}/"
+            val there = "/quota/${other.fileName}/"
+            for (method in adding) {
+                create(here + method)
+                val id = resourceId(here + method)
+                assertEquals(201, changeBinding(method, there, method, here + method).status.value, method)
+                assertEquals(id, resourceId(there + method))
+            }
+        } finally {
+            other.toFile().deleteRecursively()
         }
     }
 

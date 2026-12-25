@@ -43,7 +43,7 @@ these requirements carry `@Ignore` with the ID (see [Testing](#testing)). D-3253
 | D-3253-13 | 3253 §3.12 | A checked-out file stays checked out until it is checked in | It is checked in again if its dead properties and content type are changed back to what they were in the latest version. Writing the content always counts as a change | No extra metadata: the state comes from comparing the file with the snapshot |
 | D-3744-1 | 3744 §5.7 | `DAV:inherited-acl-set` lists other resources that control access | Always empty, although POSIX also requires search permission on every parent directory | POSIX ACLs |
 | D-3744-6 | 3744 §8.1 | After an ACL request, the changeable ACEs are exactly the submitted ones, or the request fails | An ACL that gives everyone the access asked for is accepted, but reported in POSIX form: in a fixed order, with ACEs for the same principal merged, and with deny ACEs only where they make a difference. A user with an ACE of their own can also have less than asked for, if a group that they are in is granted more: that is then reported as a deny ACE | A POSIX ACL has one entry per user or group and no order, and a user's own entry replaces those of their groups |
-| D-4918-1 | 4918 §9.2 | PROPPATCH makes all of its changes or none | Holds for every failure except a crash or power cut, which can separate a change to `getcontentlanguage` from the others. No test: it cannot be provoked over HTTP | The language has its own attribute, `user.xdg.language` |
+| D-4918-1 | 4918 §9.2 | PROPPATCH makes all of its changes or none | Holds for every failure except a crash or power cut, which can separate a change to `getcontentlanguage` from the others | The language has its own attribute, `user.xdg.language` |
 | D-4918-2 | 4918 §14.26 | `xml:lang` in scope is stored with a property | Dropped from `getcontentlanguage`, whose value is a language tag, not text in a language | The attribute is plain text |
 | D-4918-3 | 4918 §8.8 | `Last-Modified` at a URL increases whenever its content changes | Not after a MOVE of a file that is older than one deleted from the destination earlier, or in a replaced collection. The ETag still changes | A moved file keeps its modification time |
 | D-4918-4 | 4918 §8.6, §8.8 | `Last-Modified` at a URL increases whenever its content changes, and it and the ETag stay the same otherwise | A client can give a file any modification time, also an older one or the one that it has. If that changes the time but not the content, the ETag changes too. Different content still never has the same ETag | Files keep their original modification time |
@@ -310,7 +310,7 @@ kdav-core/src/test/kotlin/io/bouckaert/kdav/
 - Together, the tests cover every testable server requirement of each RFC, through the library's
   public HTTP behaviour.
 - Each test names the RFC section it covers and asserts what the RFC says, not what kdav does.
-- A requirement kdav has decided to vary from still gets a test, annotated with its deviation ID:
+- Every deviation has at least one test in the folder of its RFC, annotated with its ID:
 
   ```kotlin
   @Ignore("D-6578-1: a member that was added and removed between two snapshots is in neither")
@@ -318,6 +318,8 @@ kdav-core/src/test/kotlin/io/bouckaert/kdav/
   fun `3_5_2 a member that was added and then removed`() = ...
   ```
 
+- If the deviation is an optional feature that is left out, the test asserts what the RFC requires of a server that has
+  the feature.
 - `@Ignore` in `standards/` is only for deviations listed above. Unfinished work and failing tests
   never use it; tests arrive with the feature they cover.
 
