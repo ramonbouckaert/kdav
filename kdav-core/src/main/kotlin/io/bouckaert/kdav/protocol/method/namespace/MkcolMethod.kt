@@ -23,7 +23,7 @@ import io.bouckaert.kdav.protocol.property.update.Refusal
 import io.bouckaert.kdav.protocol.property.update.after
 import io.bouckaert.kdav.protocol.property.update.outcome
 import io.bouckaert.kdav.protocol.property.update.parseMkcol
-import io.bouckaert.kdav.protocol.response.condition
+import io.bouckaert.kdav.protocol.property.update.refusedFor
 import io.bouckaert.kdav.protocol.response.respondXml
 import io.bouckaert.kdav.protocol.response.status
 import io.bouckaert.kdav.storage.StoreException
@@ -60,6 +60,6 @@ internal class MkcolMethod(private val rules: PropertyRules) : DavMethod {
         emptyMap()
     } catch (e: StoreException) {
         if (changes.isEmpty() || e.reason.status != HttpStatusCode.InsufficientStorage) throw e
-        changes.associate { it.name to Refusal(e.reason.status, e.condition) }
+        changes.refusedFor(e)
     }
 }

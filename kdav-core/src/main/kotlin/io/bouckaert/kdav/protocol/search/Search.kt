@@ -1,19 +1,22 @@
 package io.bouckaert.kdav.protocol.search
 
 import io.bouckaert.kdav.protocol.property.Described
+import io.bouckaert.kdav.protocol.property.value.Scalar
 import io.bouckaert.kdav.protocol.resource.LocatedResource
 import io.bouckaert.kdav.protocol.resource.Resources
+import io.bouckaert.kdav.storage.ResourcePath
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.take
+import java.util.PriorityQueue
 
 /** Carries out a [query] in these [places]. */
 internal class Search(
     private val resources: Resources,
     private val query: SearchRequest.Query,
-    private val places: List<SearchPlace>,
+    private val places: List<Place>,
 ) {
     /** What has been found already that might come up again, by path and by ID. */
     private val found = HashSet<Any>()
@@ -49,6 +52,29 @@ internal class Search(
         val file = (resource as? LocatedResource)?.resource
         val id = if (file?.hasOtherBindings == true) file.id else null
         return (places.size == 1 || found.add(resource.path)) && (id == null || found.add(id))
+    }
+
+    /** What is in a [scope]: the [resource] itself, and the [members] that it has, if they are to be searched. */
+    class Place(val scope: SearchRequest.Scope, val resource: Described, val members: List<Described>)
+
+    /** Keeps the first [size] of any number of resources, in this [order]. */
+    private class SortedResults(private val order: SortOrder, private val size: Int) {
+        private class Result(val keys: List<Scalar?>, val number: Int, val path: ResourcePath)
+
+        private val byOrder = Comparator<Result> { some, others -> order.compare(some.keys, others.keys) }
+            .thenComparingInt { it.number }
+
+        /** The last one comes out first. */
+        private val results = PriorityQueue(byOrder.reversed())
+        private var count = 0
+        val isComplete: Boolean get() = count <= size
+
+        fun add(resource: Described) {
+            results += Result(order.keys(resource), count++, resource.path)
+            if (results.size > size) results.remove()
+        }
+
+        fun paths(): List<ResourcePath> = results.sortedWith(byOrder).map { it.path }
     }
 
     private companion object {

@@ -20,10 +20,9 @@ import io.bouckaert.kdav.protocol.property.update.fileTime
 import io.bouckaert.kdav.protocol.property.update.isExecutable
 import io.bouckaert.kdav.protocol.property.update.outcome
 import io.bouckaert.kdav.protocol.property.update.parseProppatch
-import io.bouckaert.kdav.protocol.response.condition
+import io.bouckaert.kdav.protocol.property.update.refusedFor
 import io.bouckaert.kdav.protocol.response.respondMultiStatus
 import io.bouckaert.kdav.protocol.response.response
-import io.bouckaert.kdav.protocol.response.status
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.ktor.http.HttpStatusCode
@@ -64,6 +63,6 @@ internal class ProppatchMethod(private val rules: PropertyRules) : DavMethod {
         emptyMap()
     } catch (e: StoreException) {
         if (e.reason in setOf(Reason.NotFound, Reason.NotPermitted, Reason.Locked)) throw e
-        changes.associate { it.name to Refusal(e.reason.status, e.condition) }
+        changes.refusedFor(e)
     }
 }

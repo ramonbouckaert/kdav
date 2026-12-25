@@ -51,9 +51,9 @@ internal class FileMoveStore(
             if (isSameFile && !rename.source.isShared) throw StoreException(Reason.Forbidden)
             check(describer.describe(rename.source), replaced?.let { describer.describe(it) })
             requirePossible(rename)
-            locks.requireToken(locks.at(rename.source), from, lockTokens)
+            locks.requirePathToken(rename.source, from, lockTokens)
             locks.requireToken(files.existing(source.path.parent), lockTokens)
-            replaced?.let { locks.requireToken(locks.at(it), to, lockTokens) }
+            replaced?.let { locks.requirePathToken(it, to, lockTokens) }
             locks.requireToken(rename.parent, lockTokens)
 
             val failures = Failures(files, fileSystem)

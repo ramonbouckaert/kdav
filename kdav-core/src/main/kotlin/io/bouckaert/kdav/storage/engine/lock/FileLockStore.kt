@@ -33,7 +33,6 @@ internal class FileLockStore(
     private val creator: ResourceCreator,
     private val locks: ResourceLocks,
     private val records: LockRecords,
-    private val bindings: BindingRecords,
     private val clock: InstantSource,
     private val user: String?,
 ) : LockStore {
@@ -69,7 +68,7 @@ internal class FileLockStore(
                 requireCompatible(request, locks.on(member, inherited = emptyList()), files.pathOf(member))
             }
         }
-        for (file in shared) requirePossible(file) { bindings.add(file, files.pathOf(file)) }
+        for (file in shared) requirePossible(file) { records.addPath(file, files.pathOf(file)) }
     }
 
     /** Runs [block], reporting any failure as one of [member]. */

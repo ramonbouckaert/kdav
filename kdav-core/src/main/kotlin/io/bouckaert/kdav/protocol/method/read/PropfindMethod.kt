@@ -31,7 +31,7 @@ internal object PropfindMethod : DavMethod {
         val resource = findReadable()
         val request = parsePropfind(call.receiveXml())
         // Listed before the response starts, so that a failure can still set the status.
-        val members = if (resource.isCollection && depth > 0) resources.members(resource) else emptyList()
+        val members = resources.membersWithin(resource, depth)
         contentLocation(resource.isCollection)
 
         val style = answerStyle()

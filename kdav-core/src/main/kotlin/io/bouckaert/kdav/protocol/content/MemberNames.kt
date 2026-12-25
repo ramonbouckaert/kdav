@@ -1,7 +1,6 @@
 package io.bouckaert.kdav.protocol.content
 
-import io.ktor.http.URLDecodeException
-import io.ktor.http.decodeURLPart
+import io.bouckaert.kdav.uri.decodeURLPartOrNull
 import java.util.UUID
 
 /** ZFS allows 255 bytes. This leaves room for a suffix. */
@@ -14,7 +13,9 @@ private const val MAX_NUMBER = 99
  * 5023 section 9.7 defines.
  */
 internal fun memberNames(slug: String?): Sequence<String> = sequence {
-    val name = slug?.let { decode(it) }.orEmpty().map { if (it == '/' || it.isISOControl()) '-' else it }
+    // Some clients do not encode it, although they should.
+    val name = slug?.let { it.decodeURLPartOrNull() ?: it }.orEmpty()
+        .map { if (it == '/' || it.isISOControl()) '-' else it }
         .joinToString("")
         .trim { it == '.' || it.isWhitespace() } // a leading dot would hide the file
     if (name.isNotEmpty()) {
@@ -26,12 +27,6 @@ internal fun memberNames(slug: String?): Sequence<String> = sequence {
         while (true) yield("$base-${UUID.randomUUID()}$extension")
     }
     while (true) yield(UUID.randomUUID().toString())
-}
-
-private fun decode(slug: String): String = try {
-    slug.decodeURLPart()
-} catch (_: URLDecodeException) {
-    slug // not encoded, as it should have been
 }
 
 /** The start of the string, without splitting a character. */

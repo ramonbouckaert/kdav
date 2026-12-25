@@ -55,6 +55,13 @@ internal fun parseXml(body: ByteArray, name: String): Element =
 /** The first `DAV:` element called [name] in this one. A request without it makes no sense. */
 internal fun Element.required(name: String): Element = child(dav(name)) ?: badRequest()
 
+/** The number in this element. One that is too big becomes the highest, because there cannot be so many of anything. */
+internal fun Element.count(): Int {
+    val text = textContent.trim()
+    if (text.isEmpty() || text.any { it !in '0'..'9' }) badRequest()
+    return text.toIntOrNull() ?: Int.MAX_VALUE
+}
+
 /**
  * A copy of [element], which is in the body of a request, that means the same outside it. Fails if all the copies from
  * one request together would have more added to them than a request can hold.

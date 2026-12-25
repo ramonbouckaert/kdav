@@ -22,9 +22,7 @@ import io.bouckaert.kdav.storage.engine.hidden.Disposal
 import io.bouckaert.kdav.storage.engine.hidden.Housekeeper
 import io.bouckaert.kdav.storage.engine.hidden.Leftovers
 import io.bouckaert.kdav.storage.engine.hidden.TrackedPlaces
-import io.bouckaert.kdav.storage.engine.lock.BindingRecords
 import io.bouckaert.kdav.storage.engine.lock.FileLockStore
-import io.bouckaert.kdav.storage.engine.lock.InheritedLocks
 import io.bouckaert.kdav.storage.engine.lock.LockRecords
 import io.bouckaert.kdav.storage.engine.lock.RecordedLockTransfer
 import io.bouckaert.kdav.storage.engine.lock.RecordedLocks
@@ -66,12 +64,10 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
     private val coordinator = Coordinator(files, shared.mutexes)
     private val metadata: MetadataStore = AttributeMetadataStore(fileSystem.attributes, fileSystem)
 
-    private val lockRecords = LockRecords(files, metadata, shared.clock)
-    private val bindingRecords = BindingRecords(files, metadata, coordinator)
-    private val inheritedLocks = InheritedLocks(files, metadata, lockRecords, fileSystem)
-    private val locks: ResourceLocks = RecordedLocks(files, metadata, lockRecords, inheritedLocks, user)
+    private val lockRecords = LockRecords(files, metadata, coordinator, shared.clock)
+    private val locks: ResourceLocks = RecordedLocks(files, metadata, lockRecords, fileSystem, user)
     private val lockTransfer: LockTransfer =
-        RecordedLockTransfer(files, fileSystem, metadata, lockRecords, bindingRecords, inheritedLocks, locks)
+        RecordedLockTransfer(files, fileSystem, metadata, lockRecords, locks)
 
     private val disposal = Disposal(fileSystem)
     private val hidden: HiddenPlaces = TrackedPlaces(fileSystem, shared.places, disposal)
@@ -114,8 +110,7 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
         session, files, fileSystem, coordinator, describer, locks, lockTransfer, ordering, updates, removal, renaming,
     )
     val lockStore: LockStore = FileLockStore(
-        session, files, fileSystem, coordinator, describer, creator, locks, lockRecords, bindingRecords,
-        shared.clock, user,
+        session, files, fileSystem, coordinator, describer, creator, locks, lockRecords, shared.clock, user,
     )
     val sync: SyncStore = snapshotSync
     val watches: WatchStore = DirectoryWatchStore(session, files, fileSystem)

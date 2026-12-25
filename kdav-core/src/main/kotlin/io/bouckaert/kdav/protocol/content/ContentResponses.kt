@@ -17,15 +17,23 @@ import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondOutputStream
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.discard
+import io.ktor.utils.io.jvm.javaio.toOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.io.OutputStream
 
 private const val MAX_DISCARDED_BODY = 1024 * 1024L
 
@@ -125,4 +133,33 @@ private suspend fun ApplicationCall.respondPart(
     if (!isResumed) resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
     // Not respondOutputStream, which makes up a type if there is none.
     respond(PartialContent(content, range, if (isResumed) null else resource.contentTypeAt(path)))
+}
+
+/** Sends only this [range] of the [content], which must not be empty (RFC 9110 section 15.3.7). */
+private class PartialContent(
+    private val content: Content,
+    private val range: LongRange,
+    override val contentType: ContentType?,
+) : OutgoingContent.WriteChannelContent() {
+    override val status: HttpStatusCode get() = HttpStatusCode.PartialContent
+    override val contentLength: Long get() = range.last - range.first + 1
+
+    override suspend fun writeTo(channel: ByteWriteChannel) = withContext(Dispatchers.IO) {
+        content.stream.skipNBytes(range.first)
+        channel.toOutputStream().use { content.stream.copyTo(it, contentLength) }
+    }
+
+    private companion object {
+        /** Copies this many bytes, or all there are if a program other than kdav has made the file shorter. */
+        fun InputStream.copyTo(output: OutputStream, length: Long) {
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var left = length
+            while (left > 0) {
+                val count = read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                if (count < 0) return
+                output.write(buffer, 0, count)
+                left -= count
+            }
+        }
+    }
 }

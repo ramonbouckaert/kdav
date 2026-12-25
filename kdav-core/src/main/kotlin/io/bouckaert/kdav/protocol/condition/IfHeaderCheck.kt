@@ -29,8 +29,8 @@ internal suspend fun Exchange.checkIfHeader() {
     val value = values.singleOrNull() ?: badRequest()
     val header = IfHeader.parse(value) { tag ->
         val tagged = urls.resolve(tag)
-        if (tagged?.path == target.path) Subject.RequestUri
-        else Subject.Other(tagged?.let { store.find(it.path, urls) })
+        if (tagged?.path == target.path) IfHeader.Subject.RequestUri
+        else IfHeader.Subject.Other(tagged?.let { store.find(it.path, urls) })
     }
     call.attributes.put(key, header)
     val current = store.find(target.path, urls)

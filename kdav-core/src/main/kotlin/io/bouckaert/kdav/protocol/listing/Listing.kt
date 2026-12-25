@@ -3,6 +3,8 @@ package io.bouckaert.kdav.protocol.listing
 import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.User
 import io.bouckaert.kdav.protocol.access.privilege.has
+import io.bouckaert.kdav.protocol.resource.hasContent
+import io.bouckaert.kdav.protocol.resource.pastModified
 import io.bouckaert.kdav.protocol.url.Urls
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.Resource
@@ -24,8 +26,8 @@ internal class Listing(
     members: List<Member>,
     parameters: Parameters,
 ) {
-    private val order = ListingOrder.of(parameters)
-    private val rows = members.map { ListingRow(it, isReadable = user.has(Privilege.Read, it.resource)) }
+    private val order = Order.of(parameters)
+    private val rows = members.map { Row(it, isReadable = user.has(Privilege.Read, it.resource)) }
 
     fun writeTo(out: Appendable) {
         val title = urls.href(path, isCollection = true).decodeURLPart().escapeHTML()
@@ -46,7 +48,7 @@ internal class Listing(
         get() = mapOf(Privilege.Bind to "add", Privilege.Unbind to "remove")
             .filterKeys { user.has(it, collection) }.values.joinToString(" ")
 
-    private fun link(row: ListingRow): String {
+    private fun link(row: Row): String {
         val href = urls.href(path / row.name, row.isCollection)
         val name = row.name.escapeHTML()
         return if (row.isCollection) {
@@ -54,6 +56,36 @@ internal class Listing(
         } else {
             """<a href="${href.escapeHTML()}" title="$name">$name</a>"""
         }
+    }
+
+    /** The [query] is empty if the page was opened without one. Links to other collections repeat it. */
+    private class Order private constructor(val comparator: Comparator<Row>, val query: String) {
+        companion object {
+            private val byName = compareBy<Row, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.name }
+
+            /** By the names that Apache and nginx use for them too. */
+            private val columns = mapOf("N" to byName, "S" to compareBy { it.size }, "M" to compareBy { it.modified })
+
+            /** Collections come first. Without a column that exists, the newest come first. */
+            fun of(parameters: Parameters): Order {
+                val column = parameters["C"]?.takeIf { it in columns }
+                val isDescending = column == null || parameters["O"] == "D"
+                val ascending = columns.getValue(column ?: "M")
+                val comparator = compareByDescending<Row> { it.isCollection }
+                    .then(if (isDescending) ascending.reversed() else ascending)
+                    .then(byName)
+                val query = if (column == null) "" else "?C=$column&O=${if (isDescending) "D" else "A"}"
+                return Order(comparator, query)
+            }
+        }
+    }
+
+    /** What a user may know about a member. If it is not [isReadable], that is only its URL. */
+    private class Row(member: Member, isReadable: Boolean) {
+        val name = member.name
+        val isCollection = member.resource.isCollection
+        val size = member.resource.length.takeIf { isReadable && member.resource.hasContent }
+        val modified = member.resource.pastModified.takeIf { isReadable }
     }
 
     private companion object {

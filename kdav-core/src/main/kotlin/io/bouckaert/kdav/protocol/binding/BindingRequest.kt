@@ -3,8 +3,8 @@ package io.bouckaert.kdav.protocol.binding
 import io.bouckaert.kdav.protocol.http.parseXml
 import io.bouckaert.kdav.protocol.http.required
 import io.bouckaert.kdav.protocol.url.Target
-import io.ktor.http.URLDecodeException
-import io.ktor.http.decodeURLPart
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.uri.decodeURLPartOrNull
 
 /** The body of a BIND, UNBIND or REBIND (RFC 5842), whose root is the `DAV:` element [method]. */
 internal class BindingRequest(body: ByteArray, method: String) {
@@ -15,13 +15,8 @@ internal class BindingRequest(body: ByteArray, method: String) {
     val href: String get() = text("href")
 
     /** The path in [collection] that the segment names, or null if nothing can have that name. */
-    fun member(collection: Target): Target? = try {
-        collection.member(segment.decodeURLPart())
-    } catch (_: URLDecodeException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
-    }
+    fun member(collection: Target): Target? =
+        segment.decodeURLPartOrNull()?.takeIf { ResourcePath.isLegal(it) }?.let { collection.member(it) }
 
     private fun text(name: String) = root.required(name).textContent.trim()
 }

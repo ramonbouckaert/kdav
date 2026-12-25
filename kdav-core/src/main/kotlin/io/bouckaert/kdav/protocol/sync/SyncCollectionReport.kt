@@ -8,6 +8,7 @@ import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.failure.forbidden
+import io.bouckaert.kdav.protocol.http.count
 import io.bouckaert.kdav.protocol.http.required
 import io.bouckaert.kdav.protocol.property.Described
 import io.bouckaert.kdav.protocol.property.href
@@ -91,16 +92,13 @@ internal class SyncCollectionReport(
                 "infinite" -> true
                 else -> badRequest()
             }
-            val limit = request.child(dav("limit"))?.run { required("nresults").textContent.trim() }
-            if (limit != null && (limit.isEmpty() || limit.any { it !in '0'..'9' })) badRequest()
+            val limit = request.child(dav("limit"))?.required("nresults")?.count() ?: Int.MAX_VALUE
             // No token could stand for the state after no progress at all, so that would never end.
-            if (limit != null && limit.all { it == '0' }) {
-                throw DavException(HttpStatusCode.InsufficientStorage, WITHIN_LIMITS)
-            }
+            if (limit == 0) throw DavException(HttpStatusCode.InsufficientStorage, WITHIN_LIMITS)
             return SyncCollectionReport(
                 request.only(SyncTokenProperty.name).textContent.trim().ifEmpty { null },
                 recurse,
-                limit = limit?.toIntOrNull() ?: Int.MAX_VALUE,
+                limit,
                 request.only(dav("prop")).propertyNames(),
             )
         }

@@ -5,8 +5,7 @@ import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.http.isSameServer
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.uri.UriReference
-import io.ktor.http.URLDecodeException
-import io.ktor.http.decodeURLPart
+import io.bouckaert.kdav.uri.decodeURLPartOrNull
 import io.ktor.http.encodeURLPathPart
 import java.net.URI
 import java.net.URISyntaxException
@@ -60,11 +59,8 @@ internal class Urls(private val scheme: String, private val host: String, privat
     }
 
     private companion object {
-        fun segments(path: String): List<String> = try {
-            path.split('/').filter { it.isNotEmpty() }.map { it.decodeURLPart() }
-        } catch (_: URLDecodeException) {
-            badRequest()
-        }
+        fun segments(path: String): List<String> =
+            path.split('/').filter { it.isNotEmpty() }.map { it.decodeURLPartOrNull() ?: badRequest() }
 
         fun resourcePath(segments: List<String>): ResourcePath = try {
             ResourcePath(segments)

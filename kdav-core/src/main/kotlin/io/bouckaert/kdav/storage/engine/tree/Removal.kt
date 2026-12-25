@@ -33,7 +33,7 @@ internal class Removal(
             if (permissions.isStuck(entry) || !permissions.canChange(path.parent)) {
                 throw StoreException(Reason.NotPermitted)
             }
-            locks.requireToken(locks.at(entry), files.pathOf(entry), lockTokens)
+            locks.requirePathToken(entry, files.pathOf(entry), lockTokens)
             if (entry.isDirectory) for (child in childrenOf(path)) findObstacles(child, device, lockTokens, failures)
         }
     }
@@ -60,7 +60,7 @@ internal class Removal(
         failures.collect(entry) {
             // Never empty a dataset that is mounted inside this one: its mount point cannot be removed.
             if (entry.device != device) throw StoreException(Reason.Forbidden)
-            locks.requireToken(locks.at(entry), files.pathOf(entry), lockTokens)
+            locks.requirePathToken(entry, files.pathOf(entry), lockTokens)
             // A failure does not stop the rest being deleted.
             val isEmpty = !entry.isDirectory ||
                 childrenOf(path).map { delete(it, device, lockTokens, failures) }.all { it }

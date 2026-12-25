@@ -29,7 +29,7 @@ internal class CollectionSync(
      * What has changed since [token], or without one, everything. Null if the token is for something else, or for a
      * snapshot that is gone.
      */
-    fun changes(token: String?, recurse: Boolean, limit: Int): SyncDifferences? {
+    fun changes(token: String?, recurse: Boolean, limit: Int): Differences? {
         if (token == null) return compare(null, presentState(), recurse, limit)
         val known = SyncToken.parse(token) ?: return null
         val snapshot = snapshotFor(known) ?: return null
@@ -45,7 +45,7 @@ internal class CollectionSync(
         recurse: Boolean,
         limit: Int,
         after: List<String>? = null,
-    ): SyncDifferences? {
+    ): Differences? {
         val all = if (old?.name?.time == new.name.time) emptySequence() else
             comparison.differences(old?.path(directory), new.path(directory), recurse, after)
         val found = all.take(if (limit == Int.MAX_VALUE) limit else limit + 1).toList()
@@ -54,9 +54,9 @@ internal class CollectionSync(
         val reported = found.take(limit)
         if (reported.size < found.size) {
             val progress = SyncToken.Progress(old?.name?.time, reported.last().path)
-            return SyncDifferences(reported, tokenFor(new, progress), isComplete = false)
+            return Differences(reported, tokenFor(new, progress), isComplete = false)
         }
-        return SyncDifferences(reported, tokenFor(new), isComplete = after == null || isUnchangedSince(new))
+        return Differences(reported, tokenFor(new), isComplete = after == null || isUnchangedSince(new))
     }
 
     /** A snapshot that has everything in the directory as it is now. */
@@ -86,4 +86,7 @@ internal class CollectionSync(
     } catch (_: FileSystemException) {
         null
     }
+
+    /** The [differences] from what a client knew. After applying them, it knows the state that [token] stands for. */
+    class Differences(val differences: List<Comparison.Difference>, val token: SyncToken, val isComplete: Boolean)
 }

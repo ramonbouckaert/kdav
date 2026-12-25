@@ -21,8 +21,6 @@ internal class RecordedLockTransfer(
     private val tree: FileTree,
     private val metadata: MetadataStore,
     private val records: LockRecords,
-    private val bindings: BindingRecords,
-    private val inheritedLocks: InheritedLocks,
     private val locks: ResourceLocks,
 ) : LockTransfer {
     override fun prepareMove(source: Entry, target: Path, collection: Entry, replaced: Entry?) {
@@ -45,9 +43,9 @@ internal class RecordedLockTransfer(
         for (file in shared) {
             val isSource = file === source
             val remaining = records.countingFor(file).filterNot { it.root.isWithin(from) } +
-                inheritedLocks.onOtherPathsOf(file, ignored = from)
+                locks.onOtherPathsOf(file, ignored = from)
             requireCompatible(remaining, if (isSource) inherited + atPath else inherited, files.pathOf(file))
-            if (inherited.isNotEmpty()) bindings.add(file, files.pathOf(file).moved(from, path))
+            if (inherited.isNotEmpty()) records.addPath(file, files.pathOf(file).moved(from, path))
         }
     }
 
@@ -65,8 +63,8 @@ internal class RecordedLockTransfer(
         val inherited = locks.passedOnBy(collection)
         val kept = replaced?.let { locks.at(it) }.orEmpty()
         requireCompatible(locks.on(source), inherited + kept, from)
-        if (locks.inheritedBy(source).isNotEmpty()) bindings.add(source, from)
-        if (inherited.isNotEmpty()) bindings.add(source, to)
+        if (locks.inheritedBy(source).isNotEmpty()) records.addPath(source, from)
+        if (inherited.isNotEmpty()) records.addPath(source, to)
         // Any old locks at the new path must not come back.
         val hasOldLocks = records.of(source).any { it.root == to }
         if (hasOldLocks || kept.isNotEmpty()) records.write(source.path, records.countingFor(source) + kept)

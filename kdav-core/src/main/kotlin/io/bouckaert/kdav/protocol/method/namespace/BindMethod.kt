@@ -26,7 +26,7 @@ internal object BindMethod : DavMethod {
     override suspend fun Exchange.answer() {
         rights.require(target, Privilege.Bind)
         val request = BindingRequest(call.receiveXml(), "bind")
-        requireCollection("bind-into-collection")
+        val collection = requireCollection("bind-into-collection")
         val source = source(request, "bind-source-exists")
         if (source.path.isFixed) forbidden("binding-allowed")
         val new = newMember(request)
@@ -35,14 +35,12 @@ internal object BindMethod : DavMethod {
             new.path to "locked-overwrite-allowed",
         )
         val overwrite = call.overwrite
-        val collection = store.find(target.path)
         val position = position(target)
         // What Linux can still refuse is a link to a file that the user neither owns nor may read and write.
         rights.expect(source.withoutTrailingSlash(), Privilege.WriteContent)
         val isNew = withBindingConditions(urls, "bind-source-exists", locks) {
             store.bind(source.path, new.path, call.lockTokens, position) { _, replaced ->
-                checkOverwrite(replaced, overwrite)
-                if (replaced != null) rights.require(target, collection, Privilege.Unbind)
+                checkOverwrite(collection, replaced, overwrite)
             }
         }
         respondBinding(new, isNew, isCollection = false)

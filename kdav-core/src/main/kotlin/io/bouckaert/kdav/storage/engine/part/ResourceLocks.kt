@@ -19,6 +19,9 @@ internal interface ResourceLocks {
     /** The locks that [entry] has because of the collections above it. */
     fun inheritedBy(entry: Entry): List<Lock>
 
+    /** The locks on the collections that [entry] is in by way of its other paths, except those within [ignored]. */
+    fun onOtherPathsOf(entry: Entry, ignored: ResourcePath): List<Lock>
+
     /** The locks that everything in [collection] has because of that. */
     fun passedOnBy(collection: Entry): List<Lock> = on(collection).filter { it.isInfinite }
 
@@ -27,4 +30,8 @@ internal interface ResourceLocks {
 
     /** Fails unless [tokens] include one for any of [locks], which cover [path], if there are any. */
     fun requireToken(locks: List<Lock>, path: ResourcePath, tokens: Set<String>)
+
+    /** Fails unless [tokens] include one for a lock that protects [path], where [entry] is, if there are any. */
+    fun requirePathToken(entry: Entry, path: ResourcePath, tokens: Set<String>) =
+        requireToken(at(entry), path, tokens)
 }

@@ -11,6 +11,7 @@ import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Session
+import io.bouckaert.kdav.storage.engine.operation.changeIfOwner
 import io.bouckaert.kdav.storage.engine.part.FileUpdates
 import io.bouckaert.kdav.storage.engine.part.HiddenPlaces
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
@@ -23,9 +24,9 @@ import io.bouckaert.kdav.storage.metadata.ReservedNames
 import io.bouckaert.kdav.storage.metadata.Schema
 import org.w3c.dom.Element
 import java.nio.channels.Channels
+import java.nio.channels.FileChannel
 import java.nio.channels.WritableByteChannel
 import java.nio.file.FileAlreadyExistsException
-import java.nio.file.FileSystemException
 import java.nio.file.Path
 import java.time.Instant
 import javax.xml.namespace.QName
@@ -177,12 +178,8 @@ internal class FileContentStore(
         metadata.write(current.path, Schema.redirect, null)
         record(upload, current.path)
         upload.file.openToRead().use { updates.replaceContent(it, current) }
-        try {
-            // The client's time counts, even if it makes the file older.
-            upload.modified?.let { updates.setModified(current.path, it) }
-        } catch (_: FileSystemException) {
-            // Only the file's owner may do this. The content is already written, so carry on.
-        }
+        // The client's time counts, even if it makes the file older.
+        upload.modified?.let { changeIfOwner { updates.setModified(current.path, it) } }
     }
 
     /** Records what the client said about the content with [file]. */
@@ -191,6 +188,29 @@ internal class FileContentStore(
         if (upload.properties.isNotEmpty()) {
             metadata.writeProperties(file, metadata.readAnyway(file).properties() + upload.properties)
         }
+    }
+
+    /** An upload, the metadata to record with it, the lock tokens submitted with it, and where it goes. */
+    private class Upload(
+        val file: UploadFile,
+        val contentType: String?,
+        val properties: Map<QName, Element>,
+        val lockTokens: Set<String>,
+        val position: Position?,
+        val modified: Instant?,
+    )
+
+    /**
+     * The hidden file that an upload goes to. One that [isElsewhere] is in the server's own temporary directory,
+     * because the user may change the file that it is for but not add anything to the directory that it is in.
+     */
+    private class UploadFile(val path: Path, val isElsewhere: Boolean, private val fileSystem: FileSystem) {
+        fun create(): FileChannel = asOwner { fileSystem.create(path, isPrivate = isElsewhere) }
+
+        fun openToRead(): FileChannel = asOwner { fileSystem.openToRead(path) }
+
+        private fun <T> asOwner(block: () -> T): T =
+            if (isElsewhere) fileSystem.asServer(block) else fileSystem.asUser(block)
     }
 
     private companion object {

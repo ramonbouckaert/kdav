@@ -14,7 +14,6 @@ import io.bouckaert.kdav.protocol.response.response
 import io.bouckaert.kdav.protocol.response.status
 import io.bouckaert.kdav.protocol.search.BasicSearchSchema
 import io.bouckaert.kdav.protocol.search.Search
-import io.bouckaert.kdav.protocol.search.SearchPlace
 import io.bouckaert.kdav.protocol.search.SearchRequest
 import io.bouckaert.kdav.protocol.search.parseSearch
 import io.bouckaert.kdav.protocol.search.searchPlaces
@@ -38,7 +37,7 @@ internal class SearchMethod(private val schema: BasicSearchSchema) : DavMethod {
         }
     }
 
-    private suspend fun Exchange.describe(places: List<SearchPlace>) = call.respondMultiStatus {
+    private suspend fun Exchange.describe(places: List<Search.Place>) = call.respondMultiStatus {
         for (place in places) response(place.resource.href) {
             status(HttpStatusCode.OK)
             element(dav("query-schema")) { schema.writeTo(this) }
@@ -46,7 +45,7 @@ internal class SearchMethod(private val schema: BasicSearchSchema) : DavMethod {
     }
 
     /** The [arbiter] is what was asked, which also says if this is not everything. */
-    private suspend fun Exchange.search(query: SearchRequest.Query, places: List<SearchPlace>, arbiter: Described) =
+    private suspend fun Exchange.search(query: SearchRequest.Query, places: List<Search.Place>, arbiter: Described) =
         respondAnswers { style ->
             val isComplete = Search(resources, query, places).run { found ->
                 response(found.href) {

@@ -47,7 +47,7 @@ internal class FileBindingStore(
             val replaced = rename.replaced
             check(describer.describe(rename.source), replaced?.let { describer.describe(it) })
             locks.requireToken(rename.parent, lockTokens)
-            replaced?.let { locks.requireToken(locks.at(it), to, lockTokens) }
+            replaced?.let { locks.requirePathToken(it, to, lockTokens) }
             if (replaced?.isSameFile(rename.source) == true) {
                 ordering.updating(replaced, position) {}
                 return@io false
@@ -75,7 +75,7 @@ internal class FileBindingStore(
         coordinator.change(listOf(entry, parent)) {
             val current = files.existing(entry.path)
             locks.requireToken(parent, lockTokens)
-            locks.requireToken(locks.at(current), path, lockTokens)
+            locks.requirePathToken(current, path, lockTokens)
             removal.requirePossible(current.path, parent, lockTokens)
             if (current.isDirectory) removal.deleteAtOnce(current.path)
             else transfer.unlinking(current) { fileSystem.delete(current.path) }
@@ -94,7 +94,7 @@ internal class FileBindingStore(
             val current = files.existing(entry.path)
             check(describer.describe(current))
             val parent = files.existing(entry.path.parent)
-            locks.requireToken(locks.at(current), path, lockTokens)
+            locks.requirePathToken(current, path, lockTokens)
             locks.requireToken(parent, lockTokens)
             removal.delete(current.path, parent.device, lockTokens, failures)
         }

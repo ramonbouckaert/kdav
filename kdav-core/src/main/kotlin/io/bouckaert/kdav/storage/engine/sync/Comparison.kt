@@ -92,6 +92,9 @@ internal class Comparison(
         null
     }
 
+    /** A difference between two versions of a collection. The [path] is relative to the collection. */
+    class Difference(val path: List<String>, val kind: Change.Kind, val isDirectory: Boolean)
+
     private companion object {
         /** The order that members are visited in. */
         fun compare(path: List<String>, other: List<String>): Int =

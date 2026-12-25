@@ -3,13 +3,13 @@ package io.bouckaert.kdav.storage.engine.content
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
+import io.bouckaert.kdav.storage.engine.operation.changeIfOwner
 import io.bouckaert.kdav.storage.engine.part.FileUpdates
 import io.bouckaert.kdav.storage.engine.part.HiddenPlaces
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.metadata.MetadataStore
 import java.nio.channels.FileChannel
-import java.nio.file.FileSystemException
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Instant
@@ -49,11 +49,7 @@ internal class InPlaceUpdates(
     override fun ensureNewer(path: Path, replaced: FileTime) {
         val previous = replaced.toInstant()
         if (files.existing(path).modified.toInstant() <= previous) {
-            try {
-                fileSystem.setModified(path, FileTime.from(previous.plusNanos(1000)))
-            } catch (_: FileSystemException) {
-                // Only the file's owner may do this. The content is already written, so carry on.
-            }
+            changeIfOwner { fileSystem.setModified(path, FileTime.from(previous.plusNanos(1000))) }
         }
     }
 

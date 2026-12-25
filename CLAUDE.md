@@ -31,7 +31,9 @@ cd kdav-web && npm install && npm run dev                           # work on th
 
 ### The packages of kdav-core
 
-Groups of packages know each other by interfaces, and each class, interface or object has a file of its own.
+Groups of packages know each other by interfaces, and each class, interface or object has a file of its own. The
+exception is one that only serves another: that is declared inside it, without `inner`, and is private if possible. If
+only top-level functions use it, it is private in their file.
 
 - The root package is the public API. `authentication` is behind it, and anything can use `xml` and `uri`.
 - `protocol` is HTTP and WebDAV. `protocol.method` has a `DavMethod` for each HTTP method, and most other packages have

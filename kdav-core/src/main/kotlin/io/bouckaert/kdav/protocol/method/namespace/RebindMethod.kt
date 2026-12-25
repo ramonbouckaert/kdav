@@ -27,7 +27,7 @@ internal object RebindMethod : DavMethod {
     override suspend fun Exchange.answer() {
         rights.require(target, Privilege.Bind)
         val request = BindingRequest(call.receiveXml(), "rebind")
-        requireCollection("rebind-into-collection")
+        val collection = requireCollection("rebind-into-collection")
         val source = source(request, "rebind-source-exists")
         if (source.path.isFixed) forbidden()
         if (target.path.isWithin(source.path)) forbidden("cycle-allowed")
@@ -40,12 +40,10 @@ internal object RebindMethod : DavMethod {
         )
         rights.require(source.parent, Privilege.Unbind)
         val overwrite = call.overwrite
-        val collection = store.find(target.path)
         val position = position(target)
         val result = withBindingConditions(urls, "rebind-source-exists", locks) {
             val result = store.move(source.path, new.path, call.lockTokens, position) { _, replaced ->
-                checkOverwrite(replaced, overwrite)
-                if (replaced != null) rights.require(target, collection, Privilege.Unbind)
+                checkOverwrite(collection, replaced, overwrite)
             }
             result.also { result.failures.firstOrNull()?.let { throw MemberException(it) } }
         }

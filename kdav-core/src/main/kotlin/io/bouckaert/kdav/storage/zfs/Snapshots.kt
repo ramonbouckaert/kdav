@@ -16,7 +16,7 @@ import java.time.Instant
 /** Makes, finds and removes ZFS snapshots. The names of those that this makes start with [prefix]. */
 internal class Snapshots(prefix: String = "kdav-sync-") : SnapshotStore {
     private val names = SnapshotNames(prefix)
-    private val trials = SnapshotTrials(::problemWith)
+    private val trials = Trials(::problemWith)
 
     override fun datasetOf(directory: Path): Dataset? =
         datasetAt(mountOf(directory, Mount.all()))?.takeIf { trials.isUsable(it) }
@@ -95,6 +95,33 @@ internal class Snapshots(prefix: String = "kdav-sync-") : SnapshotStore {
     }
 
     private val IOException.isBusy: Boolean get() = message.orEmpty().endsWith("dataset is busy")
+
+    /** Finds out whether this process can use snapshots of a dataset, because no command says what a user may do. */
+    private class Trials(
+        /** Tries it, and returns what the problem is, or null if there is none. */
+        private val attempt: (Dataset) -> String?,
+    ) {
+        private class Trial(val succeeded: Boolean, val time: Long)
+
+        /** By the name of the dataset. */
+        private val trials = HashMap<String, Trial>()
+
+        /** Finds out once. Failures are tried again after a while. */
+        fun isUsable(dataset: Dataset): Boolean = synchronized(trials) {
+            val previous = trials[dataset.name]
+            if (previous != null && (previous.succeeded || System.nanoTime() - previous.time < RETRY_AFTER.toNanos())) {
+                return previous.succeeded
+            }
+            val problem = attempt(dataset)
+            if (problem != null && previous == null) logger.warn("No sync on {}: {}", dataset.name, problem)
+            trials[dataset.name] = Trial(problem == null, System.nanoTime())
+            return problem == null
+        }
+
+        private companion object {
+            val RETRY_AFTER: Duration = Duration.ofMinutes(1)
+        }
+    }
 
     private companion object {
         /** How long a client can go without a sync before it has to start from the beginning. */

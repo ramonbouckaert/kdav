@@ -5,8 +5,7 @@ import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.url.Target
 import io.bouckaert.kdav.storage.Position
-import io.ktor.http.URLDecodeException
-import io.ktor.http.decodeURLPart
+import io.bouckaert.kdav.uri.decodeURLPartOrNull
 
 private const val POSITION = "Position"
 private val whitespace = Regex("[ \t]+")
@@ -30,8 +29,4 @@ private fun parsePosition(value: String): Position {
 }
 
 /** The name of the member that a [segment] of a URL stands for. */
-internal fun decodeSegment(segment: String): String = try {
-    segment.decodeURLPart()
-} catch (_: URLDecodeException) {
-    badRequest()
-}
+internal fun decodeSegment(segment: String): String = segment.decodeURLPartOrNull() ?: badRequest()

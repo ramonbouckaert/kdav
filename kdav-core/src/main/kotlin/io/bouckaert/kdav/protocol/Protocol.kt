@@ -40,11 +40,6 @@ import io.bouckaert.kdav.protocol.ordering.orderingType
 import io.bouckaert.kdav.protocol.property.LiveProperties
 import io.bouckaert.kdav.protocol.property.supportedLiveProperties
 import io.bouckaert.kdav.protocol.property.update.PropertyRules
-import io.bouckaert.kdav.protocol.property.update.rule.ContentLanguageRule
-import io.bouckaert.kdav.protocol.property.update.rule.DatatypeRule
-import io.bouckaert.kdav.protocol.property.update.rule.ExecutableRule
-import io.bouckaert.kdav.protocol.property.update.rule.FileTimeRule
-import io.bouckaert.kdav.protocol.property.update.rule.ProtectedPropertyRule
 import io.bouckaert.kdav.protocol.redirect.redirectProperties
 import io.bouckaert.kdav.protocol.report.ExpandPropertyReport
 import io.bouckaert.kdav.protocol.report.Reports
@@ -89,15 +84,7 @@ internal object Protocol {
             aclPropertiesOfPrincipals + principalCollections + resourceId,
     )
 
-    private val rules = PropertyRules(
-        listOf(
-            ProtectedPropertyRule(propertiesOfResources),
-            DatatypeRule,
-            FileTimeRule,
-            ExecutableRule,
-            ContentLanguageRule,
-        ),
-    )
+    private val rules = PropertyRules(propertiesOfResources)
 
     val methods = DavMethods(
         listOf(

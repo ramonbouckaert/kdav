@@ -1,7 +1,9 @@
 package io.bouckaert.kdav.storage.engine.lock
 
 import io.bouckaert.kdav.storage.Lock
+import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
+import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.metadata.Metadata
 import io.bouckaert.kdav.storage.metadata.MetadataStore
@@ -12,10 +14,11 @@ import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
 
-/** Reads and writes the locks that are recorded with files and directories. */
+/** Reads and writes what is recorded with files and directories for locks: these themselves, and paths of the files. */
 internal class LockRecords(
     private val files: ResourceFiles,
     private val metadata: MetadataStore,
+    private val coordinator: Coordinator,
     private val clock: InstantSource,
 ) {
     /**
@@ -37,6 +40,18 @@ internal class LockRecords(
     /** Stores [locks] with [file] in place of those that it has. */
     fun write(file: Path, locks: List<Lock>) =
         metadata.write(file, Schema.locks, locks.map { it.toRecord() }.ifEmpty { null })
+
+    /**
+     * Records that [file] is at [path], or is about to be. That lets a lock on a collection which [path] is in
+     * protect the file everywhere, so it has to be done for every file with several paths that is in one.
+     */
+    fun addPath(file: Entry, path: ResourcePath): Unit = coordinator.record {
+        val recorded = metadata.of(file)[Schema.bindings].orEmpty()
+        if (path in recorded) return
+        val all = recorded + path
+        val paths = if (Schema.bindings.hasRoomFor(all)) all else recorded.filter { files.leadsTo(it, file) } + path
+        metadata.write(file.path, Schema.bindings, paths)
+    }
 
     private fun RecordedLock.toLock(isRootCollection: Boolean, now: Instant): Lock {
         val remaining = Duration.between(now, expires)

@@ -6,7 +6,10 @@ import io.bouckaert.kdav.protocol.property.file.WINDOWS_LAST_MODIFIED
 import io.bouckaert.kdav.protocol.property.file.parseFileDate
 import io.bouckaert.kdav.protocol.property.file.parseUnixTime
 import io.bouckaert.kdav.protocol.property.file.propertiesOfFile
+import io.bouckaert.kdav.protocol.response.condition
+import io.bouckaert.kdav.protocol.response.status
 import io.bouckaert.kdav.storage.Resource
+import io.bouckaert.kdav.storage.StoreException
 import org.w3c.dom.Element
 import java.time.Instant
 import javax.xml.namespace.QName
@@ -48,3 +51,7 @@ internal val PropertyChange.isExecutable: Boolean?
 
 /** What these changes make of a file, or null if it stays as it is. */
 internal val List<PropertyChange>.isExecutable: Boolean? get() = mapNotNull { it.isExecutable }.lastOrNull()
+
+/** Says of all these changes that the store has refused them, because of this [failure]. */
+internal fun List<PropertyChange>.refusedFor(failure: StoreException): Map<QName, Refusal> =
+    associate { it.name to Refusal(failure.reason.status, failure.condition) }
