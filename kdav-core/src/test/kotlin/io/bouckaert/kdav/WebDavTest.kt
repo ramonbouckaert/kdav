@@ -7,10 +7,12 @@ import io.bouckaert.kdav.Privilege.WriteAcl
 import io.bouckaert.kdav.Privilege.WriteContent
 import io.bouckaert.kdav.Privilege.WriteProperties
 import io.bouckaert.kdav.storage.Position
+import io.bouckaert.kdav.storage.PutResult
 import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
+import io.bouckaert.kdav.storage.Upload
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -24,19 +26,15 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import org.w3c.dom.Element
 import java.nio.ByteBuffer
-import java.nio.channels.WritableByteChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
-import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.UUID
-import javax.xml.namespace.QName
 import kotlin.io.path.createDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
@@ -428,16 +426,16 @@ class WebDavTest {
         class ContestedStore(private val store: ResourceStore) : ResourceStore by store {
             override suspend fun put(
                 path: ResourcePath,
-                contentType: String?,
-                properties: Map<QName, Element>,
+                upload: Upload,
                 lockTokens: Set<String>,
                 position: Position?,
-                modified: Instant?,
                 check: (Resource?) -> Unit,
-                write: suspend (WritableByteChannel) -> Unit,
-            ) = store.put(path, contentType, properties, lockTokens, position, modified, check) {
-                write(it)
-                store.createRedirect(path, Redirect("/target", isPermanent = false))
+            ): PutResult {
+                val contested = Upload(upload.contentType, upload.properties, upload.modified) {
+                    upload.write(it)
+                    store.createRedirect(path, Redirect("/target", isPermanent = false))
+                }
+                return store.put(path, contested, lockTokens, position, check)
             }
         }
         webDavTest(wrap = { ContestedStore(it) }) {
@@ -677,19 +675,15 @@ class WebDavTest {
         /** Another client overwrites everything as soon as it is written. */
         class ContestedStore(private val store: ResourceStore) : ResourceStore by store {
             private suspend fun overwrite(path: ResourcePath) =
-                store.put(path, null, emptyMap(), check = {}) { it.write(ByteBuffer.wrap("theirs".toByteArray())) }
+                store.put(path, Upload { it.write(ByteBuffer.wrap("theirs".toByteArray())) }) {}
 
             override suspend fun put(
                 path: ResourcePath,
-                contentType: String?,
-                properties: Map<QName, Element>,
+                upload: Upload,
                 lockTokens: Set<String>,
                 position: Position?,
-                modified: Instant?,
                 check: (Resource?) -> Unit,
-                write: suspend (WritableByteChannel) -> Unit,
-            ) = store.put(path, contentType, properties, lockTokens, position, modified, check, write)
-                .also { overwrite(path) }
+            ) = store.put(path, upload, lockTokens, position, check).also { overwrite(path) }
 
             override suspend fun move(
                 from: ResourcePath,

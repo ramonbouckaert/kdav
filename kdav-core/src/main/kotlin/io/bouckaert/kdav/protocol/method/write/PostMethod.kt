@@ -3,7 +3,7 @@ package io.bouckaert.kdav.protocol.method.write
 import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.protocol.condition.checkPreconditions
 import io.bouckaert.kdav.protocol.condition.lockTokens
-import io.bouckaert.kdav.protocol.content.Upload
+import io.bouckaert.kdav.protocol.content.UploadRequest
 import io.bouckaert.kdav.protocol.content.memberNames
 import io.bouckaert.kdav.protocol.content.respondStored
 import io.bouckaert.kdav.protocol.exchange.Exchange
@@ -23,24 +23,21 @@ internal object PostMethod : DavMethod {
     override suspend fun Exchange.answer() {
         if (call.isFromAnotherSite) forbidden()
         rights.require(target, Privilege.Bind)
-        val upload = Upload(call)
+        val request = UploadRequest(call)
         val collection = find()
         requireSupported(collection)
         call.checkPreconditions(collection)
         val member = store.addMember(
             target.path,
             memberNames(call.request.headers["Slug"]),
-            upload.contentType,
-            upload.properties,
+            request.upload,
             call.lockTokens,
             position(target),
-            upload.modified,
-            { call.checkPreconditions(it) },
-        ) { upload.receive(it) }
+        ) { call.checkPreconditions(it) }
 
         val created = target.member(member.name)
         call.response.header(HttpHeaders.Location, urls.href(created.path, isCollection = false))
-        upload.confirmTime(member.resource)
+        request.confirmTime(member.resource)
         respondStored(created, member.resource, isNew = true, member.resource.etag)
     }
 }

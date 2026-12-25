@@ -6,6 +6,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.storage.engine.SharedParts
 import io.bouckaert.kdav.storage.engine.StorageEngine
 import io.bouckaert.kdav.storage.filesystem.FileSystem
@@ -59,11 +60,11 @@ class HiddenPlacesTest {
     private suspend fun reason(block: suspend () -> Unit) = assertFailsWith<StoreException> { block() }.reason
 
     private suspend fun put(name: String, during: suspend () -> Unit) =
-        store.put(path(name), null, emptyMap(), check = {}) {
+        store.put(path(name), Upload {
             it.write(ByteBuffer.wrap("x".toByteArray()))
             assertEquals(1, hidden().size)
             during()
-        }
+        }) {}
 
     @Test
     fun `an upload leaves nothing behind if the collection is moved`() = runBlocking {

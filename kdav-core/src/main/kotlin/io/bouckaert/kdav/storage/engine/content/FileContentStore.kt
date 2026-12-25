@@ -8,6 +8,7 @@ import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Session
@@ -22,14 +23,10 @@ import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.metadata.MetadataStore
 import io.bouckaert.kdav.storage.metadata.ReservedNames
 import io.bouckaert.kdav.storage.metadata.Schema
-import org.w3c.dom.Element
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
-import java.nio.channels.WritableByteChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Path
-import java.time.Instant
-import javax.xml.namespace.QName
 
 /** Collects what a client sends in a temporary file, and makes a resource of it when it is complete. */
 internal class FileContentStore(
@@ -46,13 +43,10 @@ internal class FileContentStore(
 ) : ContentStore {
     override suspend fun put(
         path: ResourcePath,
-        contentType: String?,
-        properties: Map<QName, Element>,
+        upload: Upload,
         lockTokens: Set<String>,
         position: Position?,
-        modified: Instant?,
         check: (Resource?) -> Unit,
-        write: suspend (WritableByteChannel) -> Unit,
     ): PutResult {
         val (target, isElsewhere) = session.io {
             val target = files.newMember(path)
@@ -62,21 +56,18 @@ internal class FileContentStore(
             ordering.requirePlace(target, position, lockTokens)
             target to (existing != null && !fileSystem.permissions.canChange(target.parent))
         }
-        return receive(if (isElsewhere) temporaryDirectory else target.parent, isElsewhere, write) { file ->
-            commit(Upload(file, contentType, properties, lockTokens, position, modified), target, check)
+        return receive(if (isElsewhere) temporaryDirectory else target.parent, isElsewhere, upload) { file ->
+            commit(Received(upload, file, lockTokens, position), target, check)
         }
     }
 
     override suspend fun addMember(
         collection: ResourcePath,
         names: Sequence<String>,
-        contentType: String?,
-        properties: Map<QName, Element>,
+        upload: Upload,
         lockTokens: Set<String>,
         position: Position?,
-        modified: Instant?,
         check: (Resource) -> Unit,
-        write: suspend (WritableByteChannel) -> Unit,
     ): Member {
         val directory = session.io {
             val directory = files.existing(collection)
@@ -86,59 +77,59 @@ internal class FileContentStore(
             ordering.requirePlace(directory.path.resolve(ReservedNames.temporary()), position, lockTokens)
             directory
         }
-        return receive(directory.path, isElsewhere = false, write) { file ->
-            val upload = Upload(file, contentType, properties, lockTokens, position, modified)
+        return receive(directory.path, isElsewhere = false, upload) { file ->
+            val received = Received(upload, file, lockTokens, position)
             names.firstNotNullOf { name ->
                 val target = files.placeOf(directory, (collection / name).name)
                 val isPossible = target != null && !fileSystem.exists(target)
-                val result = if (isPossible) create(upload, target) { check(describer.describe(it)) } else null
+                val result = if (isPossible) create(received, target) { check(describer.describe(it)) } else null
                 result?.let { Member(name, it.resource) }
             }
         }
     }
 
     /**
-     * Receives an upload in a hidden file in [directory], and runs [commit] with that when it is complete. [write] can
-     * move to another thread while it waits for the client, so it must not run with the user's file permissions. The
-     * file is already open by then.
+     * Receives an [upload] in a hidden file in [directory], and runs [commit] with that when it is complete. Writing it
+     * can move to another thread while it waits for the client, so that must not run with the user's file permissions.
+     * The file is already open by then.
      */
     private suspend fun <T> receive(
         directory: Path,
         isElsewhere: Boolean,
-        write: suspend (WritableByteChannel) -> Unit,
+        upload: Upload,
         commit: (UploadFile) -> T,
     ): T = session.receive {
         hidden.within(directory).use { place ->
             val file = UploadFile(place.path, isElsewhere, fileSystem)
             file.create().use { content ->
                 val buffered = Channels.newOutputStream(content).buffered(WRITE_SIZE)
-                write(Channels.newChannel(buffered))
+                upload.write(Channels.newChannel(buffered))
                 buffered.flush()
             }
             fileSystem.asUser { commit(file) }
         }
     }
 
-    private fun commit(upload: Upload, target: Path, check: (Resource?) -> Unit): PutResult {
+    private fun commit(received: Received, target: Path, check: (Resource?) -> Unit): PutResult {
         while (true) {
             val existing = fileSystem.entry(target)
-            if (existing == null && upload.file.isElsewhere) throw StoreException(Reason.NotPermitted)
+            if (existing == null && received.file.isElsewhere) throw StoreException(Reason.NotPermitted)
             val result =
-                if (existing == null) create(upload, target) { check(null) } else overwrite(upload, existing, check)
+                if (existing == null) create(received, target) { check(null) } else overwrite(received, existing, check)
             if (result != null) return result
         }
     }
 
     /** Returns null if something else has just taken the name. */
-    private fun create(upload: Upload, target: Path, check: (parent: Entry) -> Unit): PutResult? {
+    private fun create(received: Received, target: Path, check: (parent: Entry) -> Unit): PutResult? {
         val parent = files.existing(target.parent)
-        val file = upload.file.path
+        val file = received.file.path
         coordinator.change(parent) {
             check(parent)
-            locks.requireToken(parent, upload.lockTokens)
-            record(upload, file)
-            upload.modified?.let { updates.setModified(file, it) }
-            val isCreated = ordering.placing(parent, target, files.existing(file), upload.position, isDone = { it }) {
+            locks.requireToken(parent, received.lockTokens)
+            record(received, file)
+            received.upload.modified?.let { updates.setModified(file, it) }
+            val isCreated = ordering.placing(parent, target, files.existing(file), received.position, isDone = { it }) {
                 link(target, file)
             }
             return if (isCreated) PutResult(true, describer.describe(files.existing(target))) else null
@@ -155,49 +146,47 @@ internal class FileContentStore(
     }
 
     /** Returns null if [existing] has just been deleted or replaced. */
-    private fun overwrite(upload: Upload, existing: Entry, check: (Resource?) -> Unit): PutResult? {
+    private fun overwrite(received: Received, existing: Entry, check: (Resource?) -> Unit): PutResult? {
         if (existing.isDirectory) throw StoreException(Reason.IsCollection)
         // Before holding up other changes, because it can take a while.
-        upload.file.openToRead().use { updates.requireRoom(it, existing) }
-        val parent = if (upload.position == null) null else files.existing(existing.path.parent)
+        received.file.openToRead().use { updates.requireRoom(it, existing) }
+        val parent = if (received.position == null) null else files.existing(existing.path.parent)
         return coordinator.change(listOfNotNull(existing, parent)) {
             val current = fileSystem.entry(existing.path)
             if (current == null || !current.isSameFile(existing)) {
                 null
             } else {
                 check(describer.describe(current))
-                locks.requireToken(current, upload.lockTokens)
-                parent?.let { locks.requireToken(it, upload.lockTokens) }
-                ordering.updating(current, upload.position) { overwrite(upload, current) }
+                locks.requireToken(current, received.lockTokens)
+                parent?.let { locks.requireToken(it, received.lockTokens) }
+                ordering.updating(current, received.position) { overwrite(received, current) }
                 PutResult(false, describer.describe(files.existing(current.path)))
             }
         }
     }
 
-    private fun overwrite(upload: Upload, current: Entry) {
+    private fun overwrite(received: Received, current: Entry) {
         metadata.write(current.path, Schema.redirect, null)
-        record(upload, current.path)
-        upload.file.openToRead().use { updates.replaceContent(it, current) }
+        record(received, current.path)
+        received.file.openToRead().use { updates.replaceContent(it, current) }
         // The client's time counts, even if it makes the file older.
-        upload.modified?.let { changeIfOwner { updates.setModified(current.path, it) } }
+        received.upload.modified?.let { changeIfOwner { updates.setModified(current.path, it) } }
     }
 
     /** Records what the client said about the content with [file]. */
-    private fun record(upload: Upload, file: Path) {
-        upload.contentType?.let { metadata.write(file, Schema.contentType, it) }
-        if (upload.properties.isNotEmpty()) {
-            metadata.writeProperties(file, metadata.readAnyway(file).properties() + upload.properties)
+    private fun record(received: Received, file: Path) {
+        received.upload.contentType?.let { metadata.write(file, Schema.contentType, it) }
+        if (received.upload.properties.isNotEmpty()) {
+            metadata.writeProperties(file, metadata.readAnyway(file).properties() + received.upload.properties)
         }
     }
 
-    /** An upload, the metadata to record with it, the lock tokens submitted with it, and where it goes. */
-    private class Upload(
+    /** A complete [upload], the hidden [file] with its content, and the rest of what the request says. */
+    private class Received(
+        val upload: Upload,
         val file: UploadFile,
-        val contentType: String?,
-        val properties: Map<QName, Element>,
         val lockTokens: Set<String>,
         val position: Position?,
-        val modified: Instant?,
     )
 
     /**

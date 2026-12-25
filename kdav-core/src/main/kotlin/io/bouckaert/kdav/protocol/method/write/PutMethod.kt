@@ -4,7 +4,7 @@ import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.protocol.access.privilege.find
 import io.bouckaert.kdav.protocol.condition.checkPreconditions
 import io.bouckaert.kdav.protocol.condition.lockTokens
-import io.bouckaert.kdav.protocol.content.Upload
+import io.bouckaert.kdav.protocol.content.UploadRequest
 import io.bouckaert.kdav.protocol.content.respondStored
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.conflict
@@ -20,7 +20,7 @@ internal object PutMethod : DavMethod {
     override val name = HttpMethod.Put
 
     override suspend fun Exchange.answer() {
-        val upload = Upload(call)
+        val request = UploadRequest(call)
         val existing = store.find(target.path, urls)
         if (existing?.isCollection == true) methodNotAllowed(existing)
         if (target.hasTrailingSlash) conflict()
@@ -34,16 +34,8 @@ internal object PutMethod : DavMethod {
             call.checkPreconditions(resource)
         }
         check(existing)
-        val result = store.put(
-            target.path,
-            upload.contentType,
-            upload.properties,
-            call.lockTokens,
-            position(target.parent),
-            upload.modified,
-            check,
-        ) { upload.receive(it) }
-        upload.confirmTime(result.resource)
+        val result = store.put(target.path, request.upload, call.lockTokens, position(target.parent), check)
+        request.confirmTime(result.resource)
         respondStored(target, result.resource, result.created, result.resource.etag)
     }
 }

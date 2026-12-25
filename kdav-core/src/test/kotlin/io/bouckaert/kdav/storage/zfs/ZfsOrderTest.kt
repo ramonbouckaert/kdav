@@ -6,6 +6,7 @@ import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.Upload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -46,9 +47,7 @@ class ZfsOrderTest {
     }
 
     private suspend fun put(name: String, position: Position? = null) =
-        store.put(collection / name, null, emptyMap(), position = position, check = {}) {
-            it.write(ByteBuffer.wrap("x".toByteArray()))
-        }
+        store.put(collection / name, Upload { it.write(ByteBuffer.wrap("x".toByteArray())) }, position = position) {}
 
     private suspend fun names(path: String = "c") = store.members(path(path)).map { it.name }
 

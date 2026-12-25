@@ -11,10 +11,10 @@ import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.TransferResult
+import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.webDavTest
 import io.ktor.http.HttpStatusCode
 import org.w3c.dom.Element
-import java.nio.channels.WritableByteChannel
 import java.time.Instant
 import javax.xml.namespace.QName
 import kotlin.test.Test
@@ -41,25 +41,19 @@ private val conditions = mapOf(
 private class FullStore(private val store: ResourceStore, private val reason: Reason) : ResourceStore by store {
     override suspend fun put(
         path: ResourcePath,
-        contentType: String?,
-        properties: Map<QName, Element>,
+        upload: Upload,
         lockTokens: Set<String>,
         position: Position?,
-        modified: Instant?,
         check: (Resource?) -> Unit,
-        write: suspend (WritableByteChannel) -> Unit,
     ) = throw StoreException(reason)
 
     override suspend fun addMember(
         collection: ResourcePath,
         names: Sequence<String>,
-        contentType: String?,
-        properties: Map<QName, Element>,
+        upload: Upload,
         lockTokens: Set<String>,
         position: Position?,
-        modified: Instant?,
         check: (Resource) -> Unit,
-        write: suspend (WritableByteChannel) -> Unit,
     ) = throw StoreException(reason)
 
     override suspend fun updateProperties(

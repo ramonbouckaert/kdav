@@ -6,6 +6,7 @@ import io.bouckaert.kdav.snapshotPrefix
 import io.bouckaert.kdav.storage.PutResult
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
+import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.storage.engine.SharedParts
 import io.bouckaert.kdav.storage.engine.StorageEngine
 import io.bouckaert.kdav.storage.filesystem.Entry
@@ -82,7 +83,7 @@ class ReplacedFileTest {
     private fun overwrite(used: Path) {
         if (used != file || !isInUse.compareAndSet(false, true)) return
         upload = CoroutineScope(Dispatchers.IO).async {
-            store.put(path, null, emptyMap(), check = {}) { it.write(ByteBuffer.wrap("new".toByteArray())) }
+            store.put(path, Upload { it.write(ByteBuffer.wrap("new".toByteArray())) }) {}
         }
         isHeldOff = runBlocking { withTimeoutOrNull(1.seconds) { upload.join() } } == null
     }

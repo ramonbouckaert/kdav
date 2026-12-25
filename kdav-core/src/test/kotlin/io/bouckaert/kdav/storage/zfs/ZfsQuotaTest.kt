@@ -4,6 +4,7 @@ import io.bouckaert.kdav.createTestDirectory
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.testRoot
 import kotlinx.coroutines.runBlocking
 import java.nio.ByteBuffer
@@ -49,12 +50,12 @@ class ZfsQuotaTest {
     private fun data(sixteenths: Int, seed: Int) = Random(seed).nextBytes((limit * sixteenths / 16).toInt())
 
     private suspend fun put(name: String, content: ByteArray) =
-        store.put(ResourcePath(listOf(name)), null, emptyMap(), check = {}) { sink ->
+        store.put(ResourcePath(listOf(name)), Upload { sink ->
             // In small pieces, as they arrive from the network.
             for (start in content.indices step 4096) {
                 sink.write(ByteBuffer.wrap(content, start, minOf(4096, content.size - start)))
             }
-        }
+        }) {}
 
     private suspend fun assertExceeded(name: String, content: ByteArray) {
         val error = assertFailsWith<StoreException> { put(name, content) }

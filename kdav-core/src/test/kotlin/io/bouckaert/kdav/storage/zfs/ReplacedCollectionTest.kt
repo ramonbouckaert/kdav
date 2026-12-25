@@ -6,6 +6,7 @@ import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
+import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.storage.engine.SharedParts
 import io.bouckaert.kdav.storage.engine.StorageEngine
 import io.bouckaert.kdav.storage.filesystem.Entry
@@ -77,9 +78,7 @@ class ReplacedCollectionTest {
     }
 
     private suspend fun put(name: String, position: Position? = null) =
-        store.put(path(name), null, emptyMap(), position = position, check = {}) {
-            it.write(ByteBuffer.wrap("x".toByteArray()))
-        }
+        store.put(path(name), Upload { it.write(ByteBuffer.wrap("x".toByteArray())) }, position = position) {}
 
     private fun assertPlaceIsKept(add: suspend () -> Unit) = runBlocking {
         for (name in listOf("c", "d")) {

@@ -10,6 +10,7 @@ import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.xml.CONTENT_LANGUAGE
 import io.bouckaert.kdav.xml.davElement
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +56,7 @@ class ZfsStoreTest {
     }
 
     private suspend fun put(text: String, check: (Resource?) -> Unit = {}) =
-        store.put(file, null, emptyMap(), check = check) { it.write(ByteBuffer.wrap(text.toByteArray())) }
+        store.put(file, Upload { it.write(ByteBuffer.wrap(text.toByteArray())) }, check = check)
 
     @Test
     fun `a root that is not on ZFS is refused`() {
@@ -77,10 +78,10 @@ class ZfsStoreTest {
     fun `a failed upload changes nothing and leaves nothing behind`() = runBlocking<Unit> {
         put("one")
         assertFailsWith<IllegalStateException> {
-            store.put(file, null, emptyMap(), check = {}) {
+            store.put(file, Upload {
                 it.write(ByteBuffer.wrap("tw".toByteArray()))
                 error("connection lost")
-            }
+            }) {}
         }
         assertEquals("one", directory.resolve("a").readText())
         assertEquals(listOf("a"), directory.listDirectoryEntries().map { it.name })
@@ -228,7 +229,7 @@ class ZfsStoreTest {
                     val (from, to) = if (i % 2 == 0) "c" to "d" else "d" to "c"
                     if (i % 3 == 0) {
                         val content = ByteBuffer.wrap("e".repeat(50_000).toByteArray())
-                        store.put(path("$to/${names[i % 8]}"), null, emptyMap(), check = {}) { it.write(content) }
+                        store.put(path("$to/${names[i % 8]}"), Upload { it.write(content) }) {}
                     } else {
                         assertEquals(emptyList(), store.copy(path(from), path(to), true) { _, _ -> }.failures)
                     }
@@ -449,7 +450,7 @@ class ZfsStoreTest {
         put("one")
         val tooBig = property("p", "x".repeat(40_000))
         assertFailsWith<StoreException> {
-            store.put(file, null, tooBig, check = {}) { it.write(ByteBuffer.wrap("two".toByteArray())) }
+            store.put(file, Upload(properties = tooBig) { it.write(ByteBuffer.wrap("two".toByteArray())) }) {}
         }
         assertEquals("one", directory.resolve("a").readText())
     }
@@ -597,10 +598,10 @@ class ZfsStoreTest {
         for (name in listOf("a", "new")) {
             if (name == "a") put("one")
             assertFailsWith<LockedException> {
-                store.put(path(name), null, emptyMap(), check = {}) {
+                store.put(path(name), Upload {
                     it.write(ByteBuffer.wrap("two".toByteArray()))
                     lock(path(name))
-                }
+                }) {}
             }
             assertEquals(if (name == "a") "one" else "", directory.resolve(name).readText())
         }
@@ -700,7 +701,7 @@ class ZfsStoreTest {
             // Java reports these as one or the other, depending on the operation.
             for (error in listOf(IOException(message), FileSystemException("a", null, message))) {
                 val thrown = assertFailsWith<StoreException> {
-                    store.put(file, null, emptyMap(), check = {}) { throw error }
+                    store.put(file, Upload { throw error }) {}
                 }
                 assertEquals(reason, thrown.reason)
             }
