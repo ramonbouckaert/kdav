@@ -45,8 +45,7 @@ internal class FileCollectionStore(
     ): Unit = session.io {
         if (path.isRoot) throw StoreException(Reason.AlreadyExists)
         val target = files.newMember(path)
-        val parent = files.existing(target.parent)
-        coordinator.change(parent) {
+        coordinator.change(path.parent) { parent ->
             locks.requireToken(parent, lockTokens)
             val isPlain = properties.isEmpty() && orderingType == null && position == null
             if (isPlain && !ordering.isOrdered(parent)) {

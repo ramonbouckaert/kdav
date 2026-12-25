@@ -44,8 +44,7 @@ internal class FileRedirectStore(
         position: Position?,
     ): Unit = session.io {
         val target = files.newMember(path)
-        val parent = files.existing(target.parent)
-        coordinator.change(parent) {
+        coordinator.change(path.parent) { parent ->
             locks.requireToken(parent, lockTokens)
             creator.createFile(target, parent, position) { metadata.write(it, Schema.redirect, redirect) }
         }
