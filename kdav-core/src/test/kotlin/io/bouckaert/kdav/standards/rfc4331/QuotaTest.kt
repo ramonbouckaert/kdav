@@ -3,6 +3,7 @@ package io.bouckaert.kdav.standards.rfc4331
 import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.davName
 import io.bouckaert.kdav.storage.LockRequest
+import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
@@ -35,6 +36,7 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         contentType: String?,
         properties: Map<QName, Element>,
         lockTokens: Set<String>,
+        position: Position?,
         check: (Resource?) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ) = throw StoreException(reason)
@@ -45,6 +47,7 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         contentType: String?,
         properties: Map<QName, Element>,
         lockTokens: Set<String>,
+        position: Position?,
         check: (Resource) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ) = throw StoreException(reason)
@@ -59,6 +62,8 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         path: ResourcePath,
         properties: Map<QName, Element>,
         lockTokens: Set<String>,
+        orderingType: String?,
+        position: Position?,
     ) = throw StoreException(reason)
 
     /** Reports that a member did not fit. */
@@ -67,6 +72,7 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         to: ResourcePath,
         recurse: Boolean,
         lockTokens: Set<String>,
+        position: Position?,
         check: (source: Resource, destination: Resource?) -> Unit,
     ) = TransferResult(true, listOf(ResourceFailure(to / "member", false, StoreException(reason))))
 
@@ -74,6 +80,7 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         from: ResourcePath,
         to: ResourcePath,
         lockTokens: Set<String>,
+        position: Position?,
         check: (source: Resource, destination: Resource?) -> Unit,
     ) = throw StoreException(reason)
 
@@ -81,6 +88,7 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         path: ResourcePath,
         request: LockRequest,
         lockTokens: Set<String>,
+        position: Position?,
         check: (Resource?) -> Unit,
     ) = throw StoreException(reason)
 }

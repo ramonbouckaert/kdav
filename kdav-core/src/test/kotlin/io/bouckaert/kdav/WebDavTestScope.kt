@@ -158,6 +158,31 @@ class WebDavTestScope(val client: HttpClient, val directory: Path) {
         assertEquals(HttpStatusCode.Created, response.status, "MKREDIRECTREF $path to $target")
     }
 
+    /** Creates a collection that is ordered, with empty files as its members. */
+    suspend fun orderedCollection(path: String, vararg members: String, type: String = "DAV:custom") {
+        assertEquals(201, status("MKCOL", path, "Ordering-Type" to type))
+        for (member in members) assertEquals(201, status("PUT", "$path/$member", body = ""))
+    }
+
+    /** The URLs of a collection's members, in the order that PROPFIND returns them, relative to the collection. */
+    suspend fun members(path: String): List<String> {
+        val hrefs = propfind(path, "1").hrefs
+        return hrefs.drop(1).map { it.removePrefix(hrefs.first()) }
+    }
+
+    /** The URI in the property, which must be defined. */
+    suspend fun orderingType(path: String): String {
+        val result = propfind(path, body = "<propfind xmlns='DAV:'><prop><ordering-type/></prop></propfind>")
+        val property = result.properties(result.hrefs.single()).getValue(dav("ordering-type"))
+        return property.childElements.single().also { assertEquals(dav("href"), it.qName) }.textContent
+    }
+
+    /** An ORDERPATCH whose body has this [content], in the `DAV:` namespace. */
+    suspend fun orderpatch(path: String, content: String, vararg headers: Pair<String, String>): HttpResponse =
+        send("ORDERPATCH", path, "<orderpatch xmlns='DAV:'>$content</orderpatch>") {
+            headers.forEach { (name, value) -> this.headers[name] = value }
+        }
+
     suspend fun resourceId(path: String): String {
         val result = propfind(path, body = "<propfind xmlns='DAV:'><prop><resource-id/></prop></propfind>")
         val property = result.properties(result.hrefs.single()).getValue(dav("resource-id"))
@@ -179,6 +204,14 @@ class WebDavTestScope(val client: HttpClient, val directory: Path) {
 fun lockInfo(scope: String = "exclusive", owner: String = ""): String =
     "<D:lockinfo xmlns:D='DAV:'><D:lockscope><D:$scope/></D:lockscope>" +
         "<D:locktype><D:write/></D:locktype>$owner</D:lockinfo>"
+
+/** An instruction in an ORDERPATCH. The [position] is XML, like `<first/>`. */
+fun place(segment: String, position: String): String =
+    "<order-member><segment>$segment</segment><position>$position</position></order-member>"
+
+fun before(segment: String): String = "<before><segment>$segment</segment></before>"
+
+fun after(segment: String): String = "<after><segment>$segment</segment></after>"
 
 class ActiveLock(element: Element) {
     init {

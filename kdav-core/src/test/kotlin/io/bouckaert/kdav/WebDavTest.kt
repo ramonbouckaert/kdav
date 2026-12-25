@@ -5,6 +5,7 @@ import io.bouckaert.kdav.Privilege.Read
 import io.bouckaert.kdav.Privilege.Unbind
 import io.bouckaert.kdav.Privilege.WriteContent
 import io.bouckaert.kdav.Privilege.WriteProperties
+import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
@@ -41,7 +42,8 @@ class WebDavTest {
     fun `OPTIONS advertises only what works on the resource`() = webDavTest {
         send("PUT", "/a", "x")
         val expected = mapOf(
-            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, POST, BIND, UNBIND, REBIND",
+            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, POST, BIND, UNBIND, REBIND, " +
+                "ORDERPATCH",
             "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, GET, HEAD, PUT",
             "/missing" to "OPTIONS, PUT, MKCOL, LOCK, MKREDIRECTREF",
             "/ref" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, UPDATEREDIRECTREF",
@@ -236,6 +238,28 @@ class WebDavTest {
     }
 
     @Test
+    fun `an order that is too big is reported for what could not be changed`() = webDavTest {
+        orderedCollection("/c", "a", "b")
+        val type = "<ordering-type><href>urn:${"x".repeat(20_000)}</href></ordering-type>"
+        val result = multiStatus(orderpatch("/c", type + place("b", "<first/>")))
+        assertEquals(listOf("/c/"), result.hrefs)
+        assertEquals("HTTP/1.1 507 Insufficient Storage", result.status("/c/"))
+        assertEquals(507, status("MKCOL", "/d", "Ordering-Type" to "urn:" + "x".repeat(7_000).repeat(3)))
+        assertFalse(isMapped("/d"))
+        assertEquals(listOf("a", "b"), members("/c"))
+    }
+
+    @Test
+    fun `a position needs permission to change the collection`() {
+        webDavTest(user = { User("alice", denied = setOf(Bind)) }) {
+            directory.resolve("a").writeText("x")
+            Files.setAttribute(directory, "user:kdav.order", ByteBuffer.wrap("DAV:custom\na".toByteArray()))
+            assertEquals(204, status("PUT", "/a", body = "x"))
+            assertEquals(403, status("PUT", "/a", "Position" to "first", body = "x"))
+        }
+    }
+
+    @Test
     fun `HEAD describes a mount document`() = webDavTest {
         val (get, head) = listOf("GET", "HEAD").map { send(it, "/?action=davmount") }
         assertEquals("", head.bodyAsText())
@@ -328,9 +352,10 @@ class WebDavTest {
                 contentType: String?,
                 properties: Map<QName, Element>,
                 lockTokens: Set<String>,
+                position: Position?,
                 check: (Resource?) -> Unit,
                 write: suspend (WritableByteChannel) -> Unit,
-            ) = store.put(path, contentType, properties, lockTokens, check) {
+            ) = store.put(path, contentType, properties, lockTokens, position, check) {
                 write(it)
                 store.createRedirect(path, Redirect("/target", isPermanent = false))
             }
@@ -494,6 +519,10 @@ class WebDavTest {
             "BIND over a file" to (setOf(Bind, Unbind) to { changeBinding("BIND", "/", "b", "/a").status.value }),
             "REBIND" to (setOf(Bind, Unbind) to { changeBinding("REBIND", "/", "new", "/a").status.value }),
             "UNBIND" to (setOf(Unbind) to { changeBinding("UNBIND", "/", "a").status.value }),
+            "ORDERPATCH" to (setOf(WriteProperties) to { orderpatch("/", place("a", "<last/>")).status.value }),
+            "PUT over a file at a position" to (setOf(WriteContent, Bind) to {
+                status("PUT", "/a", "Position" to "last", body = "new")
+            }),
             "any method on a reference" to (setOf(Read) to { status("DELETE", "/ref") }),
             "MKREDIRECTREF" to (setOf(Bind) to { changeRedirect("MKREDIRECTREF", "/new", "/a").status.value }),
             "UPDATEREDIRECTREF" to (setOf(WriteProperties) to {
@@ -568,16 +597,18 @@ class WebDavTest {
                 contentType: String?,
                 properties: Map<QName, Element>,
                 lockTokens: Set<String>,
+                position: Position?,
                 check: (Resource?) -> Unit,
                 write: suspend (WritableByteChannel) -> Unit,
-            ) = store.put(path, contentType, properties, lockTokens, check, write).also { overwrite(path) }
+            ) = store.put(path, contentType, properties, lockTokens, position, check, write).also { overwrite(path) }
 
             override suspend fun move(
                 from: ResourcePath,
                 to: ResourcePath,
                 lockTokens: Set<String>,
+                position: Position?,
                 check: (source: Resource, destination: Resource?) -> Unit,
-            ) = store.move(from, to, lockTokens, check).also { overwrite(to) }
+            ) = store.move(from, to, lockTokens, position, check).also { overwrite(to) }
         }
         webDavTest(wrap = { ContestedStore(it) }) {
             val prefer = "Prefer" to "return=representation"

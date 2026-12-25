@@ -9,6 +9,9 @@ internal class UriReference private constructor(
 ) {
     override fun toString(): String = text
 
+    /** Whether this is a URI and not relative to one. */
+    val isAbsolute: Boolean get() = scheme != null
+
     /** The URI that this means at [base], which must be the URL of a path on a server (RFC 3986 section 5.2.2). */
     fun resolve(base: UriReference): String {
         val server = "${base.scheme}://${base.authority}"

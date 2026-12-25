@@ -5,6 +5,7 @@ import io.bouckaert.kdav.storage.FoundRedirect
 import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.MemberException
+import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourceFailure
@@ -52,15 +53,22 @@ private val UNBIND = HttpMethod("UNBIND")
 private val REBIND = HttpMethod("REBIND")
 private val MKREDIRECTREF = HttpMethod("MKREDIRECTREF")
 private val UPDATEREDIRECTREF = HttpMethod("UPDATEREDIRECTREF")
+private val ORDERPATCH = HttpMethod("ORDERPATCH")
 private val xmlContentType = ContentType.Application.Xml.withCharset(Charsets.UTF_8)
 private val commonMethods =
     listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK)
+
+/** The methods that work on a principal. */
+internal val principalMethods = listOf(HttpMethod.Options, PROPFIND)
 
 /** RFC 5842 section 8.1 wants this from everything on the server. */
 private const val BINDINGS = "bind"
 
 /** RFC 4918 section 18, RFC 5689 section 3.1 and RFC 4437 section 16. */
 private const val COMPLIANCE_CLASSES = "1, 2, 3, extended-mkcol, $BINDINGS, redirectrefs"
+
+/** RFC 3648 section 10 allows this only for collections, and where there could be one. */
+private const val ORDERED_COLLECTIONS = "ordered-collections"
 private const val NOT_IN_SCOPE = "lock-token-matches-request-uri"
 private val readMethods = setOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, PROPFIND)
 private val codedUrl = Regex("<([^<>\\s]+)>")
@@ -180,8 +188,13 @@ internal class WebDavHandler(
 
     private suspend fun options(call: ApplicationCall, target: Target) {
         require(Privilege.Read)
-        call.response.header(HttpHeaders.DAV, COMPLIANCE_CLASSES)
-        call.allow(store.find(target.path))
+        val resource = store.find(target.path)
+        val canBeOrdered = resource == null || resource.isCollection
+        call.response.header(
+            HttpHeaders.DAV,
+            if (canBeOrdered) "$COMPLIANCE_CLASSES, $ORDERED_COLLECTIONS" else COMPLIANCE_CLASSES,
+        )
+        call.allow(resource)
         call.respond(HttpStatusCode.OK)
     }
 
@@ -195,7 +208,7 @@ internal class WebDavHandler(
         val principal = user?.find(target.path)
         if (principal == null || target.hasTrailingSlash) throw DavException(HttpStatusCode.NotFound)
         if (call.request.httpMethod != PROPFIND) {
-            call.response.header(HttpHeaders.Allow, "${HttpMethod.Options.value}, ${PROPFIND.value}")
+            call.response.header(HttpHeaders.Allow, principalMethods.joinToString { it.value })
             val isOptions = call.request.httpMethod == HttpMethod.Options
             if (isOptions) call.response.header(HttpHeaders.DAV, BINDINGS)
             return call.respond(if (isOptions) HttpStatusCode.OK else HttpStatusCode.MethodNotAllowed)
@@ -272,6 +285,13 @@ internal class WebDavHandler(
         return true
     }
 
+    /** Where the request asks for a member to be put in its collection, if it does (RFC 3648 section 6.1). */
+    private fun position(call: ApplicationCall): Position? {
+        val value = call.request.headers[POSITION] ?: return null
+        require(Privilege.Bind)
+        return parsePosition(value)
+    }
+
     private suspend fun put(call: ApplicationCall, target: Target) {
         val metadata = call.uploadMetadata()
         val existing = store.find(target.path)
@@ -290,6 +310,7 @@ internal class WebDavHandler(
             metadata.contentType,
             metadata.properties,
             call.lockTokens,
+            position(call),
             check,
         ) { call.receiveUpload(it) }
         val status = if (result.created) HttpStatusCode.Created else HttpStatusCode.OK
@@ -312,6 +333,7 @@ internal class WebDavHandler(
             metadata.contentType,
             metadata.properties,
             call.lockTokens,
+            position(call),
             { call.checkPreconditions(it) },
         ) { call.receiveUpload(it) }
 
@@ -339,8 +361,9 @@ internal class WebDavHandler(
             "0" -> false
             else -> if (find(target).isCollection) throw DavException(HttpStatusCode.BadRequest) else true
         }
+        val position = position(call)
         transfer(call, target) { destination, check ->
-            store.copy(target.path, destination, recurse, call.lockTokens) { source, replaced ->
+            store.copy(target.path, destination, recurse, call.lockTokens, position) { source, replaced ->
                 if (replaced != null) require(Privilege.WriteContent, Privilege.WriteProperties)
                 // Members of a collection are replaced one by one.
                 if (replaced?.isCollection != false || source.isCollection) require(Privilege.Bind)
@@ -356,7 +379,10 @@ internal class WebDavHandler(
         if (depth != null && !depth.equals("infinity", ignoreCase = true) && find(target).isCollection) {
             throw DavException(HttpStatusCode.BadRequest)
         }
-        transfer(call, target) { destination, check -> store.move(target.path, destination, call.lockTokens, check) }
+        val position = position(call)
+        transfer(call, target) { destination, check ->
+            store.move(target.path, destination, call.lockTokens, position, check)
+        }
     }
 
     private suspend fun transfer(
@@ -399,7 +425,7 @@ internal class WebDavHandler(
         )
         val overwrite = call.overwrite
         val isNew = withBindingConditions(target, "bind-source-exists", locks) {
-            store.bind(source.path, new.path, call.lockTokens) { _, replaced ->
+            store.bind(source.path, new.path, call.lockTokens, position(call)) { _, replaced ->
                 checkOverwrite(replaced, overwrite)
                 if (replaced != null) require(Privilege.Unbind)
             }
@@ -424,8 +450,10 @@ internal class WebDavHandler(
         )
         val overwrite = call.overwrite
         val result = withBindingConditions(target, "rebind-source-exists", locks) {
-            store.move(source.path, new.path, call.lockTokens) { _, replaced -> checkOverwrite(replaced, overwrite) }
-                .also { result -> result.failures.firstOrNull()?.let { throw MemberException(it) } }
+            val result = store.move(source.path, new.path, call.lockTokens, position(call)) { _, replaced ->
+                checkOverwrite(replaced, overwrite)
+            }
+            result.also { result.failures.firstOrNull()?.let { throw MemberException(it) } }
         }
         call.respondBinding(new, result.created, result.resource?.isCollection == true)
     }
@@ -499,7 +527,8 @@ internal class WebDavHandler(
         changes: List<PropertyChange>,
     ): Map<QName, Refusal> = try {
         val properties = emptyMap<QName, Element>().after(changes) - RESOURCE_TYPE
-        store.createCollection(target.path, properties, call.lockTokens)
+        val orderingType = call.request.headers[ORDERING_TYPE_HEADER]?.let { parseOrderingType(it.trim()) }
+        store.createCollection(target.path, properties, call.lockTokens, orderingType, position(call))
         emptyMap()
     } catch (e: StoreException) {
         if (changes.isEmpty() || e.reason.status != HttpStatusCode.InsufficientStorage) throw e
@@ -517,7 +546,7 @@ internal class WebDavHandler(
         withRedirectConditions(target) {
             if (store.find(target.path) != null) throw StoreException(Reason.AlreadyExists)
             call.checkPreconditions(null)
-            store.createRedirect(target.path, redirect, call.lockTokens)
+            store.createRedirect(target.path, redirect, call.lockTokens, position(call))
         }
         call.respond(HttpStatusCode.Created)
     }
@@ -604,6 +633,21 @@ internal class WebDavHandler(
         changes.associate { it.name to Refusal(e.reason.status, e.condition) }
     }
 
+    /** Changes the order of a collection's members (RFC 3648 section 7). */
+    private suspend fun orderpatch(call: ApplicationCall, target: Target) {
+        require(Privilege.WriteProperties)
+        val request = OrderRequest(call.receiveXml())
+        val collection = find(target)
+        if (!collection.isCollection) return call.methodNotAllowed(collection)
+        call.checkPreconditions(collection)
+        val failures = store.reorder(target.path, request.placements, call.lockTokens) { current ->
+            call.checkPreconditions(current)
+            request.orderingType(current.orderingType)
+        }
+        if (failures.isEmpty()) return call.respond(HttpStatusCode.OK)
+        call.respondMultiStatus { for (failure in failures) failure(target, failure) }
+    }
+
     private suspend fun lock(call: ApplicationCall, target: Target) {
         val body = call.receiveXml()
         val timeout = parseTimeout(call.request.headers[HttpHeaders.Timeout])
@@ -620,7 +664,7 @@ internal class WebDavHandler(
             throw DavException(HttpStatusCode.Conflict)
         }
         val result = try {
-            store.lock(target.path, request, call.lockTokens) {
+            store.lock(target.path, request, call.lockTokens, position(call)) {
                 require(if (it == null) Privilege.Bind else Privilege.WriteContent)
                 call.checkPreconditions(it)
             }
@@ -698,6 +742,7 @@ internal class WebDavHandler(
             REBIND to WebDavHandler::rebind,
             MKREDIRECTREF to WebDavHandler::createRedirect,
             UPDATEREDIRECTREF to WebDavHandler::updateRedirect,
+            ORDERPATCH to WebDavHandler::orderpatch,
         )
     }
 }
@@ -724,6 +769,8 @@ internal val StoreException.condition: String?
         this is MemberException -> member.cause.condition
         reason == Reason.QuotaExceeded -> "quota-not-exceeded"
         reason == Reason.DiskFull -> "sufficient-disk-space"
+        reason == Reason.NotOrdered -> "collection-must-be-ordered"
+        reason == Reason.PositionNotFound -> "segment-must-identify-member"
         else -> null
     }
 
@@ -817,24 +864,26 @@ private fun ApplicationCall.propfindDepth(): Int = when (request.headers[HttpHea
 private val Reason.status: HttpStatusCode
     get() = when (this) {
         Reason.NotFound -> HttpStatusCode.NotFound
-        Reason.ParentNotFound -> HttpStatusCode.Conflict
+        Reason.ParentNotFound, Reason.NotOrdered -> HttpStatusCode.Conflict
         Reason.AlreadyExists, Reason.IsCollection -> HttpStatusCode.MethodNotAllowed
-        Reason.Forbidden, Reason.NameNotAllowed -> HttpStatusCode.Forbidden
+        Reason.Forbidden, Reason.NameNotAllowed, Reason.PositionNotFound -> HttpStatusCode.Forbidden
         Reason.NameTooLong -> HttpStatusCode.RequestURITooLong
         Reason.QuotaExceeded, Reason.DiskFull, Reason.InsufficientStorage -> HttpStatusCode.InsufficientStorage
         Reason.DifferentDataset -> HttpStatusCode.BadGateway
         Reason.Locked -> HttpStatusCode.Locked
     }
 
-private fun ApplicationCall.allow(resource: Resource?) {
-    val methods = when {
-        resource == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL, LOCK, MKREDIRECTREF)
-        resource.redirect != null -> commonMethods + UPDATEREDIRECTREF
-        resource.isCollection -> commonMethods + listOf(HttpMethod.Post, BIND, UNBIND, REBIND)
+/** The methods that work on this, or on a URL that has nothing if this is null. */
+internal val Resource?.methods: List<HttpMethod>
+    get() = when {
+        this == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL, LOCK, MKREDIRECTREF)
+        redirect != null -> commonMethods + UPDATEREDIRECTREF
+        isCollection -> commonMethods + listOf(HttpMethod.Post, BIND, UNBIND, REBIND, ORDERPATCH)
         else -> commonMethods + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put)
     }
-    response.header(HttpHeaders.Allow, methods.joinToString { it.value })
-}
+
+private fun ApplicationCall.allow(resource: Resource?) =
+    response.header(HttpHeaders.Allow, resource.methods.joinToString { it.value })
 
 private suspend fun ApplicationCall.methodNotAllowed(resource: Resource) {
     allow(resource)

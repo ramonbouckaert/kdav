@@ -35,6 +35,8 @@ public class Resource(
     public val contentType: String?,
     /** Null unless this is a redirect reference, which has no content. */
     public val redirect: Redirect?,
+    /** A URI for what decides the order of a collection's members, or null if they are in no particular order. */
+    public val orderingType: String?,
     /** Every lock that covers this resource, wherever it was taken out. */
     public val locks: List<Lock>,
     properties: Lazy<Map<QName, Element>>,
@@ -104,6 +106,12 @@ public open class StoreException(public val reason: Reason, cause: Throwable? = 
 
         /** The resource cannot be moved, because the destination is on another dataset. */
         DifferentDataset,
+
+        /** A position was given for a member of a collection that is not ordered. */
+        NotOrdered,
+
+        /** A position was given that is relative to something that is not another member of the collection. */
+        PositionNotFound,
     }
 }
 
@@ -131,6 +139,9 @@ public const val RESERVED_PREFIX: String = ".kdav-"
  *
  * `lockTokens` are the lock tokens submitted with a request. A change to anything locked fails with
  * [LockedException] unless they include a token for it.
+ *
+ * `position` is where a member goes in a collection that is ordered. Without it, a new member goes last, and one that
+ * replaces another or is renamed keeps the place.
  */
 public interface ResourceStore {
     /**
@@ -144,6 +155,7 @@ public interface ResourceStore {
     /** The first redirect on the way to [path], which can be at [path] itself. Null if there is none. */
     public suspend fun findRedirect(path: ResourcePath): FoundRedirect?
 
+    /** The members of a collection, in order if it is ordered. */
     public suspend fun members(path: ResourcePath): List<Member>
 
     public suspend fun open(path: ResourcePath): Content
@@ -157,6 +169,7 @@ public interface ResourceStore {
         contentType: String?,
         properties: Map<QName, Element>,
         lockTokens: Set<String> = emptySet(),
+        position: Position? = null,
         check: (Resource?) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ): PutResult
@@ -171,6 +184,7 @@ public interface ResourceStore {
         contentType: String?,
         properties: Map<QName, Element>,
         lockTokens: Set<String> = emptySet(),
+        position: Position? = null,
         check: (Resource) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ): Member
@@ -185,18 +199,34 @@ public interface ResourceStore {
         update: (Resource) -> Map<QName, Element>,
     )
 
-    /** Creates a collection with all of its [properties], or not at all. */
+    /** Creates a collection with all of its [properties], or not at all. With an [orderingType] it is ordered. */
     public suspend fun createCollection(
         path: ResourcePath,
         properties: Map<QName, Element> = emptyMap(),
         lockTokens: Set<String> = emptySet(),
+        orderingType: String? = null,
+        position: Position? = null,
     )
+
+    /**
+     * Changes the order of a collection's members. [orderingType] is called with other changes through this store to
+     * the collection held off, and returns the type that it is to have. Throwing cancels the change. The [placements]
+     * are made one after the other. If the type changes, members without one come after those that have one.
+     * If anything fails, that is returned and nothing has changed.
+     */
+    public suspend fun reorder(
+        path: ResourcePath,
+        placements: List<Placement>,
+        lockTokens: Set<String> = emptySet(),
+        orderingType: (Resource) -> String?,
+    ): List<ResourceFailure>
 
     /** Creates a redirect reference. */
     public suspend fun createRedirect(
         path: ResourcePath,
         redirect: Redirect,
         lockTokens: Set<String> = emptySet(),
+        position: Position? = null,
     )
 
     /**
@@ -228,6 +258,7 @@ public interface ResourceStore {
         from: ResourcePath,
         to: ResourcePath,
         lockTokens: Set<String> = emptySet(),
+        position: Position? = null,
         check: (source: Resource, destination: Resource?) -> Unit,
     ): Boolean
 
@@ -242,6 +273,7 @@ public interface ResourceStore {
         to: ResourcePath,
         recurse: Boolean,
         lockTokens: Set<String> = emptySet(),
+        position: Position? = null,
         check: (source: Resource, destination: Resource?) -> Unit,
     ): TransferResult
 
@@ -254,6 +286,7 @@ public interface ResourceStore {
         from: ResourcePath,
         to: ResourcePath,
         lockTokens: Set<String> = emptySet(),
+        position: Position? = null,
         check: (source: Resource, destination: Resource?) -> Unit,
     ): TransferResult
 
@@ -262,6 +295,7 @@ public interface ResourceStore {
         path: ResourcePath,
         request: LockRequest,
         lockTokens: Set<String> = emptySet(),
+        position: Position? = null,
         check: (Resource?) -> Unit,
     ): LockResult
 

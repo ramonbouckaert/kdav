@@ -3,6 +3,7 @@ package io.bouckaert.kdav
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.defaultForFilePath
 import io.ktor.http.toHttpDate
@@ -26,6 +27,7 @@ private val DISPLAY_NAME = dav("displayname")
 private val CURRENT_USER = dav("current-user-principal")
 private val RESOURCE_ID = dav("resource-id")
 private val SUPPORTED_LIVE_PROPERTIES = dav("supported-live-property-set")
+private val SUPPORTED_METHODS = dav("supported-method-set")
 
 /** The media type sent by GET, which `getcontenttype` must agree with. */
 internal fun Resource.contentTypeAt(path: ResourcePath): ContentType =
@@ -65,13 +67,15 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     RESOURCE_ID to { it.resource.id?.let { id -> resourceId(id) } },
     REF_TARGET to { it.resource.redirect?.let { redirect -> { element(dav("href"), redirect.target) } } },
     REDIRECT_LIFETIME to { it.resource.redirect?.let { redirect -> { lifetime(redirect) } } },
+    ORDERING_TYPE to { if (it.resource.isCollection) orderingType(it.resource) else null },
     SUPPORTED_LIVE_PROPERTIES to { { supportedLiveProperties(it) } },
+    SUPPORTED_METHODS to { { supportedMethods(it.resource.methods) } },
 )
 
 /**
- * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1, RFC 5842 section 3, RFC 4437 section 13 and
- * RFC 3253 section 3.11 ask. RFC 5397 does not say, but its property tells a client nothing that depends on the
- * resource.
+ * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1, RFC 5842 section 3, RFC 4437 section 13, RFC
+ * 3648 section 4.1 and RFC 3253 section 3.11 ask. RFC 5397 does not say, but its property tells a client nothing that
+ * depends on the resource.
  */
 private val propertiesNotInAll = setOf(
     dav("quota-available-bytes"),
@@ -81,7 +85,9 @@ private val propertiesNotInAll = setOf(
     RESOURCE_ID,
     REF_TARGET,
     REDIRECT_LIFETIME,
+    ORDERING_TYPE,
     SUPPORTED_LIVE_PROPERTIES,
+    SUPPORTED_METHODS,
 )
 
 /** Properties that clients cannot change. */
@@ -93,6 +99,15 @@ private fun addMember(collection: LocatedResource): Write =
 
 /** RFC 5842 section 3.1. */
 private fun resourceId(id: UUID): Write = { element(dav("href"), "urn:uuid:$id") }
+
+/** RFC 3648 section 4.1.1. */
+private fun orderingType(collection: Resource): Write =
+    { element(dav("href"), orderingTypeUri(collection.orderingType)) }
+
+/** RFC 3253 section 3.1.3. */
+private fun XmlWriter.supportedMethods(methods: List<HttpMethod>) {
+    for (method in methods) raw("<D:supported-method name=\"${method.value}\"/>")
+}
 
 /** RFC 5397 section 3. */
 private fun XmlWriter.currentUser(user: Principal?, target: Target) {
@@ -128,6 +143,7 @@ private fun principalProperties(
     put(dav("group-membership")) { for (group in principal.groups) href(group, target) }
     put(CURRENT_USER) { currentUser(user, target) }
     if (id != null) put(RESOURCE_ID, resourceId(id))
+    put(SUPPORTED_METHODS) { supportedMethods(principalMethods) }
     put(SUPPORTED_LIVE_PROPERTIES) { supportedLiveProperties(this@buildMap.keys) }
 }
 

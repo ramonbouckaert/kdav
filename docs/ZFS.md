@@ -4,7 +4,7 @@ kdav assumes it serves a directory on a ZFS dataset and keeps state in ZFS itsel
 database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.md).
 
 Implemented so far: collections and files, content type, dead properties, locks, replacing file
-contents, copying and moving, bindings, redirect references, quota, and Linux users.
+contents, copying and moving, bindings, redirect references, ordered collections, quota, and Linux users.
 
 ## Mapping
 
@@ -23,7 +23,7 @@ contents, copying and moving, bindings, redirect references, quota, and Linux us
 | Quota (RFC 4331) | `quota`, `refquota` and project quotas, read through `statvfs` | No privileges needed. [Details](#quota) |
 | MOVE | `rename(2)` | Keeps the inode, so properties, creation date and ACLs move too |
 | COPY | Block cloning through `copy_file_range(2)` | Needs the `block_cloning` pool feature, otherwise a normal copy |
-| Collection order (RFC 3648) | Extended attribute on the directory | The 64K cap limits very large ordered collections |
+| Collection order (RFC 3648) | Extended attribute on the directory, `user.kdav.order` | 16K of names. ZFS keeps no order of its own. [Details](#collection-order) |
 | Redirect references (RFC 4437) | Empty file with the target in an extended attribute, `user.kdav.redirect` | Not a symlink: Linux forbids user attributes on those, and targets can be any URL. [Details](#redirect-references) |
 
 ### Linux users
@@ -132,6 +132,27 @@ touch report && setfattr -n user.kdav.redirect -v 'temporary /archive/report.pdf
 
 It counts only while the file is empty. If another program writes something to the file, it is an ordinary file from
 then on, because otherwise nobody could reach that content through kdav.
+
+### Collection order
+
+ZFS finds directory entries by a hash of their names, so it has no order to offer. The attribute on an ordered
+collection is plain text: the URI of the ordering type, then the names of the members, each on a line of its own. In
+a name, `%` is written as `%25` and a line break as `%0A`. It can be written by hand:
+
+```
+setfattr -n user.kdav.order -v "$(printf 'DAV:custom\nintro.txt\nchapter1.txt')" book
+```
+
+- Members that are not in the attribute, such as files that another program has added, come after the rest, oldest
+  first. They are recorded when kdav next adds something.
+- Names without a member are ignored, and dropped at the next change. A file that another program deletes and creates
+  again therefore keeps its place.
+- When a member is added, its place is recorded first. If adding it then fails, the attribute is put back.
+- There is room for 16K, which is about 800 names of 20 characters. When that is full, kdav leaves out names at the end
+  that would be in the right place without it, so adding files at the end usually still works. Otherwise the request
+  gets 507.
+- Linux lets only the owner of a directory with the sticky bit, like `/tmp`, change its attributes. Nobody else can
+  add to it while it is ordered.
 
 ### Bindings
 

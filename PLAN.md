@@ -135,6 +135,11 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   response to PROPPATCH does not confirm the type.
 - **Quota properties are sent without a type.** RFC 4316 §3 asks for types only where they tell the client something,
   and RFC 4331 already says that these are numbers.
+- **An ordered collection has room for 16K of names; a change that needs more is refused with 507.** Adding members at
+  the end usually still works. See [docs/ZFS.md](docs/ZFS.md#collection-order).
+- **A member that MOVE renames within an ordered collection keeps its position.** RFC 3648 §6.1 leaves this open.
+- **ORDERPATCH needs the `write-properties` privilege, and a `Position` header needs `bind`.** RFC 3744 mentions
+  neither.
 - **Symlinks and special files are not served**, so nothing outside the served directory is reachable.
 - **The names `.zfs` and `.kdav-*` are reserved** at every level, for snapshots, principals, and unfinished
   uploads and copies.

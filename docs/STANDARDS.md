@@ -18,7 +18,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 8 | [RFC 4437](#rfc-4437-redirect-references) Redirect references | Experimental | ✅ |
 | 9 | [RFC 4709](#rfc-4709-mounting) Mounting | Informational | ✅ |
 | 10 | [RFC 4316](#rfc-4316-property-datatypes) Property datatypes | Experimental | ✅ |
-| 11 | [RFC 3648](#rfc-3648-ordered-collections) Ordered collections | Standards | ⬜ |
+| 11 | [RFC 3648](#rfc-3648-ordered-collections) Ordered collections | Standards | ✅ |
 | 12 | [RFC 6578](#rfc-6578-collection-sync) Collection sync | Standards | ⬜ |
 | 13 | [RFC 3744](#rfc-3744-access-control) Access control | Standards | 🟡 |
 | 14 | [RFC 3253](#rfc-3253-deltav) DeltaV versioning | Standards | ⬜ |
@@ -118,10 +118,13 @@ Without bindings to collections there can be no loops, so 208 and 508 (§7) are 
 
 `DAV: ordered-collections`
 
-- [ ] `DAV:ordering-type` property and `Ordering-Type` header on MKCOL
-- [ ] `Position` header on methods that add members
-- [ ] ORDERPATCH
-- [ ] PROPFIND returns members in order
+- [x] `DAV:ordering-type` property and `Ordering-Type` header on MKCOL
+- [x] `Position` header on methods that add members
+- [x] ORDERPATCH
+- [x] PROPFIND returns members in order
+- [x] `DAV:supported-method-set` property (RFC 3253 §3.1.3), which §10 requires
+
+§9, on versions of ordered collections, is listed under RFC 3253.
 
 ## RFC 6578: Collection sync
 
@@ -154,7 +157,7 @@ The standard is split into optional features, each with its own `DAV` token.
 History comes from ZFS snapshots. Deviations: D-3253-1 to D-3253-11.
 
 - [ ] `version-control`: VERSION-CONTROL, REPORT, `version-tree`, `expand-property`,
-      `supported-method-set`, `supported-report-set` (`supported-live-property-set` came with RFC 5995)
+      `supported-report-set` (`supported-live-property-set` came with RFC 5995, `supported-method-set` with RFC 3648)
 - `checkout-in-place`: CHECKOUT, CHECKIN, UNCHECKOUT (left out: D-3253-5)
 - [ ] `version-history`
 - `label`: LABEL (left out: D-3253-6)
@@ -164,7 +167,7 @@ History comes from ZFS snapshots. Deviations: D-3253-1 to D-3253-11.
 - `merge`: MERGE (left out: D-3253-9)
 - [ ] `baseline`: BASELINE-CONTROL
 - `activity`: MKACTIVITY (left out: D-3253-10)
-- [ ] `version-controlled-collection`
+- [ ] `version-controlled-collection`, with the order of the members if they have one (RFC 3648 §9)
 
 ## RFC 5323: SEARCH
 
