@@ -4,6 +4,7 @@ import io.bouckaert.kdav.storage.BindingStore
 import io.bouckaert.kdav.storage.CollectionStore
 import io.bouckaert.kdav.storage.ContentStore
 import io.bouckaert.kdav.storage.CopyStore
+import io.bouckaert.kdav.storage.Housekeeping
 import io.bouckaert.kdav.storage.LockStore
 import io.bouckaert.kdav.storage.MoveStore
 import io.bouckaert.kdav.storage.PermissionStore
@@ -17,6 +18,10 @@ import io.bouckaert.kdav.storage.engine.collection.RecordedOrdering
 import io.bouckaert.kdav.storage.engine.content.FileContentStore
 import io.bouckaert.kdav.storage.engine.content.InPlaceUpdates
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
+import io.bouckaert.kdav.storage.engine.hidden.Disposal
+import io.bouckaert.kdav.storage.engine.hidden.Housekeeper
+import io.bouckaert.kdav.storage.engine.hidden.Leftovers
+import io.bouckaert.kdav.storage.engine.hidden.TrackedPlaces
 import io.bouckaert.kdav.storage.engine.lock.BindingRecords
 import io.bouckaert.kdav.storage.engine.lock.FileLockStore
 import io.bouckaert.kdav.storage.engine.lock.InheritedLocks
@@ -26,6 +31,7 @@ import io.bouckaert.kdav.storage.engine.lock.RecordedLocks
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.engine.part.FileUpdates
+import io.bouckaert.kdav.storage.engine.part.HiddenPlaces
 import io.bouckaert.kdav.storage.engine.part.LockTransfer
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
 import io.bouckaert.kdav.storage.engine.part.ResourceCreator
@@ -69,8 +75,12 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
     private val lockTransfer: LockTransfer =
         RecordedLockTransfer(files, fileSystem, metadata, lockRecords, bindingRecords, inheritedLocks, locks)
 
+    private val disposal = Disposal(fileSystem)
+    private val hidden: HiddenPlaces = TrackedPlaces(fileSystem, shared.places, disposal)
+    private val leftovers = Leftovers(shared.root, session, fileSystem, shared.places, disposal, shared.clock)
+
     private val ordering: MemberOrdering = RecordedOrdering(files, fileSystem, metadata, locks)
-    private val updates: FileUpdates = InPlaceUpdates(files, fileSystem, metadata)
+    private val updates: FileUpdates = InPlaceUpdates(files, fileSystem, metadata, hidden)
 
     private val histories = Histories(files, fileSystem, metadata, shared.snapshots)
     private val fileVersions = SnapshotVersions(files, fileSystem, histories)
@@ -78,7 +88,7 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
 
     private val describer: ResourceDescriber =
         FileDescriber(fileSystem, metadata, locks, shared.snapshots, snapshotSync, fileVersions)
-    private val creator: ResourceCreator = HiddenResourceCreator(files, fileSystem, ordering)
+    private val creator: ResourceCreator = HiddenResourceCreator(files, fileSystem, ordering, hidden)
 
     private val removal = Removal(files, fileSystem, locks, lockTransfer)
     private val renaming = Renaming(files, fileSystem, lockTransfer, removal)
@@ -90,7 +100,7 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
     val reader: ResourceReader =
         FileResourceReader(session, files, fileSystem, coordinator, describer, locks, ordering, fileVersions)
     val content: ContentStore = FileContentStore(
-        session, files, fileSystem, coordinator, describer, metadata, locks, ordering, updates,
+        session, files, fileSystem, coordinator, describer, metadata, locks, ordering, updates, hidden,
     )
     val properties: PropertyStore =
         FilePropertyStore(session, fileSystem, coordinator, describer, metadata, locks, updates)
@@ -101,10 +111,10 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
     )
     val redirects: RedirectStore = FileRedirectStore(session, files, coordinator, describer, creator, metadata, locks)
     val bindings: BindingStore = FileBindingStore(
-        session, files, fileSystem, coordinator, describer, locks, lockTransfer, ordering, removal, renaming,
+        session, files, fileSystem, coordinator, describer, locks, lockTransfer, ordering, removal, renaming, hidden,
     )
     val copies: CopyStore =
-        FileCopyStore(session, files, fileSystem, describer, ordering, fileVersions, removal, copier, placement)
+        FileCopyStore(session, files, fileSystem, describer, ordering, fileVersions, copier, placement, hidden)
     val moves: MoveStore = FileMoveStore(
         session, files, fileSystem, coordinator, describer, locks, lockTransfer, ordering, updates, removal, renaming,
     )
@@ -116,4 +126,5 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
     val versions: VersionStore = SnapshotVersionStore(
         session, files, fileSystem, coordinator, describer, locks, updates, shared.snapshots, histories, fileVersions,
     )
+    val housekeeping: Housekeeping = Housekeeper(shared.root, session, shared.snapshots, leftovers)
 }

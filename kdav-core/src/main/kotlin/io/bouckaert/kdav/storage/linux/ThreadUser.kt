@@ -39,21 +39,31 @@ internal object ThreadUser {
     /** Whether this process may act as [user]. */
     fun canBe(user: SystemUser): Boolean = SystemUser.process.id == ROOT || SystemUser.process.id == user.id
 
-    /** Runs [block], which must stay on this thread, as [user]. */
-    fun <T> run(user: SystemUser, block: () -> T): T {
+    /**
+     * Runs [block], which must stay on this thread, as [user]. If that turns out to be impossible, the result is that
+     * of [otherwise].
+     */
+    fun <T> run(
+        user: SystemUser,
+        otherwise: () -> T = { error("Could not switch to Linux user ${user.id.toUInt()}") },
+        block: () -> T,
+    ): T {
         val previous = current.get()
         if (user === previous) return block()
         // Another task could continue on the thread that carries a virtual one, and would then be this user too.
         check(!Thread.currentThread().isVirtual) { "Acting as another Linux user needs platform threads" }
+        val isPossible = become(user)
         try {
-            become(user)
-            return block()
+            if (isPossible) return block()
         } finally {
-            become(previous)
+            // Part of it can have worked even if the whole did not. If nothing did, this does not work either.
+            check(become(previous) || !isPossible) { "Could not switch back to Linux user ${previous.id.toUInt()}" }
         }
+        return otherwise()
     }
 
-    private fun become(user: SystemUser) {
+    /** Returns whether this worked. */
+    private fun become(user: SystemUser): Boolean {
         val groups = Arena.ofConfined().use { arena ->
             val list = arena.allocate(MemoryLayout.sequenceLayout(user.groups.size.toLong(), JAVA_INT))
             user.groups.forEachIndexed { index, group -> list.setAtIndex(JAVA_INT, index.toLong(), group.id) }
@@ -64,7 +74,7 @@ internal object ThreadUser {
         // These two report no errors. They return the previous value, even if the new one is not valid.
         val isDone = groups == 0L && setGroup.invoke(UNCHANGED) as Int == user.group &&
             setUser.invoke(UNCHANGED) as Int == user.id
-        check(isDone) { "Could not switch to Linux user ${user.id.toUInt()}" }
-        current.set(user)
+        if (isDone) current.set(user)
+        return isDone
     }
 }

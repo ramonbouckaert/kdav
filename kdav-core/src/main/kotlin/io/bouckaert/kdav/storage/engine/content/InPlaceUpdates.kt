@@ -4,6 +4,7 @@ import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.part.FileUpdates
+import io.bouckaert.kdav.storage.engine.part.HiddenPlaces
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.metadata.MetadataStore
@@ -20,6 +21,7 @@ internal class InPlaceUpdates(
     private val files: ResourceFiles,
     private val fileSystem: FileSystem,
     private val metadata: MetadataStore,
+    private val hidden: HiddenPlaces,
 ) : FileUpdates {
     override fun update(copy: Entry, existing: Entry, wanted: (String) -> Boolean) {
         if (!existing.isDirectory) fileSystem.openToRead(copy.path).use { requireRoom(it, existing) }
@@ -34,11 +36,8 @@ internal class InPlaceUpdates(
         if (fileSystem.quota(target.path).available / 2 > content.size()) return
         val directory = target.path.parent
         if (!fileSystem.permissions.canChange(directory)) throw StoreException(Reason.DiskFull) // nowhere to try
-        val spare = files.temporarySibling(target.path)
-        try {
-            fileSystem.create(spare).use { fileSystem.clone(content, it) }
-        } finally {
-            fileSystem.deleteIfExists(spare)
+        hidden.within(directory).use { spare ->
+            fileSystem.create(spare.path).use { fileSystem.clone(content, it) }
         }
     }
 

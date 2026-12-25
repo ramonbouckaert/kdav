@@ -13,7 +13,4 @@ public interface SyncStore {
         recurse: Boolean,
         limit: Int = Int.MAX_VALUE,
     ): SyncResult?
-
-    /** Deletes what was kept for sync tokens that are now too old. This has to be called from time to time. */
-    public suspend fun removeExpired()
 }

@@ -7,14 +7,19 @@ import io.bouckaert.kdav.snapshotsFor
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.filesystem.Dataset
+import io.bouckaert.kdav.storage.metadata.snapshot.Snapshot
 import io.bouckaert.kdav.storage.metadata.snapshot.SnapshotNames
+import io.bouckaert.kdav.storage.metadata.snapshot.SnapshotStore
 import io.bouckaert.kdav.storage.metadata.snapshot.VersionId
 import io.bouckaert.kdav.testRoot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.time.InstantSource
+import kotlin.io.path.createDirectory
 import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.moveTo
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
@@ -58,6 +63,33 @@ class ZfsVersionTest {
         val versions = assertNotNull(store.find(path)?.versions)
         assertEquals(second.id to true, versions.current.id to versions.isCheckedIn)
         assertEquals(2, snapshotsFor(directory).size)
+    }
+
+    @Test
+    fun `a file is not found if its collection is moved before the snapshot is made`() = runBlocking {
+        val collection = directory.resolve("c").createDirectory()
+        val inside = collection.resolve("a").apply { writeText("one") }
+        val snapshots = Snapshots(snapshotPrefix(directory), includesOthers = false)
+        fun store(beforeSnapshot: () -> Unit) = ZfsStore(
+            directory, Dispatchers.IO, InstantSource.system(),
+            object : SnapshotStore by snapshots {
+                override fun createForVersion(dataset: Dataset, inode: Long, restored: VersionId?): Snapshot {
+                    beforeSnapshot()
+                    return snapshots.createForVersion(dataset, inode, restored)
+                }
+            },
+        )
+
+        val elsewhere = directory.resolve("d")
+        val path = ResourcePath(listOf("c", "a"))
+        suspend fun reasonIfMoved() =
+            assertFailsWith<StoreException> { store { collection.moveTo(elsewhere) }.addVersion(path) { true } }.reason
+        assertEquals(Reason.NotFound, reasonIfMoved())
+        elsewhere.moveTo(collection)
+        // Now there is a version that could be mistaken for the new one.
+        assertNotNull(store {}.addVersion(path) { true })
+        inside.writeText("second")
+        assertEquals(Reason.NotFound, reasonIfMoved())
     }
 
     @Test

@@ -5,6 +5,7 @@ import io.bouckaert.kdav.storage.BindingStore
 import io.bouckaert.kdav.storage.CollectionStore
 import io.bouckaert.kdav.storage.ContentStore
 import io.bouckaert.kdav.storage.CopyStore
+import io.bouckaert.kdav.storage.Housekeeping
 import io.bouckaert.kdav.storage.LockStore
 import io.bouckaert.kdav.storage.MoveStore
 import io.bouckaert.kdav.storage.PermissionStore
@@ -36,7 +37,8 @@ internal class StorageEngine private constructor(
     MoveStore by parts.moves,
     LockStore by parts.lockStore,
     SyncStore by parts.sync,
-    VersionStore by parts.versions {
+    VersionStore by parts.versions,
+    Housekeeping by parts.housekeeping {
     /** Acts for the user with this name. Null means nobody in particular. */
     constructor(shared: SharedParts, fileSystem: FileSystem, user: String? = null) :
         this(shared, fileSystem, UserParts(shared, fileSystem, user))

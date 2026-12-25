@@ -10,6 +10,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectory
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -128,6 +129,33 @@ class LinuxUsersTest {
         assertEquals(403, status("bob", "ACL", "/c/a", body = "<acl xmlns='DAV:'/>"))
         assertEquals("alice", server.directory.resolve("c/a").readText())
         assertEquals(1, server.directory.resolve("c").listDirectoryEntries().size)
+    }
+
+    @Test
+    fun `an upload leaves nothing behind if the user loses the permission for it`() {
+        assertEquals(201, status("alice", "MKCOL", "/c"))
+        server.chmod("777", "c")
+        val collection = server.directory.resolve("c")
+        val status = server.upload("/c/a", "bob", "secret") {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (collection.listDirectoryEntries().isEmpty() && System.nanoTime() < deadline) Thread.sleep(10)
+            assertEquals(1, collection.listDirectoryEntries().size)
+            server.chmod("755", "c")
+        }
+        assertEquals(403, status)
+        assertEquals(emptyList(), collection.listDirectoryEntries())
+    }
+
+    @Test
+    fun `what was left behind is deleted whoever it belongs to`() {
+        assertEquals(201, status("alice", "MKCOL", "/c"))
+        // Only bob can empty this, and only alice can delete it then.
+        server.runAsRoot("mkdir", "-p", "c/.kdav-upload-1/d", "c/.kdav-replaced-2")
+        server.runAsRoot("touch", "c/.kdav-upload-1/a", "c/.kdav-upload-1/d/a")
+        server.runAsRoot("chown", "-R", "bin:bin", "c/.kdav-upload-1")
+        server.keepHouseAhead()
+        val left = server.directory.resolve("c").listDirectoryEntries().map { it.name }
+        assertEquals(listOf(".kdav-replaced-2"), left)
     }
 
     @Test

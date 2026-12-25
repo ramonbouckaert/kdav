@@ -2,8 +2,10 @@ package io.bouckaert.kdav.storage.zfs
 
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileTree
+import io.bouckaert.kdav.storage.filesystem.OpenDirectory
 import io.bouckaert.kdav.storage.linux.Mount
 import io.bouckaert.kdav.storage.linux.NativeCalls
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
@@ -44,7 +46,13 @@ internal class ZfsFileTree(private val names: StoredNames) : FileTree {
 
     override fun exists(path: Path): Boolean = Files.exists(path, NOFOLLOW_LINKS)
 
-    override fun list(directory: Path): List<Path> = Files.newDirectoryStream(directory).use { it.toList() }
+    override fun list(directory: Path): List<Path> = try {
+        Files.newDirectoryStream(directory).use { it.toList() }
+    } catch (e: DirectoryIteratorException) {
+        throw e.cause!! // the IOException that it is about
+    }
+
+    override fun open(directory: Path): OpenDirectory = ZfsDirectory(directory)
 
     override fun storedNames(directory: Entry): (String) -> String = names.of(directory)
 

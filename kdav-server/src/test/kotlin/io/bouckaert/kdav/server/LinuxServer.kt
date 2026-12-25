@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.server
 
 import io.bouckaert.kdav.PasswordHash
+import java.net.Socket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -38,12 +39,7 @@ internal class LinuxServer(vararg users: String) : AutoCloseable {
             """{ "root": "$directory", "port": 0, "behindHttpsProxy": true, "users": [${users.joinToString()}] }""",
         )
         Files.setPosixFilePermissions(config, PosixFilePermissions.fromString("rw-------"))
-        process = asRoot(
-            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-            "--enable-native-access=ALL-UNNAMED",
-            "-cp", System.getProperty("java.class.path"),
-            "io.bouckaert.kdav.server.MainKt", config.toString(),
-        ).redirectErrorStream(true).redirectOutput(log.toFile()).start()
+        process = java("io.bouckaert.kdav.server.MainKt", config).redirectOutput(log.toFile()).start()
         url = try {
             awaitStart()
         } catch (e: IllegalStateException) {
@@ -56,10 +52,29 @@ internal class LinuxServer(vararg users: String) : AutoCloseable {
     private fun asRoot(vararg command: String) =
         ProcessBuilder("unshare", "--user", "--map-root-user", "--map-auto", "--setgroups", "allow", "--", *command)
 
+    /** Prepares a program that root runs with only the powers that README.md recommends for the server. */
+    private fun java(main: String, argument: Path) = asRoot(
+        "setpriv", "--bounding-set=-all,+setuid,+setgid,+dac_read_search", "--inh-caps=-all", "--no-new-privs", "--",
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "--enable-native-access=ALL-UNNAMED",
+        "-cp", System.getProperty("java.class.path"),
+        main, argument.toString(),
+    ).redirectErrorStream(true)
+
+    /** Runs a command in the [directory] with all of root's powers. */
+    fun runAsRoot(vararg command: String) {
+        val process = asRoot(*command).directory(directory.toFile()).inheritIO().start()
+        check(process.waitFor() == 0) { "${command.joinToString(" ")} failed" }
+    }
+
     /** Changes the permissions of something that another Linux user created. */
-    fun chmod(permissions: String, path: String) {
-        val process = asRoot("chmod", permissions, directory.resolve(path).toString()).inheritIO().start()
-        check(process.waitFor() == 0) { "chmod $permissions $path failed" }
+    fun chmod(permissions: String, path: String) = runAsRoot("chmod", permissions, path)
+
+    /** Runs [HousekeepingAhead]. */
+    fun keepHouseAhead() {
+        val process = java(HousekeepingAhead::class.java.name, directory).start()
+        val output = process.inputReader().readText()
+        check(process.waitFor() == 0) { output }
     }
 
     /**
@@ -86,12 +101,26 @@ internal class LinuxServer(vararg users: String) : AutoCloseable {
         vararg headers: Pair<String, String>,
         body: String = "",
     ): HttpResponse<String> {
-        val credentials = Base64.getEncoder().encodeToString("$user:$password".toByteArray())
         val request = HttpRequest.newBuilder(URI(url).resolve(path))
             .method(method, BodyPublishers.ofString(body))
-            .header("Authorization", "Basic $credentials")
+            .header("Authorization", authorization(user, password))
         for ((name, value) in headers) request.header(name, value)
         return client.send(request.build(), BodyHandlers.ofString())
+    }
+
+    private fun authorization(user: String, password: String) =
+        "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray())
+
+    /** Uploads two bytes, and runs [halfway] when the first is on its way. Returns the status. */
+    fun upload(path: String, user: String, password: String, halfway: () -> Unit): Int {
+        val address = URI(url)
+        return Socket(address.host, address.port).use { socket ->
+            val headers = "Host: ${address.authority}\r\nAuthorization: ${authorization(user, password)}\r\n"
+            socket.outputStream.write("PUT $path HTTP/1.1\r\n${headers}Content-Length: 2\r\n\r\nx".toByteArray())
+            halfway()
+            socket.outputStream.write("x".toByteArray())
+            socket.inputStream.bufferedReader().readLine().split(' ')[1].toInt()
+        }
     }
 
     /** Anything that other Linux users put in directories of their own must be deleted first. */

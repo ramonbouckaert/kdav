@@ -123,6 +123,17 @@ zfs list -t snapshot -o name,used <dataset>
 sudo zfs destroy <dataset>@<snapshot>
 ```
 
+### Hidden files
+
+While kdav is still working on something, that has a name that starts with `.kdav-`, which clients cannot see:
+
+- `.kdav-upload-` is for what kdav makes, such as uploads and copies. kdav deletes this if anything goes wrong. Should
+  the permissions not allow that, it tries again every hour. If kdav itself is stopped, this can stay behind. So when it
+  starts, it looks through all directories, and deletes what has not changed for a day.
+- `.kdav-replaced-` is for directories that are being replaced or removed. If one stays behind, it can have something in
+  it that is still needed, so **kdav never deletes these later**. It writes a warning to its log when it starts, and you
+  can look at them and delete them yourself.
+
 ## Tests
 
 The tests in `standards` check what each RFC says, section by section. Those in `client` repeat what real clients send.

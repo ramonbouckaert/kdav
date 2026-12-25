@@ -5,7 +5,6 @@ import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.part.LockTransfer
 import io.bouckaert.kdav.storage.filesystem.FileTree
-import java.io.IOException
 import java.nio.file.Path
 
 /** What moving a resource has in common with giving it another path. */
@@ -26,16 +25,10 @@ internal class Renaming(
 
     /** Runs [place], which puts something new at the target. If that fails, what was there comes back. */
     fun replacing(rename: Rename, place: () -> Unit) {
-        val replaced = rename.replaced ?: return place()
-        if (rename.replacesFile) return transfer.unlinking(replaced, place)
-        val aside = files.temporarySibling(rename.target)
-        tree.move(rename.target, aside)
-        try {
-            place()
-        } catch (e: IOException) {
-            tree.move(aside, rename.target)
-            throw e
+        when {
+            rename.replaced == null -> place()
+            rename.replacesFile -> transfer.unlinking(rename.replaced, place)
+            else -> removal.deleteAtOnce(rename.target, place)
         }
-        removal.discard(aside)
     }
 }

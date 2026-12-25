@@ -11,6 +11,7 @@ import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.engine.operation.requestedAs
 import io.bouckaert.kdav.storage.engine.part.FileVersions
+import io.bouckaert.kdav.storage.engine.part.HiddenPlaces
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
 import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.filesystem.Entry
@@ -24,9 +25,9 @@ internal class FileCopyStore(
     private val describer: ResourceDescriber,
     private val ordering: MemberOrdering,
     private val versions: FileVersions,
-    private val removal: Removal,
     private val copier: TreeCopier,
     private val placement: CopyPlacement,
+    private val hidden: HiddenPlaces,
 ) : CopyStore {
     override suspend fun copy(
         from: ResourcePath,
@@ -57,16 +58,14 @@ internal class FileCopyStore(
             return@io placement.placeOver(source, existing, lockTokens, position, checkSource)
         }
         // A hidden copy, so that nobody sees half of it. Copying a collection into itself skips it.
-        val copy = if (isInside) files.temporaryMember(target) else files.temporarySibling(target)
-        try {
-            val failures = copier.copy(source, from, copy, to, recurse)
-            val result = placement.place(files.existing(copy), target, to, lockTokens, position) { replaced ->
+        val place = if (isInside) hidden.within(target) else hidden.nextTo(target)
+        place.use {
+            val failures = copier.copy(source, from, place.path, to, recurse)
+            val result = placement.place(files.existing(place.path), target, to, lockTokens, position) { replaced ->
                 checkSource(files.existing(source.path), replaced?.let { describer.describe(it) })
             }
             if (result.failures.isEmpty()) TransferResult(result.created, failures, result.resource)
             else TransferResult(result.created, result.failures.map { it.requestedAs(to, files.pathOf(target)) })
-        } finally {
-            removal.discard(copy)
         }
     }
 }

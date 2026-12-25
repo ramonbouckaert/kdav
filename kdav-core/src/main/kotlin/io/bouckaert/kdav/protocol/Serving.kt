@@ -3,7 +3,6 @@ package io.bouckaert.kdav.protocol
 import io.bouckaert.kdav.User
 import io.bouckaert.kdav.linuxUser
 import io.bouckaert.kdav.storage.ResourceStore
-import io.bouckaert.kdav.storage.StoreException
 import io.ktor.http.HttpHeaders
 import io.ktor.http.toHttpDate
 import io.ktor.server.application.ApplicationCall
@@ -15,6 +14,7 @@ import io.ktor.server.routing.application
 import io.ktor.server.routing.route
 import io.ktor.util.date.GMTDate
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.hours
 
@@ -37,8 +37,9 @@ internal fun Route.serve(
         while (true) {
             try {
                 store.removeExpired()
-            } catch (e: StoreException) {
-                application.log.warn("Could not remove what is kept for sync tokens", e)
+            } catch (e: Exception) {
+                ensureActive() // it can also be that the application is stopping
+                application.log.warn("Could not remove what nobody needs any more", e)
             }
             delay(1.hours)
         }

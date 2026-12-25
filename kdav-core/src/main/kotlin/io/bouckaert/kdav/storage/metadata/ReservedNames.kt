@@ -6,10 +6,21 @@ import java.util.UUID
 
 /** Names in the file system that no resource can have. */
 internal object ReservedNames {
-    private const val UPLOAD_PREFIX = RESERVED_PREFIX + "upload-"
+    private const val TEMPORARY = RESERVED_PREFIX + "upload-"
+    private const val REPLACED = RESERVED_PREFIX + "replaced-"
 
     operator fun contains(name: String): Boolean = name == SNAPSHOT_DIRECTORY || name.startsWith(RESERVED_PREFIX)
 
-    /** A new name for something that is not finished yet, or on its way out. */
-    fun temporary(): String = UPLOAD_PREFIX + UUID.randomUUID()
+    /**
+     * A new name for something that kdav makes, until it is finished. Nobody can miss what has such a name: if nobody
+     * is working on it, it is rubbish.
+     */
+    fun temporary(): String = TEMPORARY + UUID.randomUUID()
+
+    fun isTemporary(name: String): Boolean = name.startsWith(TEMPORARY)
+
+    /** A new name for a directory that makes way for something. This could be all there is of it, so it is precious. */
+    fun replaced(): String = REPLACED + UUID.randomUUID()
+
+    fun isReplaced(name: String): Boolean = name.startsWith(REPLACED)
 }

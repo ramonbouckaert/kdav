@@ -4,6 +4,7 @@ import io.bouckaert.kdav.User
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.engine.SharedParts
 import io.bouckaert.kdav.storage.engine.StorageEngine
+import io.bouckaert.kdav.storage.metadata.snapshot.SnapshotStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import java.nio.file.Files
@@ -26,7 +27,7 @@ public class ZfsStore private constructor(private val engine: StorageEngine) : R
         root: Path,
         dispatcher: CoroutineDispatcher,
         clock: InstantSource,
-        snapshots: Snapshots,
+        snapshots: SnapshotStore,
     ) : this(
         StorageEngine(
             SharedParts(realDirectory(root), snapshots, dispatcher, clock),

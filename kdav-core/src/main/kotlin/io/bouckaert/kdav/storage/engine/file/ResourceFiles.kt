@@ -92,11 +92,6 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
         return newMember(path)
     }
 
-    /** A new hidden place next to [target], where something inherits the right default ACL and can be linked. */
-    fun temporarySibling(target: Path): Path = temporaryMember(target.parent)
-
-    fun temporaryMember(directory: Path): Path = directory.resolve(ReservedNames.temporary())
-
     fun membersOf(directory: Entry): List<Entry> =
         files.list(directory.path)
             .filterNot { it.fileName.toString() in ReservedNames }

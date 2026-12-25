@@ -39,8 +39,6 @@ internal class SnapshotSyncStore(
             }
         }
 
-    override suspend fun removeExpired(): Unit = session.io { snapshots.destroyExpired(files.root) }
-
     /** Finds out about the changes in [directory] as the user, whenever it is asked. */
     override fun of(directory: Path): Sync? = fileSystem.asUser { syncOf(directory) }?.let { sync ->
         object : Sync {

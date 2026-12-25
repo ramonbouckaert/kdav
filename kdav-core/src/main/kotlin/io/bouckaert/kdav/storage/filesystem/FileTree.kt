@@ -14,6 +14,9 @@ internal interface FileTree {
     /** The paths of everything in [directory]. */
     fun list(directory: Path): List<Path>
 
+    /** Opens [directory], for as long as something in it is needed. */
+    fun open(directory: Path): OpenDirectory
+
     /** Returns a function that gives a name in [directory] as it is stored, or as it is if there is no such name. */
     fun storedNames(directory: Entry): (String) -> String
 

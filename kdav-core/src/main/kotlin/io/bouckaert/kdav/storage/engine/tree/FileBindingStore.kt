@@ -12,6 +12,7 @@ import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Failures
 import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.engine.operation.requestedAs
+import io.bouckaert.kdav.storage.engine.part.HiddenPlaces
 import io.bouckaert.kdav.storage.engine.part.LockTransfer
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
 import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
@@ -30,6 +31,7 @@ internal class FileBindingStore(
     private val ordering: MemberOrdering,
     private val removal: Removal,
     private val renaming: Renaming,
+    private val hidden: HiddenPlaces,
 ) : BindingStore {
     override suspend fun bind(
         from: ResourcePath,
@@ -60,12 +62,9 @@ internal class FileBindingStore(
     private fun link(rename: Rename) {
         transfer.prepareBinding(rename.source, rename.target, rename.parent, rename.replaced)
         // Linked under a hidden name first, because only a rename can replace something.
-        val link = files.temporarySibling(rename.target)
-        try {
-            fileSystem.link(link, rename.source.path)
-            renaming.replacing(rename) { fileSystem.move(link, rename.target) }
-        } finally {
-            fileSystem.deleteIfExists(link)
+        hidden.nextTo(rename.target).use { link ->
+            fileSystem.link(link.path, rename.source.path)
+            renaming.replacing(rename) { fileSystem.move(link.path, rename.target) }
         }
     }
 
@@ -78,14 +77,8 @@ internal class FileBindingStore(
             locks.requireToken(parent, lockTokens)
             locks.requireToken(locks.at(current), path, lockTokens)
             removal.requirePossible(current.path, parent, lockTokens)
-            if (current.isDirectory) {
-                // It goes all at once this way.
-                val aside = files.temporarySibling(current.path)
-                fileSystem.move(current.path, aside)
-                removal.discard(aside)
-            } else {
-                transfer.unlinking(current) { fileSystem.delete(current.path) }
-            }
+            if (current.isDirectory) removal.deleteAtOnce(current.path)
+            else transfer.unlinking(current) { fileSystem.delete(current.path) }
         }
     }
 

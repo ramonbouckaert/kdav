@@ -9,6 +9,9 @@ import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.filesystem.SNAPSHOT_DIRECTORY
+import io.bouckaert.kdav.storage.metadata.ReservedNames
+import org.slf4j.LoggerFactory
+import java.io.IOException
 import java.nio.file.Path
 
 /** Deletes files, and directories with everything in them. */
@@ -72,5 +75,32 @@ internal class Removal(
     /** Deletes something that is hidden, as far as possible. */
     fun discard(temporary: Path) {
         fileSystem.entry(temporary)?.let { delete(temporary, it.device, emptySet(), Failures(files, fileSystem)) }
+    }
+
+    /**
+     * Deletes the directory at [path] with everything in it. It is hidden first, so to everybody else it goes at once.
+     * [replace] can then put something in its place. If that fails, the directory comes back.
+     *
+     * Others may have added something since it was checked what the user may delete. That is not lost, but stays
+     * hidden.
+     */
+    fun deleteAtOnce(path: Path, replace: () -> Unit = {}) {
+        val aside = path.resolveSibling(ReservedNames.replaced())
+        fileSystem.open(path.parent).use { parent ->
+            parent.rename(path.fileName, aside.fileName)
+            try {
+                replace()
+            } catch (e: IOException) {
+                parent.rename(aside.fileName, path.fileName)
+                throw e
+            }
+            discard(aside)
+            // This is for the rest if the parent has been moved.
+            if (!parent.delete(aside.fileName)) logger.warn("Could not delete all of {}. The rest is {}", path, aside)
+        }
+    }
+
+    private companion object {
+        val logger = LoggerFactory.getLogger(Removal::class.java)!!
     }
 }

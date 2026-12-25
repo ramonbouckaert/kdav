@@ -7,4 +7,7 @@ internal interface Identity {
 
     /** Runs [block] with the file permissions of the server instead. */
     fun <T> asServer(block: () -> T): T
+
+    /** Runs [block] with the file permissions of whoever owns [entry], or of the server if it may not act as them. */
+    fun <T> asOwnerOf(entry: Entry, block: () -> T): T
 }

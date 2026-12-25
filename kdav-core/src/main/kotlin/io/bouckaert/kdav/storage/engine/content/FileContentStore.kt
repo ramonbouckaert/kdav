@@ -12,12 +12,14 @@ import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.engine.part.FileUpdates
+import io.bouckaert.kdav.storage.engine.part.HiddenPlaces
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
 import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.metadata.MetadataStore
+import io.bouckaert.kdav.storage.metadata.ReservedNames
 import io.bouckaert.kdav.storage.metadata.Schema
 import org.w3c.dom.Element
 import java.nio.channels.Channels
@@ -39,6 +41,7 @@ internal class FileContentStore(
     private val locks: ResourceLocks,
     private val ordering: MemberOrdering,
     private val updates: FileUpdates,
+    private val hidden: HiddenPlaces,
 ) : ContentStore {
     override suspend fun put(
         path: ResourcePath,
@@ -58,10 +61,9 @@ internal class FileContentStore(
             ordering.requirePlace(target, position, lockTokens)
             target to (existing != null && !fileSystem.permissions.canChange(target.parent))
         }
-        val place = if (isElsewhere) files.temporaryMember(temporaryDirectory) else files.temporarySibling(target)
-        val file = UploadFile(place, isElsewhere, fileSystem)
-        val upload = Upload(file, contentType, properties, lockTokens, position, modified)
-        return receive(upload, write) { commit(upload, target, check) }
+        return receive(if (isElsewhere) temporaryDirectory else target.parent, isElsewhere, write) { file ->
+            commit(Upload(file, contentType, properties, lockTokens, position, modified), target, check)
+        }
     }
 
     override suspend fun addMember(
@@ -80,12 +82,11 @@ internal class FileContentStore(
             if (!directory.isDirectory) throw StoreException(Reason.ParentNotFound)
             locks.requireToken(directory, lockTokens)
             // Checked again when the upload is complete, with the name that the file gets.
-            ordering.requirePlace(files.temporaryMember(directory.path), position, lockTokens)
+            ordering.requirePlace(directory.path.resolve(ReservedNames.temporary()), position, lockTokens)
             directory
         }
-        val file = UploadFile(files.temporaryMember(directory.path), isElsewhere = false, fileSystem)
-        val upload = Upload(file, contentType, properties, lockTokens, position, modified)
-        return receive(upload, write) {
+        return receive(directory.path, isElsewhere = false, write) { file ->
+            val upload = Upload(file, contentType, properties, lockTokens, position, modified)
             names.firstNotNullOf { name ->
                 val target = files.placeOf(directory, (collection / name).name)
                 val isPossible = target != null && !fileSystem.exists(target)
@@ -96,23 +97,24 @@ internal class FileContentStore(
     }
 
     /**
-     * Runs [commit] when the upload is complete. [write] can move to another thread while it waits for the
-     * client, so it must not run with the user's file permissions. The file is already open by then.
+     * Receives an upload in a hidden file in [directory], and runs [commit] with that when it is complete. [write] can
+     * move to another thread while it waits for the client, so it must not run with the user's file permissions. The
+     * file is already open by then.
      */
     private suspend fun <T> receive(
-        upload: Upload,
+        directory: Path,
+        isElsewhere: Boolean,
         write: suspend (WritableByteChannel) -> Unit,
-        commit: () -> T,
+        commit: (UploadFile) -> T,
     ): T = session.receive {
-        try {
-            upload.file.create().use { file ->
-                val buffered = Channels.newOutputStream(file).buffered(WRITE_SIZE)
+        hidden.within(directory).use { place ->
+            val file = UploadFile(place.path, isElsewhere, fileSystem)
+            file.create().use { content ->
+                val buffered = Channels.newOutputStream(content).buffered(WRITE_SIZE)
                 write(Channels.newChannel(buffered))
                 buffered.flush()
             }
-            fileSystem.asUser(commit)
-        } finally {
-            upload.file.delete()
+            fileSystem.asUser { commit(file) }
         }
     }
 

@@ -15,6 +15,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.w3c.dom.Element
 import java.nio.file.Files
@@ -331,8 +332,12 @@ fun withTestDirectory(dataset: Path = testRoot, test: (Path) -> Unit) {
 }
 
 /** A store that knows only its own snapshots, so that tests can run at the same time. */
-fun testStore(directory: Path, root: Path = directory): ZfsStore =
-    ZfsStore(root, Dispatchers.IO, InstantSource.system(), Snapshots(snapshotPrefix(directory), includesOthers = false))
+fun testStore(
+    directory: Path,
+    root: Path = directory,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    clock: InstantSource = InstantSource.system(),
+): ZfsStore = ZfsStore(root, dispatcher, clock, Snapshots(snapshotPrefix(directory), includesOthers = false))
 
 fun snapshotPrefix(directory: Path): String = "kdav-${directory.fileName}-"
 

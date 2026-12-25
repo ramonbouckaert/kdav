@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine
 
+import io.bouckaert.kdav.storage.engine.hidden.PlaceRegister
 import io.bouckaert.kdav.storage.engine.operation.Mutexes
 import io.bouckaert.kdav.storage.metadata.snapshot.SnapshotStore
 import kotlinx.coroutines.CoroutineDispatcher
@@ -15,4 +16,5 @@ internal class SharedParts(
     val clock: InstantSource,
 ) {
     val mutexes: Mutexes = Mutexes()
+    val places: PlaceRegister = PlaceRegister(clock)
 }

@@ -29,7 +29,8 @@ public interface ResourceStore :
     MoveStore,
     LockStore,
     SyncStore,
-    VersionStore {
+    VersionStore,
+    Housekeeping {
     /**
      * This store as [user] sees it: with their file permissions, and able to use only their own locks.
      * Fails if this process may not act as their Linux user.

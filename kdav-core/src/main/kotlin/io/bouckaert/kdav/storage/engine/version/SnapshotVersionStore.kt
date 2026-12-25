@@ -58,7 +58,10 @@ internal class SnapshotVersionStore(
                 throw StoreException(Reason.NotPermitted)
             }
             keep(current)
-            checkNotNull(versions.of(current)).current
+            // Nothing holds off changes to the collections above. If one was moved, the snapshot has no such path, and
+            // the latest version that is found there would be an earlier one.
+            files.present(current)
+            versions.of(current)?.current ?: throw StoreException(Reason.VersionNotKept)
         }
     }
 
