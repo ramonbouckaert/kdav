@@ -5,7 +5,7 @@ database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.
 
 Implemented so far: collections and files, content type, dead properties, locks, replacing file
 contents, copying and moving, bindings, redirect references, ordered collections, quota, Linux users, access control,
-and sync.
+sync, and versions.
 
 ## Mapping
 
@@ -19,7 +19,7 @@ and sync.
 | `resource-id` | Dataset ID, inode number and generation number | Nothing is stored. [Details](#bindings) |
 | Bindings (RFC 5842) | Hard links | Files only: directories cannot be hard linked, so collections refuse with `DAV:binding-allowed` |
 | Access control (RFC 3744) | POSIX ACLs, `acltype=posix` | Reported with deny ACEs, as in RFC 3744 §6. [Details](#access-control) |
-| Versions (RFC 3253) | `.zfs/snapshot/<name>/<path>` | Consecutive snapshots with the file unchanged count as one version |
+| Versions (RFC 3253) | `.zfs/snapshot/<name>/<path>` | Any snapshot will do. kdav's own are called `<dataset>@kdav-version-<time>-<inode number>`. [Details](#versions) |
 | Sync token (RFC 6578) | A snapshot, `<dataset>@kdav-sync-<time>` | Own name prefix, so sync snapshots are not listed as file versions. [Details](#sync) |
 | Quota (RFC 4331) | `quota`, `refquota` and project quotas, read through `statvfs` | No privileges needed. [Details](#quota) |
 | MOVE | `rename(2)` | Keeps the inode, so properties, creation date and ACLs move too |
@@ -238,6 +238,34 @@ collection in that snapshot with the collection in a new one, member by member.
 `zfs diff` does the same comparison, and is faster if little has changed in a very large collection. But it reports a
 file with several hard links under only one of its paths, while RFC 6578 §3.2 wants them all, and it takes about 10 ms
 for each changed file. kdav looks at everything in the collection, which takes about half a second for 50,000 files.
+
+### Versions
+
+The versions of a file are what snapshots have at its path, as long as it is the same file: ZFS gives it the same inode
+number and creation time in all of them. The file's own change time (`ctime`) puts them in order. Snapshots that follow
+each other without a change to the content, content type or dead properties have the same version.
+
+- kdav makes a snapshot when a client sends VERSION-CONTROL for a file that has no versions yet, or CHECKIN for one that
+  has changed. A snapshot is always of the whole dataset, but the name of this one ends with the file's inode number, in
+  hexadecimal, and only that file has a version in it.
+- In a snapshot that something else made, such as `zfs-auto-snapshot` or an administrator, every file has one.
+- UPDATE writes the old content and dead properties into the file, whose locks, owner and ACL stay. It then makes a
+  snapshot whose name ends with the ID of that version too. This is the only record that the file went back. If that
+  snapshot cannot be made, kdav puts the file back as it was.
+- A file is checked in while its size, modification time, content type and dead properties are those in the newest
+  version, and otherwise checked out. So a change by another program counts too, unless it sets the time back.
+- The URL of a version is `/.kdav-versions/<ID>/<path of the file>`. The ID is the inode number and a hash of what makes
+  the version different from others. It does not depend on the snapshot, so it stays the same when old snapshots are
+  destroyed, as long as one has that version.
+- `DAV:version-name` is the time, or for a snapshot that kdav did not make, its name. If several of those have the same
+  version, it is the first name in alphabetical order.
+- kdav never destroys these snapshots, because nothing says when a version is no longer needed. To see how much space
+  they take: `zfs list -t snapshot -o name,used <dataset>`.
+- The dataset needs the same permissions as for [sync](#sync). kdav never needs `zfs rollback`, which would take
+  everything else in the dataset back too.
+
+Linux mounts each snapshot when it is first looked into, and unmounts it after 5 minutes. That takes about 4 ms, so with
+hundreds of snapshots the first request for the versions of a file can take seconds.
 
 ### Quota
 

@@ -15,7 +15,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 | Storage | ZFS, used idiomatically, with no side database. Where ZFS has no idiomatic answer, the project owner decides |
 | Platform | Linux with stock OpenZFS |
 | Access control (RFC 3744) | The files' own POSIX ACLs (`acltype=posix`) |
-| Versioning (RFC 3253) | History is read from ZFS snapshots, with no extra metadata |
+| Versioning (RFC 3253) | History is read from ZFS snapshots, with no extra metadata. kdav makes one only when a client asks, with VERSION-CONTROL, CHECKIN or UPDATE. Snapshots that something else makes count too. Of the optional features, only `update` is wanted |
 | Configuration | `kdav-server` reads a `config.json` file: users, the Linux user each maps to, how they can log in, and what they are denied. [README.md](README.md#configuration) describes it |
 | Authentication | kdav has its own passwords, separate from system accounts, so Digest (RFC 4918 §20.1) can be supported. Basic is allowed only over HTTPS |
 | Users | kdav accesses files as the Linux user of whoever sent the request, so the kernel checks permissions. Root has to start it |
@@ -27,7 +27,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 ## Deviations from the RFCs
 
 Every decision that departs from an RFC is listed here with an ID. IDs are never reused. Tests for
-these requirements carry `@Ignore` with the ID (see [Testing](#testing)).
+these requirements carry `@Ignore` with the ID (see [Testing](#testing)). D-3253-4 is no longer needed.
 
 ### Requirements not met
 
@@ -35,8 +35,9 @@ these requirements carry `@Ignore` with the ID (see [Testing](#testing)).
 |---|---|---|---|---|
 | D-3253-1 | 3253 §3.1.1 | `DAV:comment` is a required property, including on versions | Not supported | No extra metadata |
 | D-3253-2 | 3253 §3.1.2 | `DAV:creator-displayname` is a required property, including on versions | Not supported | No extra metadata |
-| D-3253-3 | 3253 §3.15 | MOVE must preserve versioning properties | A moved file loses its link to earlier versions, because snapshots are looked up by path | Snapshot history |
-| D-3253-4 | 3253 §3.2.1 | `DAV:checked-in` identifies a version with the same content as the resource | Not true after an edit made outside kdav, until the next snapshot | Snapshot history |
+| D-3253-3 | 3253 §3.15 | MOVE must preserve versioning properties | A moved file loses its link to earlier versions, because snapshots are looked up by path. They can still be read at their own URLs. For the same reason, a new binding of a file has only the versions made after it | Snapshot history |
+| D-3253-12 | 3253 §3.2.2, §3.16 | A file that was checked out by a change under a lock is checked in, as a new version, when the lock is removed | It stays checked out until a client sends CHECKIN, or something else makes a snapshot | Versions are made only when a client asks |
+| D-3253-13 | 3253 §3.12 | A checked-out file stays checked out until it is checked in | It is checked in again if its dead properties and content type are changed back to what they were in the latest version. Writing the content always counts as a change | No extra metadata: the state comes from comparing the file with the snapshot |
 | D-3744-1 | 3744 §5.7 | `DAV:inherited-acl-set` lists other resources that control access | Always empty, although POSIX also requires search permission on every parent directory | POSIX ACLs |
 | D-3744-6 | 3744 §8.1 | After an ACL request, the changeable ACEs are exactly the submitted ones, or the request fails | An ACL that gives everyone the access asked for is accepted, but reported in POSIX form: in a fixed order, with ACEs for the same principal merged, and with deny ACEs only where they make a difference. A user with an ACE of their own can also have less than asked for, if a group that they are in is granted more: that is then reported as a deny ACE | A POSIX ACL has one entry per user or group and no order, and a user's own entry replaces those of their groups |
 | D-4918-1 | 4918 §9.2 | PROPPATCH makes all of its changes or none | Holds for every failure except a crash or power cut, which can separate a change to `getcontentlanguage` from the others. No test: it cannot be provoked over HTTP | The language has its own attribute, `user.xdg.language` |
@@ -50,12 +51,15 @@ The RFCs allow these to be missing, but a client may notice.
 
 | ID | RFC section | Feature | Cause |
 |---|---|---|---|
-| D-3253-5 | 3253 §4 | `checkout-in-place`: CHECKOUT, CHECKIN, UNCHECKOUT | No extra metadata: nowhere to store checked-out state |
+| D-3253-5 | 3253 §4 | `checkout-in-place`: CHECKOUT, UNCHECKOUT, and `DAV:keep-checked-out` in CHECKIN. CHECKIN itself works, because without it nobody could make a second version, but the `DAV` header does not have the token | No extra metadata: nowhere to store checked-out state |
 | D-3253-6 | 3253 §8 | `label` | No extra metadata |
 | D-3253-7 | 3253 §6 | `workspace` | Snapshot history is linear |
 | D-3253-8 | 3253 §9 | `working-resource` | Snapshot history is linear |
 | D-3253-9 | 3253 §11 | `merge` | Snapshot history is linear |
 | D-3253-10 | 3253 §13 | `activity` | Snapshot history is linear |
+| D-3253-14 | 3253 §5 | `version-history` | Not wanted |
+| D-3253-15 | 3253 §12 | `baseline` | Not wanted |
+| D-3253-16 | 3253 §14 | `version-controlled-collection` | Not wanted |
 | D-3253-11 | 3253 §3.13 | Deleting a single version; refused with `DAV:no-version-delete` | A snapshot holds versions of many files |
 | D-3744-2 | 3744 §5.5 | Deny ACEs that a POSIX ACL cannot express, such as one for a group that comes before a grant for somebody who could be in it; refused with `DAV:no-ace-conflict` | POSIX ACLs only grant, and have no order |
 | D-3744-3 | 3744 §5.5.1 | ACEs for `DAV:authenticated`, `DAV:unauthenticated` and `DAV:self`; refused with `DAV:allowed-principal` | POSIX ACLs cannot store them |
@@ -154,8 +158,9 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   them, but that shows only their number, and they can be in an ACL only if they already are.
 - **`DAV:group-member-set` lists only users who can be found.** The group can have other members in Linux.
 - **Principals support only OPTIONS, PROPFIND and REPORT.** RFC 3744 §2 asks only for PROPFIND. Their `DAV` header
-  has only `bind` and `access-control`, which RFC 5842 §8.1 and RFC 3744 §7.2 want from everything on the server.
-  Class `1` would promise PROPPATCH, COPY and MOVE too.
+  has only `bind` and `access-control`, which RFC 5842 §8.1 and RFC 3744 §7.2 want from everything on the server, and
+  `version-control` and `update`, which RFC 3253 wants wherever any of its properties or reports are supported. Class
+  `1` would promise PROPPATCH, COPY and MOVE too. The same goes for versions.
 - **ACLs are reported with deny ACEs.** RFC 3744 §6 models UNIX permissions this way. `DAV:acl-restrictions` therefore
   has `no-invert`, but not `grant-only`.
 - **Nobody is asked to send ACEs that make no difference.** Whoever an ACL request leaves out gets no access, so
@@ -172,12 +177,30 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **`DAV:expand-property` answers with 507 for the rest once it has expanded about 8 million characters.** A small
   request could otherwise ask for an endless response.
 
+- **A snapshot that something else makes puts every file in it under version control**, and checks in those that
+  have changed. RFC 3253 §3.5 lets a server do that by itself. Snapshots for sync do not count.
+- **Snapshots for versions never expire.** They keep the space of what is deleted or overwritten afterwards, anywhere
+  in the dataset, until an administrator destroys them. Whoever may change a file can make them.
+- **A version is gone when the last snapshot of it is destroyed.** RFC 3253 §3.13 allows this. The next version then
+  has the one before it as its predecessor.
+- **A file that is replaced instead of changed starts a new history.** Many editors, and DELETE followed by PUT, do
+  this. It is a new resource, and the versions of the old one can still be read at their own URLs.
+- **UPDATE is refused while a file has changes that are in no version.** RFC 3253 §7.1 describes it only for files that
+  are checked in, and the changes would be lost. The client has to send CHECKIN first.
+- **`DAV:auto-version` is always `DAV:checkout`, and protected.** RFC 3253 §3.2.2 lets a server fix its value.
+- **A version can be read only by those who could read the file then and can read it now.** Once the file is gone, only
+  the permissions that it had then count.
+- **UPDATE needs the privileges `write-content` and `write-properties`, and `read` for the version.** RFC 3744 does not
+  mention it. VERSION-CONTROL and CHECKIN need `write-properties`, as appendix B says.
+- **Properties of the parts of RFC 3253 that kdav does not have cannot be set by clients.** They would otherwise look as
+  if they meant something. The error is `DAV:supported-live-property`.
+- **No collection lists the URLs of versions**, which RFC 4918 §5.1 allows. The `version-tree` report does.
+- **If the snapshot of an UPDATE is destroyed, the file seems to have been changed since the version before it.**
+  Nothing else says that it went back to an earlier one.
+
 ## Open questions
 
-| Topic | Question |
-|---|---|
-| RFC 3253 | When are version snapshots taken: on every write, or only on request? |
-| RFC 3253 | Which of `version-history`, `update`, `baseline` and `version-controlled-collection` are wanted? |
+None at present.
 
 ## ZFS checks
 
@@ -201,6 +224,16 @@ Run on 2026-12-25, for RFC 6578:
 - In a user namespace, ZFS says that the dataset does not exist.
 - After a snapshot is destroyed, its directory in `.zfs/snapshot` can still be opened if it was looked at before, but
   is empty. Only the list of what is in `.zfs/snapshot` is right.
+
+Run on 2026-12-25, for RFC 3253:
+
+- A file has the same inode number and creation time in every snapshot, and its `ctime` puts them in order. One that is
+  deleted and created again has another inode number.
+- Changes to locks and permissions change only `ctime`.
+- `zfs snapshot` takes 15 to 20 ms. The first look into a snapshot takes about 4 ms, because Linux mounts it, and
+  again after 5 minutes without use. Later ones take microseconds.
+- With 100 snapshots, finding the versions of a file takes about 2 ms, or 0.5 s if none of them is mounted. Asking for
+  `DAV:checked-in` in a folder of 100 files took 0.2 s. `allprop` does not include it, and is as fast as before.
 
 ## Testing
 

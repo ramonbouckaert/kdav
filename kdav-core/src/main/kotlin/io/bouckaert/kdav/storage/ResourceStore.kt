@@ -47,6 +47,8 @@ public class Resource(
     quota: Lazy<Quota?>,
     id: Lazy<UUID?>,
     sync: Lazy<Sync?>,
+    canHaveVersions: Lazy<Boolean>,
+    versions: Lazy<Versions?>,
 ) {
     /** What the user may do. It is looked up when it is first read. */
     public val access: Set<Access> by access
@@ -68,7 +70,42 @@ public class Resource(
 
     /** Looked up when it is first read, and null unless this is a collection whose changes can be found out. */
     public val sync: Sync? by sync
+
+    /**
+     * Whether files here can be put under version control: this one, or the ones in this collection. It is looked up
+     * when it is first read.
+     */
+    public val canHaveVersions: Boolean by canHaveVersions
+
+    /** Looked up when they are first read, and null unless this is a file that is under version control. */
+    public val versions: Versions? by versions
 }
+
+/** The versions of a file (RFC 3253). */
+public class Versions(
+    /** From old to new. There is at least one. */
+    public val all: List<Version>,
+    /** The one that the file was when it was last checked in. */
+    public val current: Version,
+    /** Whether the file still has the same content and properties as the [current] version. */
+    public val isCheckedIn: Boolean,
+)
+
+/** A state that a file has had, which never changes. */
+public class Version(
+    /** Identifies this version for all time. It can be a segment of a path. */
+    public val id: String,
+    /** Tells people which of the file's versions this is. */
+    public val name: String,
+    /** The file as it was. The user may at most read it. */
+    public val resource: Resource,
+    /** The [id] of the version that was changed to make this one, or null if this is the first. */
+    public val predecessor: String?,
+    /** The [id]s of the versions that have this one as their [predecessor]. */
+    public val successors: List<String>,
+    /** Whether the file was this version until it was changed, and has not been checked in since. */
+    public val isCheckedOut: Boolean,
+)
 
 /** Every sync token starts with this, which tells them from lock tokens. */
 public const val SYNC_TOKEN_PREFIX: String = "tag:bouckaert.io,2026:kdav-sync/"
@@ -166,6 +203,9 @@ public open class StoreException(public val reason: Reason, cause: Throwable? = 
 
         /** A position was given that is relative to something that is not another member of the collection. */
         PositionNotFound,
+
+        /** Something stopped the storage from keeping a version. */
+        VersionNotKept,
     }
 }
 
@@ -212,7 +252,8 @@ public interface ResourceStore {
     /** The members of a collection, in order if it is ordered. */
     public suspend fun members(path: ResourcePath): List<Member>
 
-    public suspend fun open(path: ResourcePath): Content
+    /** Opens the file at [path], or the [version] of it that has this ID. */
+    public suspend fun open(path: ResourcePath, version: String? = null): Content
 
     /**
      * Creates or replaces a non-collection. Nothing changes if [write] fails. A null [contentType]
@@ -331,7 +372,8 @@ public interface ResourceStore {
      * Copies a resource and its properties. If there is already something of the same kind at [to], it is still
      * the same resource afterwards, with new content and properties. Anything else there is replaced. With
      * [recurse], the members of a collection are copied too, in the same way, except for any reported as failures.
-     * If something at [to] could not be deleted, that is reported instead and nothing is copied.
+     * If something at [to] could not be deleted, that is reported instead and nothing is copied. With the ID of a
+     * [version], that version of the file at [from] is copied.
      */
     public suspend fun copy(
         from: ResourcePath,
@@ -339,6 +381,7 @@ public interface ResourceStore {
         recurse: Boolean,
         lockTokens: Set<String> = emptySet(),
         position: Position? = null,
+        version: String? = null,
         check: (source: Resource, destination: Resource?) -> Unit,
     ): TransferResult
 
@@ -381,6 +424,33 @@ public interface ResourceStore {
         recurse: Boolean,
         limit: Int = Int.MAX_VALUE,
     ): SyncResult?
+
+    /**
+     * All versions of the file that had the [version] with this ID when it was at [path], from old to new. It can have
+     * been deleted since. Empty if there is no such version.
+     */
+    public suspend fun versions(path: ResourcePath, version: String): List<Version>
+
+    /**
+     * Keeps the present state of a file as a new version, which puts the file under version control if it was not.
+     * [isWanted] is called like a `check`, and if it returns false this does nothing and returns null.
+     */
+    public suspend fun addVersion(
+        path: ResourcePath,
+        lockTokens: Set<String> = emptySet(),
+        isWanted: (Resource) -> Boolean,
+    ): Version?
+
+    /**
+     * Gives a file the content and properties of the [version] with this ID, which is its current one from then on.
+     * Fails unless the file is checked in and has that version. If this fails, nothing has changed.
+     */
+    public suspend fun restoreVersion(
+        path: ResourcePath,
+        version: String,
+        lockTokens: Set<String> = emptySet(),
+        check: (Resource) -> Unit,
+    ): Resource
 
     /** Deletes what was kept for sync tokens that are now too old. This has to be called from time to time. */
     public suspend fun removeExpired()

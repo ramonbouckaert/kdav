@@ -52,6 +52,8 @@ private fun Element.properties(): List<Element> =
 
 internal fun PropertyChange.refusal(): Refusal? = when {
     name in protectedProperties -> Refusal(HttpStatusCode.Forbidden, "cannot-modify-protected-property")
+    // Storing it would pretend that it means something here (RFC 3253 section 3.12).
+    name in unsupportedVersioningProperties -> Refusal(HttpStatusCode.Forbidden, UNSUPPORTED_PROPERTY)
     // RFC 4316 section 4.2.
     value?.datatype != null && !value.fitsDatatype() ->
         Refusal(HttpStatusCode.UnprocessableEntity, description = "Does not parse as xs:${value.datatype}")

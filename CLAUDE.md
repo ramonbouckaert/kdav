@@ -47,7 +47,8 @@ Java, Kotlin and Gradle versions depend on each other. Before changing one, chec
 - Storage tests need a writable directory on ZFS: `/kdavtest`, or set `KDAV_TEST_ROOT`. Quota tests need
   a dataset inside it called `quota`, with a small limit:
   `sudo zfs create -o refquota=64M -o recordsize=4K kdavtest/quota && sudo chown $USER /kdavtest/quota`
-- Sync tests make snapshots of both datasets: `sudo zfs allow $USER snapshot,destroy,mount,hold,release kdavtest`
+- Sync and version tests make snapshots of both datasets:
+  `sudo zfs allow $USER snapshot,destroy,mount,hold,release kdavtest`
 - `kdav-server` tests also run the server in a user namespace, where it can act as several Linux users. This
   needs the `uidmap` package, and a range for the current user in `/etc/subuid` and `/etc/subgid`.
 - In `standards/`, use `@Ignore("D-...: reason")` only for deviations recorded in PLAN.md, never for

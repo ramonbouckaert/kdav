@@ -4,6 +4,7 @@ import io.bouckaert.kdav.storage.Grantee
 import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.Version
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -42,13 +43,18 @@ internal interface Described {
 
 internal val Described.href: String get() = target.href(path, isCollection)
 
-/** The [resource] at [path]. */
+/** The [resource] at [path], which can be a [version] of a file. */
 internal class LocatedResource(
     override val target: Target,
     override val path: ResourcePath,
     val resource: Resource,
     val user: User?,
+    val version: Version? = null,
 ) : Described {
+    /** The path of the file that this is, or that this is a version of. */
+    val file: ResourcePath get() = VersionPath.parse(path)?.file ?: path
+    val methods: List<HttpMethod> get() = if (version == null) resource.methods else versionMethods
+
     override val isCollection: Boolean get() = resource.isCollection
     override val redirect: Redirect? get() = resource.redirect
     override val isReadable: Boolean get() = user.has(Privilege.Read, resource)
@@ -97,6 +103,13 @@ private val ACL = dav("acl")
 private val ACL_RESTRICTIONS = dav("acl-restrictions")
 private val INHERITED_ACLS = dav("inherited-acl-set")
 private val PRINCIPAL_COLLECTIONS = dav("principal-collection-set")
+private val CHECKED_IN = dav("checked-in")
+private val CHECKED_OUT = dav("checked-out")
+private val AUTO_VERSION = dav("auto-version")
+private val PREDECESSORS = dav("predecessor-set")
+private val SUCCESSORS = dav("successor-set")
+private val CHECKOUTS = dav("checkout-set")
+private val VERSION_NAME = dav("version-name")
 
 /** The media type sent by GET, which `getcontenttype` must agree with. */
 internal fun Resource.contentTypeAt(path: ResourcePath): ContentType =
@@ -126,7 +139,7 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
         content(if (it.resource.hasContent) it.resource.contentTypeAt(it.path).toString() else null)
     },
     dav("lockdiscovery") to { { activeLocks(it.resource.locks, it.target) } },
-    dav("supportedlock") to { { supportedLocks() } },
+    dav("supportedlock") to { if (it.version == null) { { supportedLocks() } } else { {} } },
     dav("quota-available-bytes") to { content(it.resource.quota?.available?.toString()) },
     dav("quota-used-bytes") to { content(it.resource.quota?.used?.toString()) },
     dav("add-member") to { if (it.resource.isCollection) addMember(it) else null },
@@ -136,7 +149,7 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     REDIRECT_LIFETIME to { it.resource.redirect?.let { redirect -> { lifetime(redirect) } } },
     ORDERING_TYPE to { if (it.resource.isCollection) orderingType(it.resource) else null },
     SUPPORTED_LIVE_PROPERTIES to { { supportedLiveProperties(it) } },
-    SUPPORTED_METHODS to { { supportedMethods(it.resource.methods) } },
+    SUPPORTED_METHODS to { { supportedMethods(it.methods) } },
     SUPPORTED_REPORTS to { { supportedReports(it) } },
     OWNER to { it.resource.permissions?.let { has -> { href(Grantee.User(has.owner), it.target) } } },
     GROUP to { it.resource.permissions?.let { has -> { href(Grantee.Group(has.group), it.target) } } },
@@ -147,7 +160,38 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     INHERITED_ACLS to { {} },
     PRINCIPAL_COLLECTIONS to { { principalCollections(it.target) } },
     SYNC_TOKEN to { it.resource.sync?.let { sync -> { text(sync.token) } } },
+    CHECKED_IN to { it.checkedIn?.let { id -> versions(it, listOf(id)) } },
+    CHECKED_OUT to { it.checkedOut?.let { id -> versions(it, listOf(id)) } },
+    AUTO_VERSION to { it.resource.versions?.let { { element(dav("checkout")) } } },
+    PREDECESSORS to {
+        // For a file that is checked out, this is what the next version gets (section 3.3.2).
+        if (it.version == null) it.checkedOut?.let { id -> versions(it, listOf(id)) }
+        else versions(it, listOfNotNull(it.version.predecessor))
+    },
+    SUCCESSORS to { it.version?.let { version -> versions(it, version.successors) } },
+    CHECKOUTS to { it.version?.let { version -> checkouts(it, version) } },
+    VERSION_NAME to { content(it.version?.name) },
 )
+
+/** The version that this is, if this is a file that is checked in (RFC 3253 section 3.2.1). */
+private val LocatedResource.checkedIn: String?
+    get() = resource.versions?.takeIf { it.isCheckedIn }?.current?.id
+
+/** The version that this was before it was changed, if this is a file that is checked out (RFC 3253 section 3.3.1). */
+private val LocatedResource.checkedOut: String?
+    get() = resource.versions?.takeUnless { it.isCheckedIn }?.current?.id
+
+/** The URLs of the versions of a file that have these [ids]. */
+private fun versions(resource: LocatedResource, ids: List<String>): Write = {
+    for (id in ids) {
+        element(dav("href"), resource.target.href(VersionPath(resource.file, id).path, isCollection = false))
+    }
+}
+
+/** RFC 3253 section 3.4.3. */
+private fun checkouts(resource: LocatedResource, version: Version): Write = {
+    if (version.isCheckedOut) element(dav("href"), resource.target.href(resource.file, isCollection = false))
+}
 
 /**
  * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1, RFC 5842 section 3, RFC 4437 section 13, RFC
@@ -175,6 +219,13 @@ private val propertiesNotInAll = setOf(
     INHERITED_ACLS,
     PRINCIPAL_COLLECTIONS,
     SYNC_TOKEN,
+    CHECKED_IN,
+    CHECKED_OUT,
+    AUTO_VERSION,
+    PREDECESSORS,
+    SUCCESSORS,
+    CHECKOUTS,
+    VERSION_NAME,
 )
 
 /** Properties that clients cannot change. */
@@ -321,5 +372,15 @@ internal fun XmlWriter.properties(request: PropertyRequest, resource: Described,
             for ((name, write) in found) if (request == PropertyRequest.Names) element(name) else write()
         }
     }
-    if (missing.isNotEmpty()) propstat(HttpStatusCode.NotFound) { missing.forEach { element(it) } }
+    missing(missing)
+}
+
+/** Writes the `DAV:propstat` elements for properties that a resource does not have. */
+internal fun XmlWriter.missing(names: Collection<QName>) {
+    // RFC 3253 section 3.11 has a condition for these, but RFC 4918 section 9.1 the status.
+    val (unsupported, undefined) = names.partition { it in unsupportedVersioningProperties }
+    if (undefined.isNotEmpty()) propstat(HttpStatusCode.NotFound) { undefined.forEach { element(it) } }
+    if (unsupported.isNotEmpty()) {
+        propstat(HttpStatusCode.NotFound, UNSUPPORTED_PROPERTY) { unsupported.forEach { element(it) } }
+    }
 }

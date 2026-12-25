@@ -3,6 +3,7 @@ package io.bouckaert.kdav
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
 import org.w3c.dom.Element
+import javax.xml.namespace.QName
 import kotlin.test.assertEquals
 
 const val ALICE = "/.kdav-principals/users/1001"
@@ -48,9 +49,10 @@ suspend fun WebDavTestScope.aclError(path: String, vararg aces: String): String 
 }
 
 /** The one property of what is at [path]. */
-suspend fun WebDavTestScope.property(path: String, name: String): Element {
-    val result = propfind(path, body = "<propfind xmlns='DAV:'><prop><$name/></prop></propfind>")
-    return result.properties(result.hrefs.single()).getValue(dav(name))
+suspend fun WebDavTestScope.property(path: String, name: String, namespace: String = "DAV:"): Element {
+    val body = "<propfind xmlns='DAV:'><prop><$name xmlns='$namespace'/></prop></propfind>"
+    val result = propfind(path, body = body)
+    return result.properties(result.hrefs.single()).getValue(QName(namespace, name))
 }
 
 suspend fun WebDavTestScope.hrefs(path: String, name: String): List<String> =

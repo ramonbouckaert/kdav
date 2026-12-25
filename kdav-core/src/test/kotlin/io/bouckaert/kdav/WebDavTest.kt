@@ -45,7 +45,8 @@ class WebDavTest {
         val expected = mapOf(
             "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, POST, BIND, " +
                 "UNBIND, REBIND, ORDERPATCH",
-            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, GET, HEAD, PUT",
+            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, GET, HEAD, PUT, " +
+                "VERSION-CONTROL, CHECKIN, UPDATE",
             "/missing" to "OPTIONS, PUT, MKCOL, LOCK, MKREDIRECTREF",
             "/ref" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, " +
                 "UPDATEREDIRECTREF",

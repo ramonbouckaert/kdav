@@ -19,6 +19,7 @@ private val PRINCIPAL_MATCH = dav("principal-match")
 private val PRINCIPAL_SEARCH = dav("principal-property-search")
 private val SEARCHABLE_PROPERTIES = dav("principal-search-property-set")
 private val SYNC_COLLECTION = dav("sync-collection")
+private val VERSION_TREE = dav("version-tree")
 
 private val allReports = listOf(
     EXPAND_PROPERTY,
@@ -27,6 +28,7 @@ private val allReports = listOf(
     PRINCIPAL_SEARCH,
     SEARCHABLE_PROPERTIES,
     SYNC_COLLECTION,
+    VERSION_TREE,
 )
 
 /** The reports that work on this. */
@@ -35,6 +37,7 @@ internal val Described.reports: List<QName> get() = allReports.filter { supports
 private fun Described.supports(report: QName) = when (report) {
     PRINCIPAL_MATCH -> isCollection
     SYNC_COLLECTION -> canSync
+    VERSION_TREE -> this is LocatedResource && (version ?: resource.versions) != null
     else -> report in allReports
 }
 
@@ -59,6 +62,9 @@ internal sealed interface Report {
 
     /** RFC 6578 section 3. Without a [token], it asks for everything. */
     class Sync(val token: String?, val recurse: Boolean, val limit: Int, val properties: Set<QName>) : Report
+
+    /** RFC 3253 section 3.7. */
+    class VersionTree(val properties: Set<QName>?) : Report
 }
 
 /** A property to report. If it has [properties], those of whatever its URLs lead to replace the URLs. */
@@ -83,6 +89,7 @@ internal fun parseReport(body: ByteArray, resource: Described): Report {
             properties,
         )
         SYNC_COLLECTION -> root.sync()
+        VERSION_TREE -> Report.VersionTree(properties)
         else -> Report.SearchableProperties
     }
 }
@@ -249,6 +256,10 @@ internal class ReportWriter(
         out.element(SYNC_TOKEN, result.token)
     }
 
+    fun versions(versions: List<Described>, properties: Set<QName>?) {
+        for (version in versions) out.answer(version, style) { propertiesOrStatus(version, properties) }
+    }
+
     private fun XmlWriter.unreadable(resource: Described, properties: Set<QName>) = element(dav("propstat")) {
         element(dav("prop")) { properties.forEach { element(it) } }
         status(HttpStatusCode.Forbidden)
@@ -268,7 +279,7 @@ internal class ReportWriter(
         out.answer(resource, style) { propertiesOrStatus(resource, properties) }
     }
 
-    private fun XmlWriter.propertiesOrStatus(resource: Described, names: Set<QName>?) {
+    fun XmlWriter.propertiesOrStatus(resource: Described, names: Set<QName>?) {
         if (names == null) status(HttpStatusCode.OK)
         else properties(PropertyRequest.Only(names), resource, style.omitsMissing)
     }
@@ -296,7 +307,7 @@ internal class ReportWriter(
         }.toMap()
         val missing = if (style.omitsMissing) emptyList() else wanted.map { it.name } - found.keys
         if (found.isNotEmpty() || missing.isEmpty()) propstat(HttpStatusCode.OK) { found.values.forEach { it() } }
-        if (missing.isNotEmpty()) propstat(HttpStatusCode.NotFound) { missing.forEach { element(it) } }
+        missing(missing)
     }
 
     /** What [property] writes, with every URL replaced by a response that has the [properties] of what it leads to. */

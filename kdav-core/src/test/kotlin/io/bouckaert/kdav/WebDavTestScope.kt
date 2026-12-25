@@ -321,13 +321,13 @@ fun webDavTest(
     }
 }
 
-/** A store whose snapshots are its own, so that tests that run at the same time do not destroy each other's. */
+/** A store that knows only its own snapshots, so that tests can run at the same time. */
 fun testStore(directory: Path, root: Path = directory): ZfsStore =
-    ZfsStore(root, Dispatchers.IO, InstantSource.system(), Snapshots(snapshotPrefix(directory)))
+    ZfsStore(root, Dispatchers.IO, InstantSource.system(), Snapshots(snapshotPrefix(directory), includesOthers = false))
 
 fun snapshotPrefix(directory: Path): String = "kdav-${directory.fileName}-"
 
-/** The names of the snapshots of [dataset] that the [testStore] for [directory] has made, from old to new. */
+/** The names of the snapshots of [dataset] that the [testStore] for [directory] knows, in alphabetical order. */
 fun snapshotsFor(directory: Path, dataset: Path = testRoot): List<String> =
     dataset.resolve(".zfs/snapshot").listDirectoryEntries("${snapshotPrefix(directory)}*").map { it.name }.sorted()
 

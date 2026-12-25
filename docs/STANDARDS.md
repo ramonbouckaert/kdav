@@ -21,7 +21,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 11 | [RFC 3648](#rfc-3648-ordered-collections) Ordered collections | Standards | ✅ |
 | 12 | [RFC 6578](#rfc-6578-collection-sync) Collection sync | Standards | ✅ |
 | 13 | [RFC 3744](#rfc-3744-access-control) Access control | Standards | ✅ |
-| 14 | [RFC 3253](#rfc-3253-deltav) DeltaV versioning | Standards | 🟡 |
+| 14 | [RFC 3253](#rfc-3253-deltav) DeltaV versioning | Standards | ✅ |
 | 15 | [RFC 5323](#rfc-5323-search) SEARCH | Standards | ⬜ |
 
 `REPORT` and `DAV:supported-report-set` are defined by RFC 3253, but came with RFC 3744, which needs them. So
@@ -155,22 +155,26 @@ Built on POSIX ACLs. Deviations: D-3744-1 to D-3744-6.
 
 ## RFC 3253: DeltaV
 
-The standard is split into optional features, each with its own `DAV` token.
-History comes from ZFS snapshots. Deviations: D-3253-1 to D-3253-11.
+The standard is split into optional features, each with its own `DAV` token. `DAV: version-control, update`
+
+History comes from ZFS snapshots. Deviations: D-3253-1 to D-3253-3, and D-3253-5 to D-3253-16.
 
 - [x] REPORT, `expand-property` and `supported-report-set`, which RFC 3744 needs (`supported-live-property-set` came
       with RFC 5995, `supported-method-set` with RFC 3648)
-- [ ] `version-control`: VERSION-CONTROL, `version-tree`
-- `checkout-in-place`: CHECKOUT, CHECKIN, UNCHECKOUT (left out: D-3253-5)
-- [ ] `version-history`
+- [x] `version-control`: VERSION-CONTROL, `version-tree`, and how other methods treat versions and files that have them
+- [x] Properties of files: `checked-in`, `checked-out`, `auto-version`
+- [x] Properties of versions: `predecessor-set`, `successor-set`, `checkout-set`, `version-name`
+- [x] CHECKIN
+- `checkout-in-place`: CHECKOUT, UNCHECKOUT (left out: D-3253-5)
+- `version-history` (left out: D-3253-14)
 - `label`: LABEL (left out: D-3253-6)
-- [ ] `update`: UPDATE
+- [x] `update`: UPDATE
 - `working-resource` (left out: D-3253-8)
 - `workspace`: MKWORKSPACE (left out: D-3253-7)
 - `merge`: MERGE (left out: D-3253-9)
-- [ ] `baseline`: BASELINE-CONTROL
+- `baseline`: BASELINE-CONTROL (left out: D-3253-15)
 - `activity`: MKACTIVITY (left out: D-3253-10)
-- [ ] `version-controlled-collection`, with the order of the members if they have one (RFC 3648 §9)
+- `version-controlled-collection` (left out: D-3253-16), and so the order of the members in it (RFC 3648 §9)
 
 ## RFC 5323: SEARCH
 

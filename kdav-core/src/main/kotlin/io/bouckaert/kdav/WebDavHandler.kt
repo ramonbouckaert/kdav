@@ -57,12 +57,17 @@ private val UPDATEREDIRECTREF = HttpMethod("UPDATEREDIRECTREF")
 private val ORDERPATCH = HttpMethod("ORDERPATCH")
 private val REPORT = HttpMethod("REPORT")
 private val ACL = HttpMethod("ACL")
+private val VERSION_CONTROL = HttpMethod("VERSION-CONTROL")
+private val CHECKIN = HttpMethod("CHECKIN")
+private val UPDATE = HttpMethod("UPDATE")
 private val xmlContentType = ContentType.Application.Xml.withCharset(Charsets.UTF_8)
 private val commonMethods =
     listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL)
 
 /** The methods that work on a principal. */
 internal val principalMethods = listOf(HttpMethod.Options, PROPFIND, REPORT)
+internal val versionMethods =
+    listOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, PROPFIND, REPORT, COPY)
 
 /** RFC 5842 section 8.1 and RFC 3744 section 7.2 want these from everything on the server. */
 private const val EVERYWHERE = "bind, access-control"
@@ -72,6 +77,9 @@ private const val COMPLIANCE_CLASSES = "1, 2, 3, extended-mkcol, $EVERYWHERE, re
 
 /** RFC 3648 section 10 allows this only for collections, and where there could be one. */
 private const val ORDERED_COLLECTIONS = "ordered-collections"
+
+/** What RFC 3253 wants from everything with one of its properties, which everything has, if there can be versions. */
+private const val VERSIONING = "version-control, update"
 private const val NOT_IN_SCOPE = "lock-token-matches-request-uri"
 private val readMethods = setOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, PROPFIND, REPORT)
 private val codedUrl = Regex("<([^<>\\s]+)>")
@@ -130,6 +138,7 @@ internal class WebDavHandler(
         checkIfHeader(call, target)
         when {
             target.path.isWithin(Principals.ROOT) -> principal(call, target)
+            target.path.isWithin(VersionPath.ROOT) -> version(call, target)
             // The target of a reference can be a collection, so clients may well add a slash.
             isForReference -> method(call, target.withoutTrailingSlash())
             else -> method(call, target)
@@ -238,11 +247,12 @@ internal class WebDavHandler(
     private suspend fun options(call: ApplicationCall, target: Target) {
         require(target, target.path, Privilege.Read)
         val resource = store.find(target.path)
-        val canBeOrdered = resource == null || resource.isCollection
-        call.response.header(
-            HttpHeaders.DAV,
-            if (canBeOrdered) "$COMPLIANCE_CLASSES, $ORDERED_COLLECTIONS" else COMPLIANCE_CLASSES,
+        val classes = listOfNotNull(
+            COMPLIANCE_CLASSES,
+            ORDERED_COLLECTIONS.takeIf { resource == null || resource.isCollection },
+            VERSIONING.takeIf { resource?.canHaveVersions == true },
         )
+        call.response.header(HttpHeaders.DAV, classes.joinToString())
         call.allow(resource)
         call.respond(HttpStatusCode.OK)
     }
@@ -259,8 +269,32 @@ internal class WebDavHandler(
         }
         call.response.header(HttpHeaders.Allow, principalMethods.joinToString { it.value })
         val isOptions = call.request.httpMethod == HttpMethod.Options
-        if (isOptions) call.response.header(HttpHeaders.DAV, EVERYWHERE)
+        if (isOptions) {
+            val canHaveVersions = store.find(ResourcePath(emptyList()))?.canHaveVersions == true
+            call.response.header(HttpHeaders.DAV, if (canHaveVersions) "$EVERYWHERE, $VERSIONING" else EVERYWHERE)
+        }
         call.respond(if (isOptions) HttpStatusCode.OK else HttpStatusCode.MethodNotAllowed)
+    }
+
+    /** Answers a request for a version of a file, which can be read but never changes. */
+    private suspend fun version(call: ApplicationCall, target: Target) {
+        findReadable(target)
+        val method = call.request.httpMethod
+        val refusal = when (method) {
+            HttpMethod.Options -> null
+            HttpMethod.Get, HttpMethod.Head -> return sendContent(call, target)
+            PROPFIND -> return propfind(call, target)
+            REPORT -> return report(call, target)
+            COPY -> return copy(call, target)
+            HttpMethod.Put, PROPPATCH -> "cannot-modify-version"
+            MOVE -> "cannot-rename-version"
+            HttpMethod.Delete -> "no-version-delete"
+            else -> null
+        }
+        if (refusal != null) throw DavException(HttpStatusCode.Forbidden, refusal)
+        call.response.header(HttpHeaders.Allow, versionMethods.joinToString { it.value })
+        if (method == HttpMethod.Options) call.response.header(HttpHeaders.DAV, "$EVERYWHERE, $VERSIONING")
+        call.respond(if (method == HttpMethod.Options) HttpStatusCode.OK else HttpStatusCode.MethodNotAllowed)
     }
 
     private fun resources(target: Target) = Resources(store, principals, user, target)
@@ -282,8 +316,12 @@ internal class WebDavHandler(
             return if (isMount) mount(call, target) else call.methodNotAllowed(resource)
         }
         if (resource.redirect != null) throw DavException(HttpStatusCode.Forbidden) // RFC 4437 section 5
+        sendContent(call, target)
+    }
 
-        val content = store.open(target.path)
+    private suspend fun sendContent(call: ApplicationCall, target: Target) {
+        val version = VersionPath.parse(target.path)
+        val content = store.open(version?.file ?: target.path, version?.id)
         content.stream.use {
             call.validators(content.resource)
             call.checkPreconditions(content.resource, isRead = true)
@@ -416,7 +454,9 @@ internal class WebDavHandler(
             val path = destination.path
             val parent = store.find(path.parent, target)
             val position = position(call, target, path.parent)
-            store.copy(target.path, path, recurse, call.lockTokens, position) { source, replaced ->
+            val version = VersionPath.parse(target.path)
+            val from = version?.file ?: target.path
+            store.copy(from, path, recurse, call.lockTokens, position, version?.id) { source, replaced ->
                 if (replaced != null) {
                     require(target, path, replaced, Privilege.WriteContent, Privilege.WriteProperties)
                 }
@@ -483,7 +523,7 @@ internal class WebDavHandler(
         val request = BindingRequest(call.receiveXml(), "bind")
         requireCollection(call, target, "bind-into-collection")
         val source = source(call, target, request, "bind-source-exists")
-        if (source.path.isWithin(Principals.ROOT)) throw DavException(HttpStatusCode.Forbidden, "binding-allowed")
+        if (source.path.isFixed) throw DavException(HttpStatusCode.Forbidden, "binding-allowed")
         val new = newMember(target, request)
         val locks = LockConditions(
             target.path to "locked-update-allowed",
@@ -510,7 +550,7 @@ internal class WebDavHandler(
         val request = BindingRequest(call.receiveXml(), "rebind")
         requireCollection(call, target, "rebind-into-collection")
         val source = source(call, target, request, "rebind-source-exists")
-        if (source.path.isWithin(Principals.ROOT)) throw DavException(HttpStatusCode.Forbidden)
+        if (source.path.isFixed) throw DavException(HttpStatusCode.Forbidden)
         if (target.path.isWithin(source.path)) throw DavException(HttpStatusCode.Forbidden, "cycle-allowed")
         val new = newMember(target, request)
         val locks = LockConditions(
@@ -564,7 +604,7 @@ internal class WebDavHandler(
     ): Target {
         val source = target.resolve(request.href, call.host)
             ?: throw DavException(HttpStatusCode.Forbidden, "cross-server-binding")
-        if (source.path.isWithin(Principals.ROOT)) return source
+        if (source.path.isFixed) return source
         val resource = store.find(source.path, target)
         val isFound = resource != null && (resource.isCollection || !source.hasTrailingSlash)
         return if (isFound) source else throw DavException(HttpStatusCode.Conflict, condition)
@@ -674,12 +714,16 @@ internal class WebDavHandler(
         val depth = call.depth(default = 0)
         val resource = findReadable(target)
         val report = parseReport(call.receiveXml(), resource)
-        if (depth > 0 && report !is Report.Expansion) throw DavException(HttpStatusCode.BadRequest)
+        // The others say that it has to be 0. A file has no members that it could make a difference for.
+        val canHaveDepth = report is Report.Expansion || report is Report.VersionTree
+        if (depth > 0 && !canHaveDepth) throw DavException(HttpStatusCode.BadRequest)
         if (report == Report.SearchableProperties) {
             return call.respondXml(HttpStatusCode.OK, "principal-search-property-set") { searchableProperties() }
         }
         val resources = resources(target)
         val needsMembers = report is Report.PrincipalMatch || depth > 0 && resource.isCollection
+        val versions =
+            if (report is Report.VersionTree) resources.versions(resource as LocatedResource) else emptyList()
         val members = if (needsMembers) resources.members(resource) else emptyList()
         val synced = (report as? Report.Sync)?.let {
             store.changes(target.path, it.token, it.recurse, it.limit)
@@ -698,6 +742,7 @@ internal class WebDavHandler(
                 is Report.PrincipalMatch -> writer.matches(members, report.property, report.properties)
                 is Report.PrincipalSearch -> writer.search(resource, report)
                 is Report.Sync -> writer.sync(resource, report, checkNotNull(synced))
+                is Report.VersionTree -> writer.versions(versions, report.properties)
                 Report.SearchableProperties -> Unit // answered above
             }
         }
@@ -718,13 +763,90 @@ internal class WebDavHandler(
         call.respond(HttpStatusCode.OK)
     }
 
+    /** RFC 3253 section 3.5. */
+    private suspend fun versionControl(call: ApplicationCall, target: Target) {
+        require(target, target.path, Privilege.WriteProperties)
+        optionalElement(call.receiveXml(), "version-control")
+        val file = find(target)
+        if (VERSION_CONTROL !in file.methods) return call.methodNotAllowed(file)
+        withVersionKept("put-under-version-control") {
+            store.addVersion(target.path, call.lockTokens) {
+                call.checkPreconditions(it)
+                it.versions == null
+            }
+        }
+        call.response.header(HttpHeaders.CacheControl, "no-cache")
+        call.respond(HttpStatusCode.OK)
+    }
+
+    /** Makes a new version of a file that has been changed (RFC 3253 section 4.4). */
+    private suspend fun checkIn(call: ApplicationCall, target: Target) {
+        require(target, target.path, Privilege.WriteProperties)
+        val request = optionalElement(call.receiveXml(), "checkin")
+        val file = find(target)
+        if (CHECKIN !in file.methods) return call.methodNotAllowed(file)
+        val keepsCheckedOut = request?.child(dav("keep-checked-out")) != null
+        if (keepsCheckedOut) throw DavException(HttpStatusCode.Forbidden, "keep-checked-out")
+        val version = withVersionKept("create-version") {
+            store.addVersion(target.path, call.lockTokens) {
+                call.checkPreconditions(it)
+                val isCheckedOut = it.versions?.isCheckedIn == false
+                if (!isCheckedOut) throw DavException(HttpStatusCode.Conflict, "must-be-checked-out")
+                true
+            }
+        }
+        val path = VersionPath(target.path, checkNotNull(version).id).path
+        call.response.header(HttpHeaders.Location, target.href(path, isCollection = false))
+        call.response.header(HttpHeaders.CacheControl, "no-cache")
+        call.respond(HttpStatusCode.Created)
+    }
+
+    /** Goes back to another version of a file (RFC 3253 section 7.1). */
+    private suspend fun update(call: ApplicationCall, target: Target) {
+        require(target, target.path, Privilege.WriteContent, Privilege.WriteProperties)
+        val request = UpdateRequest(call.receiveXml())
+        val file = find(target)
+        if (UPDATE !in file.methods) return call.methodNotAllowed(file)
+        val condition = "update-content-and-properties"
+        val source = target.resolve(request.version, call.host)?.path
+        val version = source?.let { VersionPath.parse(it) } ?: throw DavException(HttpStatusCode.Forbidden, condition)
+        require(target, source, Privilege.Read)
+        val resource = withVersionKept(condition) {
+            store.restoreVersion(target.path, version.id, call.lockTokens) {
+                call.checkPreconditions(it)
+                val versions = it.versions
+                // Going back would lose what is in no version yet.
+                if (versions?.isCheckedIn != true) throw DavException(HttpStatusCode.Conflict, "must-be-checked-in")
+                val isOwn = version.file == target.path && versions.all.any { own -> own.id == version.id }
+                if (!isOwn) throw DavException(HttpStatusCode.Forbidden, condition)
+            }
+        }
+        val updated = LocatedResource(target, target.path, resource, user)
+        val style = call.answerStyle()
+        call.response.header(HttpHeaders.CacheControl, "no-cache")
+        call.preferencesApplied(MINIMAL.takeIf { style.omitsMissing && request.properties != null })
+        call.respondMultiStatus {
+            ReportWriter(this, resources(target), principals, style).run {
+                response(updated.href) { propertiesOrStatus(updated, request.properties) }
+            }
+        }
+    }
+
+    /** Fails with [condition] if [block] could not keep a version. */
+    private suspend fun <T> withVersionKept(condition: String, block: suspend () -> T): T = try {
+        block()
+    } catch (e: StoreException) {
+        if (e.reason != Reason.VersionNotKept) throw e
+        throw DavException(HttpStatusCode.Conflict, condition)
+    }
+
     private suspend fun proppatch(call: ApplicationCall, target: Target) {
         require(target, target.path, Privilege.WriteProperties)
         val changes = parseProppatch(call.receiveXml())
         val resource = find(target)
         call.checkPreconditions(resource)
         val refusals = changes.mapNotNull { change -> change.refusal()?.let { change.name to it } }.toMap()
-            .ifEmpty { update(call, target, changes) }
+            .ifEmpty { updateProperties(call, target, changes) }
         if (refusals.isEmpty() && call.preferences.isMinimal) {
             call.preferencesApplied(MINIMAL)
             return call.respond(HttpStatusCode.NoContent)
@@ -736,7 +858,7 @@ internal class WebDavHandler(
     }
 
     /** Makes all of [changes] or none of them, returning why if they could not be stored. */
-    private suspend fun update(
+    private suspend fun updateProperties(
         call: ApplicationCall,
         target: Target,
         changes: List<PropertyChange>,
@@ -852,6 +974,9 @@ internal class WebDavHandler(
             ORDERPATCH to WebDavHandler::orderpatch,
             REPORT to WebDavHandler::report,
             ACL to WebDavHandler::acl,
+            VERSION_CONTROL to WebDavHandler::versionControl,
+            CHECKIN to WebDavHandler::checkIn,
+            UPDATE to WebDavHandler::update,
         )
     }
 }
@@ -975,7 +1100,7 @@ private fun ApplicationCall.depth(default: Int): Int = when (request.headers[Htt
 private val Reason.status: HttpStatusCode
     get() = when (this) {
         Reason.NotFound -> HttpStatusCode.NotFound
-        Reason.ParentNotFound, Reason.NotOrdered -> HttpStatusCode.Conflict
+        Reason.ParentNotFound, Reason.NotOrdered, Reason.VersionNotKept -> HttpStatusCode.Conflict
         Reason.AlreadyExists, Reason.IsCollection -> HttpStatusCode.MethodNotAllowed
         Reason.Forbidden, Reason.NotPermitted, Reason.NamedPermissionsNotSupported, Reason.NameNotAllowed,
         Reason.PositionNotFound,
@@ -992,8 +1117,12 @@ internal val Resource?.methods: List<HttpMethod>
         this == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL, LOCK, MKREDIRECTREF)
         redirect != null -> commonMethods + UPDATEREDIRECTREF
         isCollection -> commonMethods + listOf(HttpMethod.Post, BIND, UNBIND, REBIND, ORDERPATCH)
-        else -> commonMethods + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put)
+        else -> commonMethods + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put) +
+            if (canHaveVersions) listOf(VERSION_CONTROL, CHECKIN, UPDATE) else emptyList()
     }
+
+/** Whether nothing can be done to change where this is: it is the path of a principal or a version. */
+private val ResourcePath.isFixed: Boolean get() = isWithin(Principals.ROOT) || isWithin(VersionPath.ROOT)
 
 private fun ApplicationCall.allow(resource: Resource?) =
     response.header(HttpHeaders.Allow, resource.methods.joinToString { it.value })

@@ -89,19 +89,30 @@ CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_DAC_READ_SEARCH
 NoNewPrivileges=true
 ```
 
-### Telling clients what has changed
+### Snapshots
 
-Some clients can ask for only what has changed since the last time (RFC 6578). kdav uses ZFS snapshots for that, and
-offers it if the Linux user that runs kdav may make and destroy them. Root needs this permission too, if the service
-takes its powers away as above:
+kdav uses ZFS snapshots to tell clients what has changed, and for the versions of files. It offers both if the Linux
+user that runs kdav may make and destroy snapshots. Root needs this permission too, if the service takes its powers
+away as above:
 
 ```
 sudo zfs allow <user> snapshot,destroy,mount <dataset>
 ```
 
-The snapshots are called `kdav-sync-` and the time. kdav makes one only when a client asks and something has changed,
-and destroys it after 7 days. Until then, deleting files does not free their space. If you need it sooner, you can
-destroy these snapshots yourself; clients then look at everything again.
+**What has changed:** some clients can ask for only what is different since the last time (RFC 6578). These snapshots
+are called `kdav-sync-` and the time. kdav makes one only when a client asks and something has changed, and destroys it
+after 7 days. Until then, deleting files does not free their space. If you need it sooner, you can destroy these
+snapshots yourself; clients then look at everything again.
+
+**Versions:** clients that support RFC 3253 can list and read earlier versions of a file, and go back to one. Every
+snapshot that you make, by hand or with a tool, has a version of every file. Clients can also ask for a version of one
+file, for which kdav makes a snapshot called `kdav-version-`, the time and a number. Anyone who may change a file can do
+that. **kdav never destroys these**, so space that was in use at the time is not freed until you do:
+
+```
+zfs list -t snapshot -o name,used <dataset>
+sudo zfs destroy <dataset>@<snapshot>
+```
 
 - [PLAN.md](PLAN.md): decisions, deviations from the RFCs, test strategy and order of work
 - [docs/STANDARDS.md](docs/STANDARDS.md): progress against each RFC

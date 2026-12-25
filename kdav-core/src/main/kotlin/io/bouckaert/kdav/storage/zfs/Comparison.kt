@@ -3,22 +3,9 @@ package io.bouckaert.kdav.storage.zfs
 import io.bouckaert.kdav.storage.Change
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.NotDirectoryException
 import java.nio.file.Path
-import java.nio.file.attribute.FileTime
-
-/** A file or directory as it is, or as it was in a snapshot. */
-internal class Version(
-    val path: Path,
-    val isDirectory: Boolean,
-    val inode: Long,
-    val size: Long,
-    val modified: FileTime,
-    /** When anything about this last changed, including attributes and permissions. No program can set it. */
-    val changed: FileTime,
-)
 
 /** A difference between two versions of a collection. The [path] is relative to the collection. */
 internal class Difference(val path: List<String>, val kind: Change.Kind, val isDirectory: Boolean)
@@ -30,12 +17,12 @@ internal class Difference(val path: List<String>, val kind: Change.Kind, val isD
 internal class Comparison(
     /** Where in the collection something else is mounted. That is in no snapshot of this dataset. */
     private val mounts: Set<List<String>>,
-    private val isReadable: (Version) -> Boolean,
+    private val isReadable: (Entry) -> Boolean,
     /** What clients can set, other than the content. */
-    private val attributes: (Version) -> Map<String, ByteArray>,
+    private val attributes: (Entry) -> Map<String, ByteArray>,
 ) {
     /** One path in both versions. At least one of them has something there. */
-    private class Pair(val path: List<String>, val old: Version?, val new: Version?)
+    private class Pair(val path: List<String>, val old: Entry?, val new: Entry?)
 
     /**
      * What is different in [new] from [old], or everything if that is null. With [recurse] this includes what is in
@@ -68,7 +55,7 @@ internal class Comparison(
         return if (isCovered) Change.Kind.Changed else Change.Kind.NotCovered
     }
 
-    private fun isSame(old: Version, new: Version): Boolean {
+    private fun isSame(old: Entry, new: Entry): Boolean {
         if (isIdentical(old, new)) return true
         if (old.inode != new.inode || old.isDirectory != new.isDirectory) return false
         // What is in a directory is compared separately.
@@ -79,10 +66,10 @@ internal class Comparison(
         return before.keys == now.keys && before.all { (name, value) -> value.contentEquals(now[name]) }
     }
 
-    private fun isIdentical(old: Version, new: Version) = old.inode == new.inode && old.changed == new.changed
+    private fun isIdentical(old: Entry, new: Entry) = old.inode == new.inode && old.changed == new.changed
 
     /** Leaves out files that are the same, which are nearly all of them. */
-    private fun pairs(directory: List<String>, old: Map<String, Version>?, new: Map<String, Version>?): List<Pair> =
+    private fun pairs(directory: List<String>, old: Map<String, Entry>?, new: Map<String, Entry>?): List<Pair> =
         (old.orEmpty().keys + new.orEmpty().keys).sorted().mapNotNull { name ->
             val before = old?.get(name)
             val now = new?.get(name)
@@ -91,10 +78,10 @@ internal class Comparison(
         }
 
     /** Null if the user may not look in there. */
-    private fun members(directory: Path): Map<String, Version>? = try {
+    private fun members(directory: Path): Map<String, Entry>? = try {
         Files.newDirectoryStream(directory).use { it.toList() }
             .filterNot { isReserved(it.fileName.toString()) }
-            .mapNotNull { path -> versionAt(path)?.let { path.fileName.toString() to it } }.toMap()
+            .mapNotNull { path -> Entry.at(path)?.let { path.fileName.toString() to it } }.toMap()
     } catch (_: AccessDeniedException) {
         null
     } catch (_: NoSuchFileException) {
@@ -104,27 +91,6 @@ internal class Comparison(
     }
 
     private companion object {
-        const val ATTRIBUTES = "unix:isDirectory,isRegularFile,ino,size,lastModifiedTime,ctime"
-
-        /** Null if there is no resource there. */
-        fun versionAt(path: Path): Version? {
-            val attributes: Map<String, Any?> = try {
-                Files.readAttributes(path, ATTRIBUTES, NOFOLLOW_LINKS)
-            } catch (_: NoSuchFileException) {
-                return null
-            }
-            val isDirectory = attributes["isDirectory"] as Boolean
-            if (!isDirectory && attributes["isRegularFile"] != true) return null
-            return Version(
-                path,
-                isDirectory,
-                attributes["ino"] as Long,
-                attributes["size"] as Long,
-                attributes["lastModifiedTime"] as FileTime,
-                attributes["ctime"] as FileTime,
-            )
-        }
-
         /** The order that members are visited in. */
         fun compare(path: List<String>, other: List<String>): Int =
             path.zip(other).firstNotNullOfOrNull { (a, b) -> a.compareTo(b).takeIf { it != 0 } }

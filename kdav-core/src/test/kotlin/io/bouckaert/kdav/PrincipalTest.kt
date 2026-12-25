@@ -64,9 +64,9 @@ class PrincipalTest {
         val response = send("OPTIONS", alice) { headers["X-User"] = "alice" }
         assertEquals(200, response.status.value)
         assertEquals("OPTIONS, PROPFIND, REPORT", response.headers["Allow"])
-        assertEquals("bind, access-control", response.headers["DAV"])
+        assertEquals("bind, access-control, version-control, update", response.headers["DAV"])
         val others = "GET HEAD PUT POST DELETE PROPPATCH MKCOL COPY MOVE LOCK UNLOCK BIND UNBIND REBIND " +
-            "MKREDIRECTREF UPDATEREDIRECTREF ORDERPATCH ACL"
+            "MKREDIRECTREF UPDATEREDIRECTREF ORDERPATCH ACL VERSION-CONTROL CHECKIN UPDATE"
         for (method in others.split(' ')) assertEquals(405, status("alice", method, alice), method)
         send("PUT", "/a", "x")
         for (method in listOf("COPY", "MOVE")) {

@@ -23,8 +23,8 @@ import io.bouckaert.kdav.storage.Permissions
 import io.bouckaert.kdav.storage.Placement
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.PutResult
-import io.bouckaert.kdav.storage.RESERVED_PREFIX
 import io.bouckaert.kdav.storage.Quota
+import io.bouckaert.kdav.storage.RESERVED_PREFIX
 import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourceFailure
@@ -36,9 +36,12 @@ import io.bouckaert.kdav.storage.Sync
 import io.bouckaert.kdav.storage.SyncResult
 import io.bouckaert.kdav.storage.SystemUser
 import io.bouckaert.kdav.storage.TransferResult
+import io.bouckaert.kdav.storage.Version
+import io.bouckaert.kdav.storage.Versions
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.slf4j.LoggerFactory
 import org.w3c.dom.Element
 import org.xml.sax.SAXException
 import java.io.IOException
@@ -373,7 +376,12 @@ public class ZfsStore private constructor(
             .sorted()
             .mapNotNull { stat(it) }
 
-    override suspend fun open(path: ResourcePath): Content = io {
+    override suspend fun open(path: ResourcePath, version: String?): Content = io {
+        if (version != null) {
+            val source = readableVersion(path, version)
+            val channel = FileChannel.open(source.entry.path, READ, NOFOLLOW_LINKS)
+            return@io Content(source.resource, Channels.newInputStream(channel))
+        }
         val entry = resolve(path) ?: throw StoreException(Reason.NotFound)
         if (entry.isDirectory) throw StoreException(Reason.IsCollection)
         // Held so that an overwrite cannot fall between reading the attributes and opening the file.
@@ -643,27 +651,32 @@ public class ZfsStore private constructor(
         recurse: Boolean,
         lockTokens: Set<String>,
         position: Position?,
+        version: String?,
         check: (source: Resource, destination: Resource?) -> Unit,
     ): TransferResult = io {
-        val source = resolve(from) ?: throw StoreException(Reason.NotFound)
-        val target = transferTarget(from, to)
+        val saved = version?.let { readableVersion(from, it) }
+        val source = saved?.entry ?: resolve(from) ?: throw StoreException(Reason.NotFound)
+        val checkSource = { current: Entry, destination: Resource? ->
+            check(saved?.resource ?: resource(current), destination)
+        }
+        val target = if (saved == null) transferTarget(from, to) else newMember(to)
         val existing = stat(target)
         if (existing?.isSameFile(source) == true) throw StoreException(Reason.Forbidden)
         // Checked again when the copy is complete. Checking now saves a pointless copy.
-        check(resource(source), existing?.let { resource(it) })
+        checkSource(source, existing?.let { resource(it) })
         requireTokenToCopy(source, existing, target, to, lockTokens)
         requirePlace(target, position, lockTokens)
 
         // Changing something does not need permission to add to the collection that it is in.
         val isInside = existing != null && existing.isDirectory == source.isDirectory && !canChange(target.parent)
-        if (isInside && !source.isDirectory) return@io copyOver(source, existing, lockTokens, position, check)
+        if (isInside && !source.isDirectory) return@io copyOver(source, existing, lockTokens, position, checkSource)
         // A hidden copy, so that nobody sees half of it. Copying a collection into itself skips it.
         val copy = if (isInside) temporaryMember(target) else temporarySibling(target)
         try {
             val failures = mutableListOf<ResourceFailure>()
             copyTree(source, from, copy, to, recurse, failures, copies = mutableMapOf())
             val result = apply(statExisting(copy), target, to, lockTokens, position) { replaced ->
-                check(resource(statExisting(source.path)), replaced?.let { resource(it) })
+                checkSource(statExisting(source.path), replaced?.let { resource(it) })
             }
             if (result.failures.isEmpty()) TransferResult(result.created, failures, result.resource) else result
         } finally {
@@ -677,13 +690,13 @@ public class ZfsStore private constructor(
         existing: Entry,
         lockTokens: Set<String>,
         position: Position?,
-        check: (source: Resource, destination: Resource?) -> Unit,
+        check: (source: Entry, destination: Resource?) -> Unit,
     ): TransferResult = change(listOf(source, existing)) {
         val current = stat(existing.path)?.takeIf { it.isSameFile(existing) }
             ?: throw StoreException(Reason.NotPermitted) // it has gone, and cannot be created again
         val currentSource = statExisting(source.path)
         if (!currentSource.isSameFile(source)) throw StoreException(Reason.NotFound)
-        check(resource(currentSource), resource(current))
+        check(currentSource, resource(current))
         requireToken(current, lockTokens)
         updating(current, position) { update(currentSource, current) }
         TransferResult(false, emptyList(), resource(statExisting(current.path)))
@@ -740,10 +753,10 @@ public class ZfsStore private constructor(
         for ((name, value) in attributesToCopy(source)) replaceAttribute(target, name, value)
     }
 
-    private fun attributesToCopy(source: Path): Map<String, ByteArray> {
-        val view = attributeView(source)
-        return view.readAll { it !in ATTRIBUTES_NOT_COPIED }
-    }
+    private fun attributesToCopy(source: Path, isWanted: (String) -> Boolean = ::isCopied): Map<String, ByteArray> =
+        attributeView(source).readAll(isWanted)
+
+    private fun isCopied(attribute: String) = attribute !in ATTRIBUTES_NOT_COPIED
 
     /** What has to happen for a copy to take effect at [parent]'s member. */
     private class Changes(val parent: Entry) {
@@ -872,16 +885,16 @@ public class ZfsStore private constructor(
         Files.move(copy.path, target, ATOMIC_MOVE)
     }
 
-    /** Gives [existing] the content and properties of [copy]. */
-    private fun update(copy: Entry, existing: Entry) {
+    /** Gives [existing] the content of [copy], and the attributes that are [wanted] in place of its own. */
+    private fun update(copy: Entry, existing: Entry, wanted: (String) -> Boolean = ::isCopied) {
         if (!existing.isDirectory) FileChannel.open(copy.path, READ).use { requireRoom(it, existing) }
-        val previous = readAnyway { attributesToCopy(existing.path) }
+        val previous = readAnyway { attributesToCopy(existing.path, wanted) }
         try {
-            replaceAttributes(existing.path, attributesToCopy(copy.path))
+            replaceAttributes(existing.path, attributesToCopy(copy.path, wanted), wanted)
             if (!existing.isDirectory) FileChannel.open(copy.path, READ).use { replaceContent(it, existing) }
         } catch (e: IOException) {
             try {
-                replaceAttributes(existing.path, previous)
+                replaceAttributes(existing.path, previous, wanted)
             } catch (again: IOException) {
                 e.addSuppressed(again)
             }
@@ -889,9 +902,9 @@ public class ZfsStore private constructor(
         }
     }
 
-    private fun replaceAttributes(path: Path, attributes: Map<String, ByteArray>) {
+    private fun replaceAttributes(path: Path, attributes: Map<String, ByteArray>, wanted: (String) -> Boolean) {
         val names = readAnyway { attributeView(path).list() }
-        for (name in names - ATTRIBUTES_NOT_COPIED - attributes.keys) replaceAttribute(path, name, null)
+        for (name in names.filter(wanted) - attributes.keys) replaceAttribute(path, name, null)
         for ((name, value) in attributes) replaceAttribute(path, name, value)
     }
 
@@ -1473,53 +1486,7 @@ public class ZfsStore private constructor(
     private fun toPath(path: Path) =
         ResourcePath(if (path == root) emptyList() else root.relativize(path).map { it.toString() })
 
-    private class Entry(
-        val path: Path,
-        val isDirectory: Boolean,
-        val device: Long,
-        val inode: Long,
-        val size: Long,
-        val modified: FileTime,
-        val created: FileTime,
-        links: Int,
-        val mode: Int,
-        val owner: Int,
-        val group: Int,
-    ) {
-        val name: String get() = path.fileName.toString()
-
-        /** Whether this is a file with several paths, which RFC 5842 calls bindings. */
-        val isShared: Boolean = !isDirectory && links > 1
-
-        /** The same for every path of a file. */
-        val file: Pair<Long, Long> get() = device to inode
-
-        fun isSameFile(other: Entry) = file == other.file
-    }
-
-    /** Null if there is nothing at [path], or if it is a symlink or special file. */
-    private fun stat(path: Path): Entry? {
-        val attributes: Map<String, Any?> = try {
-            Files.readAttributes(path, ATTRIBUTES, NOFOLLOW_LINKS)
-        } catch (_: NoSuchFileException) {
-            return null
-        }
-        val isDirectory = attributes["isDirectory"] as Boolean
-        if (!isDirectory && attributes["isRegularFile"] != true) return null
-        return Entry(
-            path,
-            isDirectory,
-            attributes["dev"] as Long,
-            attributes["ino"] as Long,
-            attributes["size"] as Long,
-            attributes["lastModifiedTime"] as FileTime,
-            attributes["creationTime"] as FileTime,
-            attributes["nlink"] as Int,
-            attributes["mode"] as Int,
-            attributes["uid"] as Int,
-            attributes["gid"] as Int,
-        )
-    }
+    private fun stat(path: Path): Entry? = Entry.at(path)
 
     private fun statExisting(path: Path): Entry = stat(path) ?: throw StoreException(Reason.NotFound)
 
@@ -1563,15 +1530,16 @@ public class ZfsStore private constructor(
         inherited: List<Lock> = inheritedLocks(entry),
         attributes: Map<String, ByteArray> = attributesOf(entry),
     ): Resource {
-        val modified = entry.modified.toInstant()
         val redirect = redirect(entry) { attributes }
+        val canHaveVersions = lazy {
+            redirect == null && snapshots.datasetOf(if (entry.isDirectory) entry.path else entry.path.parent) != null
+        }
         return Resource(
             isCollection = entry.isDirectory,
             created = entry.created.toInstant(),
-            modified = modified,
+            modified = entry.modified.toInstant(),
             length = if (entry.isDirectory) 0 else entry.size,
-            etag = if (entry.isDirectory || redirect != null) null else
-                "\"%x-%x-%x.%x\"".format(entry.inode, entry.size, modified.epochSecond, modified.nano),
+            etag = if (entry.isDirectory || redirect != null) null else etag(entry),
             contentType = attributes[CONTENT_TYPE]?.decodeToString(),
             redirect = redirect,
             orderingType = if (entry.isDirectory) order(attributes)?.type else null,
@@ -1579,13 +1547,22 @@ public class ZfsStore private constructor(
             canChangePermissions = isOwn(entry),
             access = lazy { asUser { access(entry) } },
             permissions = lazy { asUser { permissions(entry) } },
-            // One damaged attribute must not make a whole collection unlistable.
-            properties = lazy { runCatching { properties(attributes) }.getOrDefault(emptyMap()) },
+            properties = lazy { readableProperties(attributes) },
             quota = lazy { if (entry.isDirectory) asUser { quota(entry.path) } else null },
             id = lazy { asUser { id(entry) } },
             sync = lazy { if (entry.isDirectory) userSyncOf(entry.path) else null },
+            canHaveVersions,
+            versions = lazy { if (entry.isDirectory || !canHaveVersions.value) null else versionsOf(entry) },
         )
     }
+
+    private fun etag(entry: Entry): String = entry.modified.toInstant().let {
+        "\"%x-%x-%x.%x\"".format(entry.inode, entry.size, it.epochSecond, it.nano)
+    }
+
+    /** One damaged attribute must not make a whole collection unlistable. */
+    private fun readableProperties(attributes: Map<String, ByteArray>): Map<QName, Element> =
+        runCatching { properties(attributes) }.getOrDefault(emptyMap())
 
     /** Null if [entry] has just been deleted, or the application does not allow native calls. */
     private fun permissions(entry: Entry): Permissions? = try {
@@ -1799,6 +1776,218 @@ public class ZfsStore private constructor(
         else -> Reason.Forbidden
     }
 
+    /** The histories of the files with this [inode] that snapshots have at [path], by when they were created. */
+    private fun historiesAt(path: Path, inode: Long): Map<FileTime, FileHistory> = asServer {
+        val dataset = snapshots.datasetOf(path.parent)
+        val saved = dataset?.let { snapshots.withVersionsOf(it, inode) }.orEmpty().mapNotNull { snapshot ->
+            entryIn(snapshot, path)?.takeIf { !it.isDirectory && it.inode == inode }?.let { snapshot to it }
+        }
+        saved.groupBy { (_, entry) -> entry.created }.mapNotNull { (created, states) ->
+            // While that time stays the same, so does everything else.
+            val attributes = states.distinctBy { (_, entry) -> entry.changed }
+                .associate { (_, entry) -> entry.changed to attributesOfVersion(entry) }
+            val known = states.mapNotNull { (snapshot, entry) ->
+                attributes[entry.changed]?.let { SavedState(snapshot, entry, it) }
+            }
+            if (known.isEmpty()) null else created to FileHistory(known)
+        }.toMap()
+    }
+
+    /** What was at [path] in the [snapshot]. Null if there was nothing, or it cannot be read. */
+    private fun entryIn(snapshot: Snapshots.Snapshot, path: Path): Entry? = try {
+        var entry = stat(snapshot.path(snapshot.dataset.mountPoint))
+        for (name in snapshot.dataset.mountPoint.relativize(path)) {
+            entry = entry?.takeIf { it.isDirectory }?.let { stat(it.path.resolve(name)) }
+        }
+        entry
+    } catch (_: FileSystemException) {
+        null
+    }
+
+    /** Null if [entry] is not an ordinary file, or cannot be read. */
+    private fun attributesOfVersion(entry: Entry): Map<String, ByteArray>? = try {
+        val attributes = readAttributes(entry.path)
+        if (redirect(entry) { attributes } == null) attributes.filterKeys { it in ATTRIBUTES_OF_VERSIONS } else null
+    } catch (_: FileSystemException) {
+        null
+    }
+
+    /** Null if there are no versions of [file]. */
+    private fun historyOf(file: Entry): FileHistory? = historiesAt(file.path, file.inode)[file.created]
+
+    private fun isCheckedIn(file: Entry, history: FileHistory): Boolean =
+        asServer { attributesOfVersion(file) }?.let { history.isLatest(fingerprint(file, it)) } == true
+
+    private fun versionsOf(file: Entry): Versions? {
+        val history = historyOf(file) ?: return null
+        val isCheckedIn = isCheckedIn(file, history)
+        val path = pathOf(file)
+        val all = history.versions.associateWith { version(path, it, history, isCheckedIn) }
+        return Versions(all.values.toList(), all.getValue(history.latest), isCheckedIn)
+    }
+
+    override suspend fun versions(path: ResourcePath, version: String): List<Version> = io {
+        val history = historyWith(path, version) ?: return@io emptyList()
+        val file = try {
+            asServer { resolve(path) }?.takeIf { isSameFile(it, history.latest.state.entry) }
+        } catch (_: AccessDeniedException) {
+            null
+        }
+        val isCheckedIn = file == null || isCheckedIn(file, history)
+        history.versions.map { version(path, it, history, isCheckedIn) }
+    }
+
+    /** Whether what is [present] is the file that [saved] is from. A snapshot has another device number. */
+    private fun isSameFile(present: Entry, saved: Entry) =
+        present.inode == saved.inode && present.created == saved.created
+
+    /** The history that the [version] with this ID is in, if there was one at [path]. */
+    private fun historyWith(path: ResourcePath, version: String): FileHistory? {
+        val id = VersionId.parse(version)
+        if (id == null || path.isRoot || path.segments.any { isReserved(it) }) return null
+        return historiesAt(path.segments.fold(root) { directory, name -> directory.resolve(name) }, id.inode).values
+            .find { history -> history.versions.any { it.id == id } }
+    }
+
+    private fun version(path: ResourcePath, saved: SavedVersion, history: FileHistory, isCheckedIn: Boolean): Version {
+        val entry = saved.state.entry
+        val attributes = saved.state.attributes
+        val resource = Resource(
+            isCollection = false,
+            created = entry.created.toInstant(),
+            modified = entry.modified.toInstant(),
+            length = entry.size,
+            etag = etag(entry),
+            contentType = attributes[CONTENT_TYPE]?.decodeToString(),
+            redirect = null,
+            orderingType = null,
+            locks = emptyList(),
+            canChangePermissions = false,
+            access = lazy { asUser { accessToVersion(entry, path) } },
+            permissions = lazy { asUser { permissions(entry) } },
+            properties = lazy { readableProperties(attributes) },
+            quota = lazyOf(null),
+            id = lazy { idOfVersion(path, saved.id) },
+            sync = lazyOf(null),
+            canHaveVersions = lazyOf(true),
+            versions = lazyOf(null),
+        )
+        return Version(
+            saved.id.toString(),
+            name = saved.state.snapshot.run { made?.toString() ?: label },
+            resource,
+            predecessor = saved.predecessor?.id?.toString(),
+            successors = history.successorsOf(saved).map { it.id.toString() },
+            isCheckedOut = !isCheckedIn && saved === history.latest,
+        )
+    }
+
+    /**
+     * What the user may do with a version. The permissions that it had then still count, because the snapshot has them
+     * too. So do the present ones, so that taking away access to a file takes away its history.
+     */
+    private fun accessToVersion(entry: Entry, path: ResourcePath): Set<Access> {
+        val canRead = Access.Read in access(entry) && try {
+            val present = resolve(path)
+            present == null || !isSameFile(present, entry) || Access.Read in access(present)
+        } catch (_: AccessDeniedException) {
+            false
+        }
+        return if (canRead) setOf(Access.Read) else emptySet()
+    }
+
+    /** A version is a resource of its own, and has a URL for each path of the file. */
+    private fun idOfVersion(path: ResourcePath, version: VersionId): UUID? = try {
+        val store = asServer { NativeCalls.fileId(root) }
+        store?.let { uuid(it, (listOf(version.toString()) + path.segments).joinToString("/").toByteArray()) }
+    } catch (_: IllegalCallerException) {
+        null
+    }
+
+    private class ReadableVersion(val entry: Entry, val resource: Resource)
+
+    private fun readableVersion(path: ResourcePath, version: String): ReadableVersion {
+        val history = historyWith(path, version) ?: throw StoreException(Reason.NotFound)
+        val saved = history.versions.first { it.id.toString() == version }
+        return readableVersion(path, saved, history)
+    }
+
+    private fun readableVersion(path: ResourcePath, saved: SavedVersion, history: FileHistory): ReadableVersion {
+        val resource = version(path, saved, history, isCheckedIn = true).resource
+        if (Access.Read !in resource.access) throw StoreException(Reason.NotPermitted)
+        return ReadableVersion(saved.state.entry, resource)
+    }
+
+    override suspend fun addVersion(
+        path: ResourcePath,
+        lockTokens: Set<String>,
+        isWanted: (Resource) -> Boolean,
+    ): Version? = io {
+        val file = resolve(path) ?: throw StoreException(Reason.NotFound)
+        historyOf(file) // this can take a while the first time, so not while holding up others
+        change(file) {
+            val current = statExisting(file.path)
+            if (!current.isSameFile(file)) throw StoreException(Reason.NotFound)
+            val resource = resource(current)
+            val isWantedNow = isWanted(resource)
+            requireToken(current, lockTokens)
+            if (Access.Write !in resource.access) throw StoreException(Reason.NotPermitted)
+            if (!isWantedNow) return@change null
+            if (current.isDirectory || !resource.canHaveVersions) throw StoreException(Reason.Forbidden)
+            // Without its properties there would be no telling later whether it has changed.
+            if (asServer { attributesOfVersion(current) } == null) throw StoreException(Reason.NotPermitted)
+            keepVersion(current)
+            checkNotNull(versionsOf(current)).current
+        }
+    }
+
+    /** Makes a snapshot because of [file], which can be the same as the version [restored] again. */
+    private fun keepVersion(file: Entry, restored: VersionId? = null) {
+        try {
+            val dataset = snapshots.datasetOf(file.path.parent) ?: throw IOException("There cannot be snapshots")
+            snapshots.createVersion(dataset, file.inode, restored)
+        } catch (e: IOException) {
+            logger.warn("Could not keep a version of {}: {}", file.path, e.message)
+            throw StoreException(Reason.VersionNotKept, e)
+        }
+    }
+
+    override suspend fun restoreVersion(
+        path: ResourcePath,
+        version: String,
+        lockTokens: Set<String>,
+        check: (Resource) -> Unit,
+    ): Resource = io {
+        val file = resolve(path) ?: throw StoreException(Reason.NotFound)
+        check(resource(file))
+        change(file) {
+            val current = statExisting(file.path)
+            if (!current.isSameFile(file)) throw StoreException(Reason.NotFound)
+            check(resource(current))
+            requireToken(current, lockTokens)
+            val history = if (current.isDirectory) null else historyOf(current)
+            val wanted = history?.versions?.find { it.id.toString() == version }
+            if (wanted == null || !isCheckedIn(current, history)) throw StoreException(Reason.Forbidden)
+            if (wanted !== history.latest) restore(current, readableVersion(path, wanted, history), wanted.id, history)
+            resource(statExisting(file.path))
+        }
+    }
+
+    /** Makes [file] the same as [version] and keeps that in a snapshot, or leaves it as it was. */
+    private fun restore(file: Entry, version: ReadableVersion, id: VersionId, history: FileHistory) {
+        update(version.entry, file) { it in ATTRIBUTES_OF_VERSIONS }
+        try {
+            keepVersion(file, id)
+        } catch (e: StoreException) {
+            // Nothing would show that this is an earlier version, so do not leave it half done.
+            runCatching {
+                update(history.latest.state.entry, file) { it in ATTRIBUTES_OF_VERSIONS }
+                Files.setLastModifiedTime(file.path, file.modified)
+            }.onFailure { e.addSuppressed(it) }
+            throw e
+        }
+    }
+
     private fun syncOf(directory: Path): CollectionSync? {
         val dataset = snapshots.datasetOf(directory) ?: return null
         val mounts = Mount.all().filter { it.point != directory && it.point.startsWith(directory) }
@@ -1838,6 +2027,7 @@ public class ZfsStore private constructor(
     override suspend fun removeExpired(): Unit = io { snapshots.destroyExpired(root) }
 
     private companion object {
+        val logger = LoggerFactory.getLogger(ZfsStore::class.java)!!
         const val UPLOAD_PREFIX = RESERVED_PREFIX + "upload-"
 
         /** The bit in a directory's mode that restricts deletion. */
@@ -1848,8 +2038,6 @@ public class ZfsStore private constructor(
 
         /** In Linux, for one extended attribute. */
         const val MAX_ATTRIBUTE_SIZE = 64 * 1024
-        const val ATTRIBUTES =
-            "unix:isDirectory,isRegularFile,dev,ino,size,lastModifiedTime,creationTime,nlink,mode,uid,gid"
 
         /** The attributes that hold a file's ACL, and the one that new files in a directory get. */
         const val ACL = "system.posix_acl_access"
@@ -1867,6 +2055,9 @@ public class ZfsStore private constructor(
 
         /** Attributes that a copy does not get, and does not lose if it is overwritten. */
         val ATTRIBUTES_NOT_COPIED = setOf(LOCKS, BINDINGS)
+
+        /** What a version has besides the content. */
+        val ATTRIBUTES_OF_VERSIONS = setOf(CONTENT_TYPE, LANGUAGE, PROPERTIES)
 
         /** Near a quota, ZFS makes every write wait for the disk, so many small ones would take minutes. */
         const val WRITE_SIZE = 256 * 1024

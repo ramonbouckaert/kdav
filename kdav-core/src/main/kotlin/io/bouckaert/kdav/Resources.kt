@@ -5,6 +5,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.Version
 import io.bouckaert.kdav.storage.zfs.uuid
 import java.util.UUID
 
@@ -19,6 +20,7 @@ internal class Resources(
     private var rootId: UUID? = null
 
     suspend fun find(path: ResourcePath): Described? {
+        VersionPath.parse(path)?.let { version -> return store.version(version)?.let { located(path, it) } }
         if (!path.isWithin(Principals.ROOT)) {
             return store.find(path, target)?.let { LocatedResource(target, path, it, user) }
         }
@@ -30,6 +32,16 @@ internal class Resources(
             else -> null
         }
     }
+
+    /** Every version of a file, given one of them or the file itself. Empty if it is not under version control. */
+    suspend fun versions(resource: LocatedResource): List<LocatedResource> {
+        val path = VersionPath.parse(resource.path)
+        val versions = if (path == null) resource.resource.versions?.all.orEmpty() else store.versions(path)
+        return versions.map { located(VersionPath(path?.file ?: resource.path, it.id).path, it) }
+    }
+
+    private fun located(path: ResourcePath, version: Version) =
+        LocatedResource(target, path, version.resource, user, version)
 
     suspend fun members(collection: Described): List<Described> =
         if (collection is PrincipalResource) {
@@ -64,9 +76,9 @@ internal class Resources(
     }
 }
 
-/** Finds a resource, or says which collection on the way there the user may not look in. */
+/** Finds a resource or a version, or says which collection on the way there the user may not look in. */
 internal suspend fun ResourceStore.find(path: ResourcePath, target: Target): Resource? = try {
-    find(path)
+    VersionPath.parse(path)?.let { version(it)?.resource } ?: find(path)
 } catch (e: StoreException) {
     if (e.reason != Reason.NotPermitted) throw e
     val found = generateSequence(path) { if (it.isRoot) null else it.parent }.drop(1).toList()

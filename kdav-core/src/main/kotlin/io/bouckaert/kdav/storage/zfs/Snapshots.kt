@@ -13,21 +13,50 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 
-/** Makes and removes the ZFS snapshots that sync tokens stand for. Their names are [prefix] and the time. */
-internal class Snapshots(private val prefix: String = "kdav-sync-") {
+/**
+ * Makes, finds and removes ZFS snapshots. The names of those for sync tokens are [prefix], `sync-` and the time. The
+ * names of those for versions are [prefix], `version-`, the time and the inode number of the file. If that version was
+ * an earlier one again, its hash comes last.
+ */
+internal class Snapshots(
+    private val prefix: String = "kdav-",
+    /** Whether files can have versions in snapshots that something else made. */
+    private val includesOthers: Boolean = true,
+) {
+    private val syncPrefix = "${prefix}sync-"
+    private val versionName = Regex("${Regex.escape(prefix)}version-($TIME)-(([0-9a-f]+)(?:-[0-9a-f]{32})?)")
+
     /** A dataset whose top directory is at [mountPoint]. */
     class Dataset(val name: String, val mountPoint: Path) {
         /** ZFS shows every snapshot in here. */
         val snapshots: Path = mountPoint.resolve(SNAPSHOT_DIRECTORY).resolve("snapshot")
     }
 
-    inner class Snapshot(val dataset: Dataset, val time: String) {
-        val name: String get() = "${dataset.name}@$prefix$time"
-        private val root: Path get() = dataset.snapshots.resolve(prefix + time)
+    inner class Snapshot(val dataset: Dataset, val label: String) {
+        val name: String get() = "${dataset.name}@$label"
+        private val root: Path get() = dataset.snapshots.resolve(label)
+        private val version = versionName.matchEntire(label)?.groupValues
+
+        /** The time in the name, if kdav made this. */
+        val time: String = version?.get(1) ?: label.removePrefix(syncPrefix)
+
+        /** The inode number of the only file that this has a version of, or null if it can have one of any file. */
+        val inode: Long? = version?.get(3)?.toLongOrNull(16)
+
+        /** The earlier version that the file had been changed back to, if this was made because of that. */
+        val restored: VersionId? = version?.get(2)?.let { VersionId.parse(it) }
+
+        /** When kdav made this, or null if something else did. */
+        val made: Instant?
+            get() = try {
+                timeFormat.parse(time, Instant::from)
+            } catch (_: DateTimeParseException) {
+                null
+            }
 
         /** Only the list is right: once looked at, the directory of a destroyed snapshot stays, and is empty. */
         fun exists(): Boolean = try {
-            Files.newDirectoryStream(dataset.snapshots) { it.fileName == root.fileName }.use { it.any() }
+            Files.newDirectoryStream(dataset.snapshots) { it.fileName.toString() == label }.use { it.any() }
         } catch (_: FileSystemException) {
             false
         }
@@ -68,30 +97,41 @@ internal class Snapshots(private val prefix: String = "kdav-sync-") {
         } catch (e: IOException) {
             if (e.isBusy) null else e.message // it is allowed, and will be destroyed when it expires
         }
-        if (problem != null && previous == null) logger.warn("No sync-collection on {}: {}", dataset.name, problem)
+        if (problem != null && previous == null) logger.warn("No sync or versions on {}: {}", dataset.name, problem)
         trials[dataset.name] = Trial(problem == null, System.nanoTime())
         return problem == null
     }
 
-    fun create(dataset: Dataset): Snapshot =
-        Snapshot(dataset, timeFormat.format(Instant.now())).also { zfs("snapshot", it.name) }
+    /** Makes a snapshot for a sync token. */
+    fun create(dataset: Dataset): Snapshot = create(dataset, syncPrefix + now())
 
-    /** The snapshot with this [time], or null if it is gone. */
-    fun find(dataset: Dataset, time: String): Snapshot? = Snapshot(dataset, time).takeIf { it.exists() }
+    /** Makes a snapshot for a version of the file with this [inode]. It can be an earlier version, [restored]. */
+    fun createVersion(dataset: Dataset, inode: Long, restored: VersionId? = null): Snapshot =
+        create(dataset, "${prefix}version-${now()}-${restored ?: inode.toString(16)}")
 
-    fun latest(dataset: Dataset): Snapshot? = all(dataset).maxByOrNull { it.time }
+    private fun create(dataset: Dataset, label: String): Snapshot =
+        Snapshot(dataset, label).also { zfs("snapshot", it.name) }
 
-    private fun all(dataset: Dataset): List<Snapshot> =
-        Files.newDirectoryStream(dataset.snapshots, "$prefix*").use { found ->
-            found.map { Snapshot(dataset, it.fileName.toString().removePrefix(prefix)) }.filter { timeOf(it) != null }
+    private fun now() = timeFormat.format(Instant.now())
+
+    /** The snapshot for a sync token that was made at this [time], or null if it is gone. */
+    fun find(dataset: Dataset, time: String): Snapshot? =
+        Snapshot(dataset, syncPrefix + time).takeIf { it.exists() }
+
+    /** The newest snapshot for a sync token. */
+    fun latest(dataset: Dataset): Snapshot? = forSync(dataset).maxByOrNull { it.time }
+
+    private fun forSync(dataset: Dataset): List<Snapshot> = all(dataset, "$syncPrefix*").filter { it.made != null }
+
+    /** The snapshots that can have a version of the file with this [inode]. */
+    fun withVersionsOf(dataset: Dataset, inode: Long): List<Snapshot> =
+        all(dataset, if (includesOthers) "*" else "$prefix*")
+            .filter { !it.label.startsWith(syncPrefix) && (it.inode == null || it.inode == inode) }
+
+    private fun all(dataset: Dataset, pattern: String): List<Snapshot> =
+        Files.newDirectoryStream(dataset.snapshots, pattern).use { found ->
+            found.map { Snapshot(dataset, it.fileName.toString()) }
         }
-
-    /** Null if something else made this snapshot. */
-    private fun timeOf(snapshot: Snapshot): Instant? = try {
-        timeFormat.parse(snapshot.time, Instant::from)
-    } catch (_: DateTimeParseException) {
-        null
-    }
 
     /** Destroys the snapshots of the datasets in [directory], and of the one that it is on, that are too old. */
     fun destroyExpired(directory: Path) {
@@ -100,7 +140,7 @@ internal class Snapshots(private val prefix: String = "kdav-sync-") {
         val end = Instant.now() - LIFETIME
         val datasets = mounts.mapNotNull { datasetAt(it) }.distinctBy { it.name }
         for (dataset in datasets.filter { Files.isDirectory(it.snapshots) }) {
-            for (snapshot in all(dataset).filter { checkNotNull(timeOf(it)) < end }) {
+            for (snapshot in forSync(dataset).filter { checkNotNull(it.made) < end }) {
                 try {
                     destroy(snapshot)
                 } catch (e: IOException) {
@@ -140,6 +180,7 @@ internal class Snapshots(private val prefix: String = "kdav-sync-") {
         val LIFETIME: Duration = Duration.ofDays(7)
         val RETRY_AFTER: Duration = Duration.ofMinutes(1)
         const val ATTEMPTS = 10
+        const val TIME = """\d{8}T\d{6}\.\d{6}Z"""
 
         val logger = LoggerFactory.getLogger(Snapshots::class.java)!!
         val timeFormat = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss.SSSSSS'Z'").withZone(ZoneOffset.UTC)!!
