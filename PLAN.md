@@ -199,6 +199,8 @@ Run on 2026-12-25, for RFC 6578:
 - `zfs destroy` sometimes fails with "dataset is busy" right after something in the snapshot was first looked at. It
   works a moment later.
 - In a user namespace, ZFS says that the dataset does not exist.
+- After a snapshot is destroyed, its directory in `.zfs/snapshot` can still be opened if it was looked at before, but
+  is empty. Only the list of what is in `.zfs/snapshot` is right.
 
 ## Testing
 

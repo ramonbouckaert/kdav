@@ -4,6 +4,7 @@ import io.bouckaert.kdav.storage.SystemUser
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -24,7 +25,12 @@ internal class Snapshots(private val prefix: String = "kdav-sync-") {
         val name: String get() = "${dataset.name}@$prefix$time"
         private val root: Path get() = dataset.snapshots.resolve(prefix + time)
 
-        fun exists(): Boolean = Files.isDirectory(root)
+        /** Only the list is right: once looked at, the directory of a destroyed snapshot stays, and is empty. */
+        fun exists(): Boolean = try {
+            Files.newDirectoryStream(dataset.snapshots) { it.fileName == root.fileName }.use { it.any() }
+        } catch (_: FileSystemException) {
+            false
+        }
 
         /** Where to find what was at the path [current] in the dataset. */
         fun path(current: Path): Path = root.resolve(dataset.mountPoint.relativize(current))

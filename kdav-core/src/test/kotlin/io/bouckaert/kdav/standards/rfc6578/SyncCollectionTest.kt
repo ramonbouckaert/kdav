@@ -3,11 +3,13 @@ package io.bouckaert.kdav.standards.rfc6578
 import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.childElements
 import io.bouckaert.kdav.davName
+import io.bouckaert.kdav.destroySnapshot
 import io.bouckaert.kdav.destroySnapshots
 import io.bouckaert.kdav.parseXml
 import io.bouckaert.kdav.property
 import io.bouckaert.kdav.qName
 import io.bouckaert.kdav.requestSync
+import io.bouckaert.kdav.snapshotsFor
 import io.bouckaert.kdav.sync
 import io.bouckaert.kdav.syncBody
 import io.bouckaert.kdav.syncToken
@@ -157,6 +159,21 @@ class SyncCollectionTest {
         assertEquals(HttpStatusCode.Forbidden, response.status)
         assertEquals("valid-sync-token", error(response).first)
         assertNotEquals(token, sync("/").token)
+    }
+
+    @Test
+    fun `3_2 a token for the next page of a report that is too old`() = webDavTest {
+        for (name in listOf("a", "b", "c")) send("PUT", "/$name", "x")
+        val first = sync("/").token
+        for (name in listOf("a", "c")) send("DELETE", "/$name")
+        val page = sync("/", first, limit = 1)
+        assertEquals(listOf("/a"), page.removed)
+        assertTrue(page.isTruncated)
+        // Without what the client had, nothing can tell it that the other file is gone too.
+        destroySnapshot(snapshotsFor(directory).first())
+        val response = requestSync("/", page.token)
+        assertEquals(HttpStatusCode.Forbidden, response.status)
+        assertEquals("valid-sync-token", error(response).first)
     }
 
     @Test

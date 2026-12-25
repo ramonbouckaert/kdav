@@ -338,6 +338,9 @@ fun destroySnapshots(directory: Path) {
     }
 }
 
+fun WebDavTestScope.destroySnapshot(label: String) =
+    zfs("destroy", "${Files.getFileStore(directory).name()}@$label")
+
 fun zfs(vararg arguments: String) {
     var output = ""
     repeat(10) {
