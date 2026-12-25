@@ -89,6 +89,7 @@ class PropfindTest {
                 "supported-live-property-set", "supported-method-set", "supported-report-set", "current-user-principal",
                 "resource-id", "owner", "group", "supported-privilege-set", "current-user-privilege-set", "acl",
                 "acl-restrictions", "inherited-acl-set", "principal-collection-set",
+                "supported-query-grammar-set",
             ).map { davName(it) }
         assertEquals(expected, result.properties("/a").keys)
         assertTrue(result.properties("/a").values.all { !it.hasChildNodes() })

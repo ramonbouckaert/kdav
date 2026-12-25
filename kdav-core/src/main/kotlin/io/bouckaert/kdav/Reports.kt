@@ -3,7 +3,6 @@ package io.bouckaert.kdav
 import io.bouckaert.kdav.storage.Change
 import io.bouckaert.kdav.storage.Grantee
 import io.bouckaert.kdav.storage.ResourcePath
-import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.SyncResult
 import io.ktor.http.HttpStatusCode
 import org.w3c.dom.DOMException
@@ -113,7 +112,7 @@ private fun Element.sync(): Report.Sync {
     )
 }
 
-private fun badRequest(): Nothing = throw DavException(HttpStatusCode.BadRequest)
+internal fun badRequest(): Nothing = throw DavException(HttpStatusCode.BadRequest)
 
 private fun Element.expandedProperties(): List<ExpandedProperty> =
     childElements.filter { it.qName == dav("property") }.map {
@@ -175,6 +174,13 @@ internal inline fun XmlWriter.answer(resource: Described, style: AnswerStyle, pr
     }
 }
 
+/** Writes a `DAV:propstat` for [properties] of a [resource] that the user may not read. */
+internal fun XmlWriter.unreadable(resource: Described, properties: Set<QName>) = element(dav("propstat")) {
+    element(dav("prop")) { properties.forEach { element(it) } }
+    status(HttpStatusCode.Forbidden)
+    element(dav("error")) { needPrivileges(listOf(MissingPrivilege(resource.href, Privilege.Read.label))) }
+}
+
 /** Writes what is in the `DAV:multistatus` for reports. */
 internal class ReportWriter(
     private val out: XmlWriter,
@@ -225,7 +231,7 @@ internal class ReportWriter(
         for (change in result.changes) {
             // Clients know that nothing is left in there.
             if (removed != null && change.path.isWithin(removed)) continue
-            val resource = if (change.kind == Change.Kind.Removed) null else findIfReachable(change.path)
+            val resource = if (change.kind == Change.Kind.Removed) null else resources.findIfReachable(change.path)
             when {
                 resource == null -> {
                     removed = change.path
@@ -260,20 +266,6 @@ internal class ReportWriter(
         for (version in versions) out.answer(version, style) { propertiesOrStatus(version, properties) }
     }
 
-    private fun XmlWriter.unreadable(resource: Described, properties: Set<QName>) = element(dav("propstat")) {
-        element(dav("prop")) { properties.forEach { element(it) } }
-        status(HttpStatusCode.Forbidden)
-        element(dav("error")) { needPrivileges(listOf(MissingPrivilege(resource.href, Privilege.Read.label))) }
-    }
-
-    private suspend fun findIfReachable(path: ResourcePath): Described? = try {
-        resources.find(path)
-    } catch (_: DavException) {
-        null
-    } catch (_: StoreException) {
-        null
-    }
-
     private suspend fun principal(principal: Grantee.Named, properties: Set<QName>?) {
         val resource = checkNotNull(resources.find(Principals.pathOf(principal)))
         out.answer(resource, style) { propertiesOrStatus(resource, properties) }
@@ -289,7 +281,7 @@ internal class ReportWriter(
         val paths = if (property == null) {
             listOf(resource.path)
         } else {
-            val hrefs = resource.property(property)?.let { hrefs(parse(it)) }.orEmpty()
+            val hrefs = resource.property(property)?.let { hrefs(it.toElement()) }.orEmpty()
             hrefs.mapNotNull { resolve(resource, it.textContent)?.path }
         }
         return paths.any { path -> Principals.at(path)?.let { principals.isCurrent(it) } == true }
@@ -313,7 +305,7 @@ internal class ReportWriter(
     /** What [property] writes, with every URL replaced by a response that has the [properties] of what it leads to. */
     private suspend fun expanded(resource: Described, property: Write, properties: List<ExpandedProperty>): Write {
         if (properties.isEmpty()) return property
-        val element = parse(property)
+        val element = property.toElement()
         val responses = IdentityHashMap<Element, String>()
         for (href in hrefs(element)) responses[href] = nested(resource, href.textContent, properties)
         return { copy(element) { responses[it] } }
@@ -341,12 +333,6 @@ internal class ReportWriter(
 
     private fun hrefs(element: Element): List<Element> =
         element.childElements.flatMap { if (it.qName == dav("href")) listOf(it) else hrefs(it) }
-
-    /** The element that [property] writes. */
-    private fun parse(property: Write): Element {
-        val document = buildString { XmlWriter(this).document("prop") { property() } }
-        return parseDocument(document.toByteArray()).childElements.single()
-    }
 
     private companion object {
         const val MAX_EXPANSION = 8 * 1024 * 1024

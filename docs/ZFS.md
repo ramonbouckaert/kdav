@@ -5,7 +5,7 @@ database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.
 
 Implemented so far: collections and files, content type, dead properties, locks, replacing file
 contents, copying and moving, bindings, redirect references, ordered collections, quota, Linux users, access control,
-sync, and versions.
+sync, versions, and search.
 
 ## Mapping
 
@@ -21,6 +21,7 @@ sync, and versions.
 | Access control (RFC 3744) | POSIX ACLs, `acltype=posix` | Reported with deny ACEs, as in RFC 3744 §6. [Details](#access-control) |
 | Versions (RFC 3253) | `.zfs/snapshot/<name>/<path>` | Any snapshot will do. kdav's own are called `<dataset>@kdav-version-<time>-<inode number>`. [Details](#versions) |
 | Sync token (RFC 6578) | A snapshot, `<dataset>@kdav-sync-<time>` | Own name prefix, so sync snapshots are not listed as file versions. [Details](#sync) |
+| Search (RFC 5323) | Reading everything in the scope | ZFS has no index. [Details](#search) |
 | Quota (RFC 4331) | `quota`, `refquota` and project quotas, read through `statvfs` | No privileges needed. [Details](#quota) |
 | MOVE | `rename(2)` | Keeps the inode, so properties, creation date and ACLs move too |
 | COPY | Block cloning through `copy_file_range(2)` | Needs the `block_cloning` pool feature, otherwise a normal copy |
@@ -266,6 +267,15 @@ each other without a change to the content, content type or dead properties have
 
 Linux mounts each snapshot when it is first looked into, and unmounts it after 5 minutes. That takes about 4 ms, so with
 hundreds of snapshots the first request for the versions of a file can take seconds.
+
+### Search
+
+ZFS keeps no index of names, properties or contents that a program could ask, and kdav has no database of its own. So a
+search (RFC 5323) reads the directories, inodes and extended attributes of everything in its scope, as a PROPFIND with
+Depth infinity does. With `xattr=sa`, ZFS reads a file's attributes together with its inode. For 50,000 files that takes
+about half a second if they are in memory, and 2 seconds if the result has to be sorted.
+
+To sort, kdav keeps only the values to sort by and the paths, and reads the properties again for the response.
 
 ### Quota
 

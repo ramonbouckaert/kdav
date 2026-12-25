@@ -33,6 +33,15 @@ internal class Resources(
         }
     }
 
+    /** Null if there is nothing at [path] now, or the user may not look there. */
+    suspend fun findIfReachable(path: ResourcePath): Described? = try {
+        find(path)
+    } catch (_: DavException) {
+        null
+    } catch (_: StoreException) {
+        null
+    }
+
     /** Every version of a file, given one of them or the file itself. Empty if it is not under version control. */
     suspend fun versions(resource: LocatedResource): List<LocatedResource> {
         val path = VersionPath.parse(resource.path)

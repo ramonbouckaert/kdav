@@ -22,7 +22,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 12 | [RFC 6578](#rfc-6578-collection-sync) Collection sync | Standards | ✅ |
 | 13 | [RFC 3744](#rfc-3744-access-control) Access control | Standards | ✅ |
 | 14 | [RFC 3253](#rfc-3253-deltav) DeltaV versioning | Standards | ✅ |
-| 15 | [RFC 5323](#rfc-5323-search) SEARCH | Standards | ⬜ |
+| 15 | [RFC 5323](#rfc-5323-search) SEARCH | Standards | ✅ |
 
 `REPORT` and `DAV:supported-report-set` are defined by RFC 3253, but came with RFC 3744, which needs them. So
 does RFC 6578.
@@ -178,6 +178,9 @@ History comes from ZFS snapshots. Deviations: D-3253-1 to D-3253-3, and D-3253-5
 
 ## RFC 5323: SEARCH
 
-- [ ] SEARCH and the `DASL` header
-- [ ] `DAV:basicsearch` grammar
-- [ ] Query schema discovery and `DAV:supported-query-grammar-set`
+- [x] SEARCH, the `DASL` header and `DAV:supported-query-grammar-set`
+- [x] `DAV:basicsearch` grammar: `select`, `from`, `where`, `orderby` and `limit`, with three-valued logic
+- [x] Optional parts: several scopes, `include-versions`, `like`, `typed-literal`, `language-defined`,
+      `language-matches` and `caseless`
+- `contains`, which searches the contents of files, and `score` (left out: D-5323-1)
+- [x] Query schema discovery

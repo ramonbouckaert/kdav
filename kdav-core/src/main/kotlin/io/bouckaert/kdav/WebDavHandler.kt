@@ -60,9 +60,10 @@ private val ACL = HttpMethod("ACL")
 private val VERSION_CONTROL = HttpMethod("VERSION-CONTROL")
 private val CHECKIN = HttpMethod("CHECKIN")
 private val UPDATE = HttpMethod("UPDATE")
+internal val SEARCH = HttpMethod("SEARCH")
 private val xmlContentType = ContentType.Application.Xml.withCharset(Charsets.UTF_8)
 private val commonMethods =
-    listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL)
+    listOf(HttpMethod.Options, HttpMethod.Delete, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH)
 
 /** The methods that work on a principal. */
 internal val principalMethods = listOf(HttpMethod.Options, PROPFIND, REPORT)
@@ -81,7 +82,7 @@ private const val ORDERED_COLLECTIONS = "ordered-collections"
 /** What RFC 3253 wants from everything with one of its properties, which everything has, if there can be versions. */
 private const val VERSIONING = "version-control, update"
 private const val NOT_IN_SCOPE = "lock-token-matches-request-uri"
-private val readMethods = setOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, PROPFIND, REPORT)
+private val readMethods = setOf(HttpMethod.Options, HttpMethod.Get, HttpMethod.Head, PROPFIND, REPORT, SEARCH)
 private val codedUrl = Regex("<([^<>\\s]+)>")
 internal const val MAX_XML_BODY = 1024 * 1024L
 private const val MAX_DISCARDED_BODY = 1024 * 1024L
@@ -253,6 +254,7 @@ internal class WebDavHandler(
             VERSIONING.takeIf { resource?.canHaveVersions == true },
         )
         call.response.header(HttpHeaders.DAV, classes.joinToString())
+        if (resource != null) call.response.header("DASL", GRAMMARS)
         call.allow(resource)
         call.respond(HttpStatusCode.OK)
     }
@@ -748,6 +750,68 @@ internal class WebDavHandler(
         }
     }
 
+    /** RFC 5323 section 2. */
+    private suspend fun search(call: ApplicationCall, target: Target) {
+        val arbiter = findReadable(target)
+        val request = parseSearch(call.receiveXml())
+        val resources = resources(target)
+        val places = searchPlaces(call, target, resources, request.scopes)
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        if (request !is SearchRequest.Query) return call.respondMultiStatus {
+            for (place in places) response(place.resource.href) {
+                status(HttpStatusCode.OK)
+                element(dav("query-schema")) { basicSearchSchema() }
+            }
+        }
+        val style = call.answerStyle()
+        call.preferencesApplied(MINIMAL.takeIf { style.omitsMissing })
+        call.respondMultiStatus {
+            val isComplete = Search(resources, request, places).run { found ->
+                response(found.href) {
+                    if (found.isReadable) properties(request.properties, found, style.omitsMissing)
+                    else unreadable(found, request.properties.named)
+                }
+            }
+            if (!isComplete) response(arbiter.href) { status(HttpStatusCode.InsufficientStorage) }
+        }
+    }
+
+    /** Finds the [scopes] before the response starts, so that a problem with them can still set the status. */
+    private suspend fun searchPlaces(
+        call: ApplicationCall,
+        target: Target,
+        resources: Resources,
+        scopes: List<SearchScope>,
+    ): List<SearchPlace> {
+        val problems = mutableListOf<Pair<SearchScope, HttpStatusCode>>()
+        val places = mutableMapOf<ResourcePath, List<SearchPlace>>()
+        // The ones that go deepest first, so that others with the same URL have nothing to add.
+        for (scope in scopes.sortedByDescending { it.depth }) {
+            try {
+                val resource = findReadable(resolve(call, target, scope.href))
+                val others = places[resource.path].orEmpty()
+                if (others.any { it.scope.covers(scope) }) continue
+                val members = if (resource.isCollection && scope.depth > 0) resources.members(resource) else emptyList()
+                places[resource.path] = others + SearchPlace(scope, resource, members)
+            } catch (e: DavException) {
+                problems += scope to e.status
+            } catch (e: StoreException) {
+                problems += scope to e.reason.status
+            }
+        }
+        if (problems.isNotEmpty()) throw InvalidScopesException(problems)
+        return places.values.flatten()
+    }
+
+    /** What a [reference] in the body of a request for [target] means (RFC 5323 section 5.4.1). */
+    private fun resolve(call: ApplicationCall, target: Target, reference: String): Target {
+        val base = UriReference.parse(call.server + target.href(target.path, target.hasTrailingSlash))
+        val url = UriReference.parse(reference)?.resolve(checkNotNull(base))
+            ?: throw DavException(HttpStatusCode.BadRequest)
+        val isHttp = listOf("http://", "https://").any { url.startsWith(it, ignoreCase = true) }
+        return (if (isHttp) target.resolve(url, call.host) else null) ?: throw DavException(HttpStatusCode.BadGateway)
+    }
+
     /** RFC 3744 section 8.1. */
     private suspend fun acl(call: ApplicationCall, target: Target) {
         require(target, target.path, Privilege.WriteAcl)
@@ -973,6 +1037,7 @@ internal class WebDavHandler(
             UPDATEREDIRECTREF to WebDavHandler::updateRedirect,
             ORDERPATCH to WebDavHandler::orderpatch,
             REPORT to WebDavHandler::report,
+            SEARCH to WebDavHandler::search,
             ACL to WebDavHandler::acl,
             VERSION_CONTROL to WebDavHandler::versionControl,
             CHECKIN to WebDavHandler::checkIn,
@@ -1136,8 +1201,13 @@ private suspend fun ApplicationCall.respondError(error: DavException) {
     if (error.condition == null) return respond(error.status)
     respondXml(error.status, "error") {
         error.methodCondition?.let { condition(it, null) }
-        if (error is MissingPrivilegesException) needPrivileges(error.missing)
-        else condition(error.condition, error.href)
+        when (error) {
+            is MissingPrivilegesException -> needPrivileges(error.missing)
+            is InvalidScopesException -> element(dav(error.condition)) {
+                for ((scope, status) in error.scopes) response(scope.href) { status(status) }
+            }
+            else -> condition(error.condition, error.href)
+        }
     }
 }
 

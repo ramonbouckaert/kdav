@@ -23,6 +23,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 | Bindings (RFC 5842) | Hard links. `DAV:resource-id` comes from ZFS's own numbers for the dataset and the file, so nothing extra is stored |
 | Redirects (RFC 4437) | An empty file with the target in an extended attribute |
 | Sync (RFC 6578) | Snapshots as sync tokens, with a 7-day expiry. kdav finds the changes by comparing them through `.zfs/snapshot`, not with `zfs diff`, which leaves out all but one path of a file with several. [Why](docs/ZFS.md#sync) |
+| Search (RFC 5323) | No index: a search looks at everything in its scope, as a PROPFIND does. [Why](docs/ZFS.md#search) |
 
 ## Deviations from the RFCs
 
@@ -65,6 +66,7 @@ The RFCs allow these to be missing, but a client may notice.
 | D-3744-3 | 3744 §5.5.1 | ACEs for `DAV:authenticated`, `DAV:unauthenticated` and `DAV:self`; refused with `DAV:allowed-principal` | POSIX ACLs cannot store them |
 | D-3744-4 | 3744 §3 | Granting `write-content`, `write-properties`, `bind` or `unbind` separately; marked abstract under `DAV:write` | POSIX has one write bit |
 | D-3744-5 | 3744 §3.5-3.8 | Granting `unlock`, `read-acl` or `read-current-user-privilege-set`, which are marked abstract, or `write-acl`, which only the owner has, as a protected ACE | POSIX has no equivalent |
+| D-5323-1 | 5323 §5.16 | `contains`, which searches the contents of files, and so `score`; refused with 422 | ZFS has no index of contents, so each search would read every file |
 | D-5842-1 | 5842 §4 | Bindings to collections; refused with `DAV:binding-allowed` | ZFS cannot hard link directories |
 | D-5842-2 | 5842 §4, §6 | Bindings across datasets; refused with `DAV:cross-server-binding` | Hard links cannot cross datasets |
 | D-5842-3 | 5842 §3.2 | `DAV:parent-set` | ZFS cannot say where a file's hard links are without a scan of the whole dataset |
@@ -197,6 +199,26 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **No collection lists the URLs of versions**, which RFC 4918 §5.1 allows. The `version-tree` report does.
 - **If the snapshot of an UPDATE is destroyed, the file seems to have been changed since the version before it.**
   Nothing else says that it went back to an earlier one.
+
+- **A search takes as long as listing everything in its scope**, which is about half a second for 50,000 files.
+- **Comparing a property that is not defined is neither true nor false.** RFC 5323 contradicts itself: §5.5.3 says that
+  such values are less than all others in comparisons, but appendix A and the example in §5.11.1 that the result is
+  unknown. kdav follows the latter for conditions, and the former for the order of results, where §5.6 repeats it.
+- **A sorted search result has at most 100,000 resources.** The response then has 507 for the request-URI, as §2.3.1
+  describes. A result that is not sorted has no limit. If the client itself asked for only so many, there is no 507.
+- **A search can have 1,000 operators and 100 scopes.** More are refused with 422. Each operator has to be tried on
+  every resource, and everything in each scope has to be looked at.
+- **Text is compared character by character**, in the order of Unicode's numbers, not in the alphabetical order of any
+  language. Case matters unless the query has `caseless="yes"`.
+- **A property that a client has given a type (RFC 4316) is compared as that type** if the value in the query fits it,
+  as RFC 5323 §5.10 allows. In a sorted result, values of different types come one type after the other.
+- **A date or time without a time zone counts as UTC** in a search. XML Schema leaves the order of such values open.
+- **Typed literals can be numbers, booleans, dates, times, strings and URIs.** Other types of XML Schema, such as
+  `duration`, get 422.
+- **Members that the user may not read count as if they had no properties**, as RFC 5323 §7 requires. A query for what
+  does *not* have a property therefore finds them. They are reported with 403, as in a PROPFIND.
+- **SEARCH needs the `read` privilege**, for the request-URI and for each scope. RFC 3744 does not mention it. It works
+  on every file and collection, with any scopes on the server.
 
 ## Open questions
 

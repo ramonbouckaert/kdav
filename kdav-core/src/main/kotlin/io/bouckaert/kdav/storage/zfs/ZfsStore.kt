@@ -1553,6 +1553,7 @@ public class ZfsStore private constructor(
             sync = lazy { if (entry.isDirectory) userSyncOf(entry.path) else null },
             canHaveVersions,
             versions = lazy { if (entry.isDirectory || !canHaveVersions.value) null else versionsOf(entry) },
+            hasOtherBindings = entry.isShared,
         )
     }
 

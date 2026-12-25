@@ -43,12 +43,12 @@ class WebDavTest {
     fun `OPTIONS advertises only what works on the resource`() = webDavTest {
         send("PUT", "/a", "x")
         val expected = mapOf(
-            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, POST, BIND, " +
-                "UNBIND, REBIND, ORDERPATCH",
-            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, GET, HEAD, PUT, " +
-                "VERSION-CONTROL, CHECKIN, UPDATE",
+            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
+                "POST, BIND, UNBIND, REBIND, ORDERPATCH",
+            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
+                "GET, HEAD, PUT, VERSION-CONTROL, CHECKIN, UPDATE",
             "/missing" to "OPTIONS, PUT, MKCOL, LOCK, MKREDIRECTREF",
-            "/ref" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, " +
+            "/ref" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
                 "UPDATEREDIRECTREF",
         )
         redirect("/ref", "/a")
@@ -60,7 +60,7 @@ class WebDavTest {
 
     @Test
     fun `unimplemented methods get 501`() = webDavTest {
-        assertEquals(HttpStatusCode.NotImplemented, send("SEARCH", "/").status)
+        assertEquals(HttpStatusCode.NotImplemented, send("CHECKOUT", "/").status)
     }
 
     @Test

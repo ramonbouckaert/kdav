@@ -12,6 +12,7 @@ import io.ktor.http.defaultForFilePath
 import io.ktor.http.toHttpDate
 import io.ktor.util.date.GMTDate
 import org.w3c.dom.Element
+import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.xml.namespace.QName
@@ -39,6 +40,9 @@ internal interface Described {
 
     /** Writes the whole property element. Null if the property is not defined. */
     fun property(name: QName): Write?
+
+    /** What a search can know about a property. Null if it is not defined, or the user may not read it. */
+    fun value(name: QName): PropertyValue?
 }
 
 internal val Described.href: String get() = target.href(path, isCollection)
@@ -66,6 +70,14 @@ internal class LocatedResource(
         if (computed != null) return computed(this)?.let { content -> { element(name) { content() } } }
         return resource.properties[name]?.let { { copy(it.withoutObviousDatatype()) } }
     }
+
+    override fun value(name: QName): PropertyValue? = when {
+        !isReadable -> null
+        name in textProperties -> textProperties.getValue(name).value(this)
+        name == SYNC_TOKEN -> resource.sync?.let { PropertyValue(it.token) }
+        name in computedProperties -> computedProperties.getValue(name)(this)?.let { PropertyValue(text = null) }
+        else -> resource.properties[name]?.let { PropertyValue(it) }
+    }
 }
 
 /** A principal, or a collection of them. */
@@ -84,6 +96,14 @@ internal class PrincipalResource(
 
     override fun property(name: QName): Write? =
         properties[name]?.let { content -> { element(name) { content() } } }
+
+    override fun value(name: QName): PropertyValue? = property(name)?.let { PropertyValue(it.toElement()) }
+}
+
+/** The element that this writes. */
+internal fun Write.toElement(): Element {
+    val document = buildString { XmlWriter(this).document("prop") { this@toElement() } }
+    return parseDocument(document.toByteArray()).childElements.single()
 }
 
 internal val CONTENT_LANGUAGE = dav("getcontentlanguage")
@@ -96,6 +116,7 @@ private val RESOURCE_ID = dav("resource-id")
 private val SUPPORTED_LIVE_PROPERTIES = dav("supported-live-property-set")
 private val SUPPORTED_METHODS = dav("supported-method-set")
 private val SUPPORTED_REPORTS = dav("supported-report-set")
+private val SUPPORTED_GRAMMARS = dav("supported-query-grammar-set")
 private val SUPPORTED_PRIVILEGES = dav("supported-privilege-set")
 internal val SYNC_TOKEN = dav("sync-token")
 private val CURRENT_PRIVILEGES = dav("current-user-privilege-set")
@@ -128,20 +149,45 @@ private fun XmlWriter.resourceType(resource: Resource) {
     if (resource.redirect != null) element(dav("redirectref"))
 }
 
+/** A property whose [text] the server works out. That is null where the property is not defined. */
+private class TextProperty(
+    val datatype: String,
+    /** The value in the way that the [datatype] is written, if that is not how the property is. */
+    val typedText: ((LocatedResource) -> String?)? = null,
+    val text: (LocatedResource) -> String?,
+) {
+    fun value(resource: LocatedResource): PropertyValue? =
+        text(resource)?.let { PropertyValue(it, datatype, if (typedText == null) it else typedText(resource)) }
+}
+
+private val textProperties: Map<QName, TextProperty> = mapOf(
+    dav("creationdate") to TextProperty("dateTime") { it.resource.created.toSeconds() },
+    dav("getlastmodified") to
+        TextProperty("dateTime", typedText = { it.resource.modified.toSeconds() }) { it.resource.lastModified },
+    dav("getetag") to TextProperty("string") { it.resource.etag },
+    dav("getcontentlength") to
+        TextProperty("nonNegativeInteger") { if (it.resource.hasContent) it.resource.length.toString() else null },
+    dav("getcontenttype") to
+        TextProperty("string") { if (it.resource.hasContent) it.resource.contentTypeAt(it.path).toString() else null },
+    dav("quota-available-bytes") to TextProperty("nonNegativeInteger") { it.resource.quota?.available?.toString() },
+    dav("quota-used-bytes") to TextProperty("nonNegativeInteger") { it.resource.quota?.used?.toString() },
+    VERSION_NAME to TextProperty("string") { it.version?.name },
+)
+
+private fun Instant.toSeconds() = truncatedTo(ChronoUnit.SECONDS).toString()
+
+/** The properties whose types are known, by type. */
+internal val searchableProperties: Map<String, List<QName>> =
+    (textProperties.mapValues { it.value.datatype } + listOf(DISPLAY_NAME, CONTENT_LANGUAGE).associateWith { "string" })
+        .entries.groupBy({ it.value }, { it.key })
+
 /** Properties whose content the server works out. The result is null where one is not defined on the resource. */
 private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     RESOURCE_TYPE to { { resourceType(it.resource) } },
-    dav("creationdate") to { content(it.resource.created.truncatedTo(ChronoUnit.SECONDS).toString()) },
-    dav("getlastmodified") to { content(it.resource.lastModified) },
-    dav("getetag") to { content(it.resource.etag) },
-    dav("getcontentlength") to { content(if (it.resource.hasContent) it.resource.length.toString() else null) },
-    dav("getcontenttype") to {
-        content(if (it.resource.hasContent) it.resource.contentTypeAt(it.path).toString() else null)
-    },
+    *textProperties.map { (name, property) -> name to { it: LocatedResource -> content(property.text(it)) } }
+        .toTypedArray(),
     dav("lockdiscovery") to { { activeLocks(it.resource.locks, it.target) } },
     dav("supportedlock") to { if (it.version == null) { { supportedLocks() } } else { {} } },
-    dav("quota-available-bytes") to { content(it.resource.quota?.available?.toString()) },
-    dav("quota-used-bytes") to { content(it.resource.quota?.used?.toString()) },
     dav("add-member") to { if (it.resource.isCollection) addMember(it) else null },
     CURRENT_USER to { { currentUser(it.user?.linuxUser?.let { user -> Grantee.User(user.id) }, it.target) } },
     RESOURCE_ID to { it.resource.id?.let { id -> resourceId(id) } },
@@ -151,6 +197,7 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     SUPPORTED_LIVE_PROPERTIES to { { supportedLiveProperties(it) } },
     SUPPORTED_METHODS to { { supportedMethods(it.methods) } },
     SUPPORTED_REPORTS to { { supportedReports(it) } },
+    SUPPORTED_GRAMMARS to { if (SEARCH in it.methods) { { supportedGrammars() } } else null },
     OWNER to { it.resource.permissions?.let { has -> { href(Grantee.User(has.owner), it.target) } } },
     GROUP to { it.resource.permissions?.let { has -> { href(Grantee.Group(has.group), it.target) } } },
     SUPPORTED_PRIVILEGES to { { supportedPrivileges(isPrincipal = false) } },
@@ -159,7 +206,7 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     ACL_RESTRICTIONS to { { element(dav("no-invert")) } },
     INHERITED_ACLS to { {} },
     PRINCIPAL_COLLECTIONS to { { principalCollections(it.target) } },
-    SYNC_TOKEN to { it.resource.sync?.let { sync -> { text(sync.token) } } },
+    SYNC_TOKEN to { it.resource.sync?.let { sync -> { text(sync.token) } } }, // which can make a snapshot
     CHECKED_IN to { it.checkedIn?.let { id -> versions(it, listOf(id)) } },
     CHECKED_OUT to { it.checkedOut?.let { id -> versions(it, listOf(id)) } },
     AUTO_VERSION to { it.resource.versions?.let { { element(dav("checkout")) } } },
@@ -170,7 +217,6 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     },
     SUCCESSORS to { it.version?.let { version -> versions(it, version.successors) } },
     CHECKOUTS to { it.version?.let { version -> checkouts(it, version) } },
-    VERSION_NAME to { content(it.version?.name) },
 )
 
 /** The version that this is, if this is a file that is checked in (RFC 3253 section 3.2.1). */
@@ -195,8 +241,8 @@ private fun checkouts(resource: LocatedResource, version: Version): Write = {
 
 /**
  * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1, RFC 5842 section 3, RFC 4437 section 13, RFC
- * 3648 section 4.1, RFC 3253 section 3.11, RFC 3744 section 5 and RFC 6578 section 4 ask. RFC 5397 does not say, but
- * its property tells a client nothing that depends on the resource.
+ * 3648 section 4.1, RFC 3253 section 3.11, RFC 3744 section 5 and RFC 6578 section 4 ask. RFC 5397 and RFC 5323 do
+ * not say, but their properties tell a client nothing that depends on the resource.
  */
 private val propertiesNotInAll = setOf(
     dav("quota-available-bytes"),
@@ -210,6 +256,7 @@ private val propertiesNotInAll = setOf(
     SUPPORTED_LIVE_PROPERTIES,
     SUPPORTED_METHODS,
     SUPPORTED_REPORTS,
+    SUPPORTED_GRAMMARS,
     OWNER,
     GROUP,
     SUPPORTED_PRIVILEGES,

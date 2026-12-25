@@ -49,6 +49,8 @@ public class Resource(
     sync: Lazy<Sync?>,
     canHaveVersions: Lazy<Boolean>,
     versions: Lazy<Versions?>,
+    /** Whether this is a file that has other URLs too, which RFC 5842 calls bindings. */
+    public val hasOtherBindings: Boolean = false,
 ) {
     /** What the user may do. It is looked up when it is first read. */
     public val access: Set<Access> by access

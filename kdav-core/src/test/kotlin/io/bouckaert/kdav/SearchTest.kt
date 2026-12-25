@@ -1,0 +1,231 @@
+package io.bouckaert.kdav
+
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.ResourceStore
+import io.ktor.client.statement.bodyAsText
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+import kotlin.io.path.createDirectory
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** kdav's own choices in searching. RFC conformance is tested in `standards`. */
+class SearchTest {
+    private val files = "<not><is-collection/></not>"
+
+    @Test
+    fun `everything that PROPFIND lists can be found`() = webDavTest {
+        send("MKCOL", "/c")
+        for (path in listOf("/a", "/c/b")) send("PUT", path, "x")
+        redirect("/ref", "/a")
+        versionedFile("/v")
+        assertEquals(propfind("/", "infinity").hrefs.sorted(), found(null))
+        assertEquals(listOf("/c/", "/c/b"), search(searchBody(scopes = scope("/c"))).hrefs)
+    }
+
+    @Test
+    fun `a search does not make snapshots or look for versions unless it is about them`() = webDavTest {
+        send("PUT", "/a", "x")
+        found("<is-defined><prop><getetag/></prop></is-defined>")
+        search(searchBody(select = "<allprop/>"))
+        assertEquals(emptyList(), snapshotsFor(directory))
+        val isToken = compare("like", "http%", property = "<sync-token/>")
+        assertEquals(listOf("/"), found("<not>$isToken</not>"))
+        assertEquals(1, snapshotsFor(directory).size)
+    }
+
+    @Test
+    fun `what the user may not look into is not found`() = webDavTest {
+        for (name in listOf("c", "d")) directory.resolve(name).createDirectory()
+        for (path in listOf("/c/a", "/d/a")) send("PUT", path, "x")
+        Files.setPosixFilePermissions(directory.resolve("c"), PosixFilePermissions.fromString("-wx------"))
+        assertEquals(listOf("/d/a"), found(files))
+        assertEquals(listOf("/", "/c/", "/d/"), found("<is-collection/>"))
+        assertEquals("HTTP/1.1 403 Forbidden", invalidScope("/c/"))
+        assertEquals(403, requestSearch(searchBody(scopes = scope("/d/")), "/c/").status.value)
+    }
+
+    private suspend fun WebDavTestScope.invalidScope(href: String): String? {
+        val response = requestSearch(searchBody(scopes = scope(href)))
+        assertEquals(409, response.status.value)
+        return Regex("HTTP/1.1 [^<]*").find(response.bodyAsText())?.value
+    }
+
+    @Test
+    fun `scopes that are not a place on this server`() = webDavTest {
+        send("PUT", "/a", "x")
+        redirect("/ref", "/")
+        for ((href, status) in listOf("/a%2Fb" to 400, "/%zz" to 400, "/a/b" to 404, "/ref/a" to 404, "/#x" to 400)) {
+            assertTrue(invalidScope(href)!!.startsWith("HTTP/1.1 $status "), href)
+        }
+    }
+
+    @Test
+    fun `a request for a redirect reference is redirected`() = webDavTest {
+        send("MKCOL", "/c")
+        redirect("/ref", "/c/")
+        assertEquals(302, requestSearch(searchBody(), "/ref").status.value)
+    }
+
+    @Test
+    fun `principals can be searched`() = pretendUsersTest(defaultUser = "alice") {
+        val scope = scope("/.kdav-principals/users/")
+        val name = search(searchBody(compare("eq", "alice", property = "<displayname/>"), scope)).hrefs
+        assertEquals(hrefs("/", "current-user-principal"), name)
+        assertEquals(405, requestSearch(searchBody(scopes = scope), "/.kdav-principals/users/").status.value)
+    }
+
+    @Test
+    fun `properties that are missing can be left out`() = webDavTest {
+        send("PUT", "/a", "x")
+        val body = searchBody(select = "<prop><getetag/><x:x/></prop>", scopes = scope("/a"))
+        val response = send("SEARCH", "/", body) { headers["Prefer"] = "return=minimal" }
+        assertEquals("return=minimal", response.headers["Preference-Applied"])
+        assertEquals(emptyMap(), multiStatus(response).properties("/a", 404))
+    }
+
+    @Test
+    fun `a condition can have only so many operators`() = webDavTest {
+        val part = "<is-collection/>"
+        assertEquals(listOf("/"), found("<and>${part.repeat(999)}</and>"))
+        assertEquals(422, requestSearch(searchBody("<and>${part.repeat(1000)}</and>")).status.value)
+        val nested = "<not>".repeat(150) + part + "</not>".repeat(150)
+        assertEquals(listOf("/"), found(nested))
+    }
+
+    @Test
+    fun `a search can have only so many scopes, and looks at each place once`() {
+        var listings = 0
+        val wrap = { store: ResourceStore ->
+            object : ResourceStore by store {
+                override suspend fun members(path: ResourcePath) = store.members(path).also { listings++ }
+            }
+        }
+        webDavTest(wrap = wrap) {
+            send("PUT", "/a", "x")
+            val scopes = listOf(scope("/", "0"), scope("/", "1"), scope("/"), scope("http://localhost/"))
+            assertEquals(listOf("/", "/a"), search(searchBody(scopes = scopes.joinToString("").repeat(25))).hrefs)
+            assertEquals(1, listings)
+            assertEquals(422, requestSearch(searchBody(scopes = scope("/").repeat(101))).status.value)
+        }
+    }
+
+    @Test
+    fun `versions in scopes that overlap`() = webDavTest {
+        send("MKCOL", "/c")
+        val versions = listOf(versionedFile("/c/v", "1"), nextVersion("/c/v", "2"))
+        val withVersions = "<include-versions/>"
+        val expected = (versions + listOf("/", "/c/", "/c/v")).sorted()
+        for (scopes in listOf(
+            scope("/") + scope("/c/", more = withVersions), scope("/", more = withVersions) + scope("/c/"),
+            scope("/") + scope("/", more = withVersions), scope("/") + scope("/c/v", "0", withVersions),
+            scope("/") + versions.joinToString("") { scope(it, "0") },
+        )) {
+            assertEquals(expected, search(searchBody(scopes = scopes)).hrefs.sorted(), scopes)
+        }
+    }
+
+    @Test
+    fun `versions of a file with several names`() = webDavTest {
+        send("MKCOL", "/c")
+        versionedFile("/c/v", "1")
+        nextVersion("/c/v", "2")
+        bind("/c/", "w", "/c/v")
+        val select = "<prop><version-name/></prop>"
+        val result = search(searchBody(scopes = scope("/c/", more = "<include-versions/>"), select = select))
+        val (versions, others) = result.hrefs.partition { result.properties(it).isNotEmpty() }
+        assertEquals(2, others.size, "$others") // the collection, and the file at one of its URLs
+        assertEquals(2, versions.size, "$versions")
+        assertEquals(2, versions.map { result.value(it, "version-name") }.toSet().size)
+    }
+
+    @Test
+    fun `values of different kinds are not mixed in the order`() = webDavTest {
+        filesWith("/text" to "5", "/structure" to "<x:y/>", "/none" to null)
+        for ((path, type, value) in listOf(
+            Triple("/ten", "integer", "10"), Triple("/nine", "decimal", "9.5"), Triple("/date", "date", "2026-01-01"),
+            Triple("/true", "boolean", "true"), Triple("/real", "double", "-INF"),
+        )) {
+            send("PUT", path, "x")
+            setProperty(path, "<x:x xsi:type='xs:$type'>$value</x:x>")
+        }
+        val expected = listOf("/none", "/structure", "/true", "/nine", "/ten", "/real", "/date", "/text")
+        assertEquals(expected, sorted("<order><prop><x:x/></prop></order>"))
+    }
+
+    @Test
+    fun `the order of many files`() = webDavTest {
+        val random = Random(1)
+        val sizes = (0 until 150).associate { "/$it" to random.nextInt(12) }
+        for ((path, size) in sizes) send("PUT", path, "x".repeat(size))
+        val length = "<prop><getcontentlength/></prop>"
+        for (direction in listOf("ascending", "descending")) for (limit in listOf(null, "1", "20", "150", "151")) {
+            val body = searchBody(files, order = "<order>$length<$direction/></order>", limit = limit)
+            val found = search(body).hrefs
+            val expected = sizes.values.sorted().let { if (direction == "descending") it.reversed() else it }
+            assertEquals(expected.take(limit?.toInt() ?: 150), found.map { sizes.getValue(it) }, "$direction $limit")
+            assertEquals(found.size, found.toSet().size)
+        }
+    }
+
+    @Test
+    fun `values of types`() {
+        for ((type, valid, invalid) in listOf(
+            Triple("integer", "0 -1 +5 007", "1.0 1e3 - 0x1 ١"),
+            Triple("byte", "127 -128", "128 -129"),
+            Triple("unsignedLong", "18446744073709551615 0", "18446744073709551616 -1"),
+            Triple("positiveInteger", "1", "0 -0"),
+            Triple("decimal", "1 1.5 -.5 5.", "1e3 . INF"),
+            Triple("double", "1 1e3 -1.5E-3 INF -INF", "NaN inf 1e 1f 0x1p3"),
+            Triple("boolean", "true false 1 0", "TRUE yes"),
+            Triple("date", "2026-12-25 2026-12-25Z 2026-12-25+11:00", "2026-02-30 2026-12 25-12-2026"),
+            Triple("dateTime", "2026-12-25T10:00:00 2026-12-25T10:00:00.123456789Z", "2026-12-25 2026-12-25T25:00:00Z"),
+            Triple("time", "10:00:00 10:00:00.5Z", "10:00 2026-12-25"),
+        )) {
+            for (value in valid.split(' ')) {
+                val scalar = assertNotNull(scalar(type, value), "$type $value")
+                assertEquals(0, assertNotNull(scalar(type, " $value\n")).compareTo(scalar))
+            }
+            for (value in invalid.split(' ') + "") assertNull(scalar(type, value), "$type $value")
+        }
+    }
+
+    @Test
+    fun `the order of values`() {
+        for ((type, values) in listOf(
+            "decimal" to "-1.5 0 0.1 0.10 9 10 1000000000000000000000",
+            "double" to "-INF -1 -0 0 1e-3 5 1e3 INF",
+            "dateTime" to "2026-01-01T12:00:00+11:00 2026-01-01T02:00:00 2026-01-01T02:00:00Z 2026-01-01T02:00:00.1Z",
+            "date" to "0001-01-01 2025-12-31 2026-01-01",
+            "time" to "00:00:00 09:59:59.9 10:00:00",
+            "boolean" to "false 0 true 1",
+            "string" to "A Z a aa ab b é \uFF5E \uD83D\uDE00", // not the order of UTF-16 at the end
+        )) {
+            val same = setOf("0.1 0.10", "-0 0", "2026-01-01T02:00:00 2026-01-01T02:00:00Z", "false 0", "true 1")
+            val scalars = values.split(' ').map { it to scalar(type, it)!! }
+            for ((i, first) in scalars.withIndex()) for ((j, second) in scalars.withIndex()) {
+                val names = listOf(minOf(i, j), maxOf(i, j)).joinToString(" ") { scalars[it].first }
+                val expected = if (names in same) 0 else i.compareTo(j)
+                assertEquals(expected, first.second.compareTo(second.second).coerceIn(-1, 1), "$type $names")
+            }
+        }
+    }
+
+    @Test
+    fun `patterns match what the same regular expression does`() {
+        val random = Random(1)
+        repeat(20_000) {
+            fun text(characters: String) = (1..random.nextInt(8)).joinToString("") { "${characters.random(random)}" }
+            val pattern = text("ab%_%")
+            val value = text("ab")
+            val regex = pattern.replace("%", ".*").replace("_", ".").toRegex()
+            assertEquals(regex.matches(value), Pattern(pattern, false).matches(value), "$pattern $value")
+        }
+        // This would take forever if every way to match it was tried.
+        assertTrue(!Pattern("%a".repeat(5000) + "b", false).matches("a".repeat(30_000)))
+    }
+}

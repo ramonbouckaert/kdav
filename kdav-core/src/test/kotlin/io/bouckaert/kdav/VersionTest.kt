@@ -212,7 +212,7 @@ class VersionTest {
         assertEquals("OPTIONS, GET, HEAD, PROPFIND, REPORT, COPY", response.headers["Allow"])
         assertEquals("bind, access-control, version-control, update", response.headers["DAV"])
         val others = "POST MKCOL LOCK UNLOCK BIND UNBIND REBIND MKREDIRECTREF UPDATEREDIRECTREF ORDERPATCH ACL " +
-            "VERSION-CONTROL CHECKIN UPDATE"
+            "VERSION-CONTROL CHECKIN UPDATE SEARCH"
         for (method in others.split(' ')) assertEquals(405, status(method, version), method)
         for (method in listOf("COPY", "MOVE")) {
             assertEquals(409, transfer(method, "/a", version).status.value)
