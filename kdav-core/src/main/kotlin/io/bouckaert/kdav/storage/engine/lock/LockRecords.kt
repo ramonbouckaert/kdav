@@ -38,8 +38,18 @@ internal class LockRecords(
         of(entry, recorded).filter { it.root == files.pathOf(entry) || files.leadsTo(it.root, entry) }
 
     /** Stores [locks] with [file] in place of those that it has. */
-    fun write(file: Path, locks: List<Lock>) =
-        metadata.write(file, Schema.locks, locks.map { it.toRecord() }.ifEmpty { null })
+    fun write(file: Path, locks: List<Lock>) = writeRecords(file, locks.map { it.toRecord() })
+
+    /** Restarts the lock on [entry] that has this [token] with a new [timeout], or removes it if that is null. */
+    fun update(entry: Entry, token: String, timeout: Duration?) {
+        val expires = timeout?.let { clock.instant() + it }
+        val updated = countingFor(entry).map { it.toRecord() }
+            .mapNotNull { if (it.token == token) expires?.let { time -> it.copy(expires = time) } else it }
+        writeRecords(entry.path, updated)
+    }
+
+    private fun writeRecords(file: Path, locks: List<RecordedLock>) =
+        metadata.write(file, Schema.locks, locks.ifEmpty { null })
 
     /**
      * Records that [file] is at [path], or is about to be. That lets a lock on a collection which [path] is in

@@ -105,24 +105,17 @@ internal class FileLockStore(
     )
 
     override suspend fun refreshLock(path: ResourcePath, token: String, timeout: Duration): Boolean =
-        update(path, token) { it.restarted(timeout) }
+        update(path, token, timeout)
 
-    private fun Lock.restarted(timeout: Duration) = Lock(
-        token, root, isRootCollection, isExclusive, isInfinite, owner, creator, clock.instant() + timeout, timeout,
-    )
+    override suspend fun unlock(path: ResourcePath, token: String): Boolean = update(path, token, timeout = null)
 
-    override suspend fun unlock(path: ResourcePath, token: String): Boolean = update(path, token) { null }
-
-    /** Replaces the lock with the result of [change], or removes it if that is null. */
-    private suspend fun update(path: ResourcePath, token: String, change: (Lock) -> Lock?): Boolean = session.io {
+    /** Restarts the lock with this [timeout], or removes it if that is null. */
+    private suspend fun update(path: ResourcePath, token: String, timeout: Duration?): Boolean = session.io {
         coordinator.changeLocks {
             val lock = files.find(path)?.let { locks.on(it) }.orEmpty().find { it.token == token }
             if (lock != null && lock.creator != user) throw StoreException(Reason.Forbidden)
             val root = lock?.let { files.find(it.root) }
-            if (root != null) {
-                val updated = records.countingFor(root).mapNotNull { if (it.token == token) change(it) else it }
-                records.write(root.path, updated)
-            }
+            root?.let { records.update(it, token, timeout) }
             root != null
         }
     }
