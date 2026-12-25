@@ -1,0 +1,116 @@
+package io.bouckaert.kdav.storage.engine.resource
+
+import io.bouckaert.kdav.dav
+import io.bouckaert.kdav.protocol.resource.contentLanguage
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storeTest
+import io.bouckaert.kdav.textProperty
+import io.bouckaert.kdav.xml.CONTENT_LANGUAGE
+import io.bouckaert.kdav.xml.davElement
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+
+class FilePropertyStoreTest {
+    @Test
+    fun `properties do not disappear while they are being changed`() = storeTest {
+        put("x")
+        store.updateProperties(file) { textProperty("p", "") }
+        val writer = launch(Dispatchers.IO) {
+            var size = 1
+            while (isActive) {
+                size = size * 7 % 5_003 // both longer and shorter than the one before
+                store.updateProperties(file) { textProperty("p", "x".repeat(size)) }
+            }
+        }
+        val missing = (1..4).map {
+            async(Dispatchers.IO) { (1..3_000).count { store.find(file)!!.properties.isEmpty() } }
+        }.awaitAll().sum()
+        writer.cancelAndJoin()
+        assertEquals(0, missing)
+    }
+
+    @Test
+    fun `concurrent property updates are all kept`() = storeTest {
+        put("x")
+        val names = (1..100).map { "p$it" }
+        names.map { name ->
+            async(Dispatchers.IO) { store.updateProperties(file) { it.properties + textProperty(name, name) } }
+        }.awaitAll()
+        assertEquals(names.map { dav(it) }.toSet(), store.find(file)!!.properties.keys)
+    }
+
+    @Test
+    fun `properties can be as big as ZFS can replace atomically`() = storeTest {
+        put("x")
+        store.updateProperties(file) { textProperty("p", "") }
+        val room = 32 * 1024 - (Files.getAttribute(directory.resolve("a"), "user:kdav.properties") as ByteArray).size
+        store.updateProperties(file) { textProperty("p", "x".repeat(room)) }
+        val error = assertFailsWith<StoreException> {
+            store.updateProperties(file) { textProperty("p", "y".repeat(room + 1)) }
+        }
+        assertEquals(StoreException.Reason.InsufficientStorage, error.reason)
+        assertEquals("x".repeat(room), store.find(file)!!.properties.values.single().textContent)
+    }
+
+    private fun language(value: String) = mapOf(CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, value))
+
+    @Test
+    fun `the language is shared with other programs`() = storeTest {
+        put("x")
+        store.updateProperties(file) { language("en-AU") + textProperty("p", "1") }
+        assertEquals("en-AU", attribute("xdg.language"))
+        assertFalse("en-AU" in attribute("kdav.properties")!!)
+
+        Files.setAttribute(directory.resolve("a"), "user:xdg.language", ByteBuffer.wrap("mi\n".toByteArray()))
+        assertEquals("mi", store.find(file)!!.contentLanguage)
+
+        store.updateProperties(file) { it.properties - CONTENT_LANGUAGE }
+        assertNull(attribute("xdg.language"))
+        assertEquals(setOf(dav("p")), store.find(file)!!.properties.keys)
+    }
+
+    @Test
+    fun `an unusable language from another program is ignored but kept`() = storeTest {
+        put("x")
+        Files.setAttribute(directory.resolve("a"), "user:xdg.language", ByteBuffer.wrap("en_AU.UTF-8".toByteArray()))
+        store.updateProperties(file) { it.properties + textProperty("p", "1") }
+        assertEquals(setOf(dav("p")), store.find(file)!!.properties.keys)
+        assertEquals("en_AU.UTF-8", attribute("xdg.language"))
+    }
+
+    @Test
+    fun `if the language cannot be stored the other properties are put back`() = storeTest {
+        put("x")
+        for (before in listOf(emptyMap(), language("en") + textProperty("p", "1"))) {
+            store.updateProperties(file) { before }
+            val attributes = listOf("xdg.language", "kdav.properties").map { attribute(it) }
+            val error = assertFailsWith<StoreException> {
+                store.updateProperties(file) { language("en" + ", en".repeat(20_000)) + textProperty("p", "2") }
+            }
+            assertEquals(StoreException.Reason.InsufficientStorage, error.reason)
+            assertEquals(attributes, listOf("xdg.language", "kdav.properties").map { attribute(it) })
+        }
+    }
+
+    @Test
+    fun `damaged properties are not overwritten and do not stop a listing`() = storeTest {
+        put("x")
+        val path = directory.resolve("a")
+        Files.setAttribute(path, "user:kdav.properties", ByteBuffer.wrap("junk".toByteArray()))
+        assertEquals(emptyMap(), store.members(ResourcePath(emptyList())).single().resource.properties)
+        assertFailsWith<IllegalStateException> { store.updateProperties(file) { textProperty("p", "1") } }
+        assertEquals("junk", String(Files.getAttribute(path, "user:kdav.properties") as ByteArray))
+    }
+}
