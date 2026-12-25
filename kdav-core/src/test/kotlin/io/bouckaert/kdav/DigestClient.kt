@@ -6,7 +6,11 @@ import java.security.MessageDigest
 /** The client's part in Digest, written from RFC 7616 without using any of kdav's own code. */
 class DigestClient(private val user: String, private val password: String, private val algorithm: String = "SHA-256") {
     /** The parameters of the server's offer to use [algorithm]. */
-    fun challenge(response: HttpResponse): Map<String, String> = response.headers.getAll("WWW-Authenticate").orEmpty()
+    fun challenge(response: HttpResponse): Map<String, String> =
+        challenge(response.headers.getAll("WWW-Authenticate").orEmpty())
+
+    /** The same, from the values of the `WWW-Authenticate` headers. */
+    fun challenge(offers: List<String>): Map<String, String> = offers
         .filter { it.startsWith("Digest ") }
         .map { offer -> parameter.findAll(offer).associate { it.groupValues[1] to it.groupValues[2] } }
         .first { it["algorithm"] == algorithm }

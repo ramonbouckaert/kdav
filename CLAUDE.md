@@ -24,6 +24,7 @@ Java, Kotlin and Gradle versions depend on each other. Before changing one, chec
 - `kdav-server`: runnable server; keep protocol logic out of it
 - `docs/STANDARDS.md`: per-RFC checklist
 - `docs/ZFS.md`: WebDAV to ZFS mapping
+- `docs/CLIENTS.md`: real clients, and how to try one
 - `gradle/libs.versions.toml`: all dependency versions
 
 ## Rules
@@ -42,7 +43,9 @@ Java, Kotlin and Gradle versions depend on each other. Before changing one, chec
 
 - RFC conformance tests go in `kdav-core/src/test/kotlin/io/bouckaert/kdav/standards/rfcNNNN/`. They
   assert what the RFC says and name the section.
-- All other tests go outside `standards/`.
+- Tests that repeat what a real client sends go in `client/<client>/`, next to `standards/`. Say where the requests come
+  from, and mark any that are a guess.
+- All other tests go outside both.
 - `kdav-server` tests run the litmus WebDAV suite, which must be installed: `sudo apt install litmus`.
 - Storage tests need a writable directory on ZFS: `/kdavtest`, or set `KDAV_TEST_ROOT`. Quota tests need
   a dataset inside it called `quota`, with a small limit:

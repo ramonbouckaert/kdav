@@ -117,3 +117,4 @@ sudo zfs destroy <dataset>@<snapshot>
 - [PLAN.md](PLAN.md): decisions, deviations from the RFCs, test strategy and order of work
 - [docs/STANDARDS.md](docs/STANDARDS.md): progress against each RFC
 - [docs/ZFS.md](docs/ZFS.md): how WebDAV concepts map to ZFS
+- [docs/CLIENTS.md](docs/CLIENTS.md): which clients kdav is tested for

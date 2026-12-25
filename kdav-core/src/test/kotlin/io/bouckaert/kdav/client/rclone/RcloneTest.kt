@@ -1,0 +1,120 @@
+package io.bouckaert.kdav.client.rclone
+
+import io.bouckaert.kdav.Account
+import io.bouckaert.kdav.Authentication
+import io.bouckaert.kdav.LoginMethod
+import io.bouckaert.kdav.PasswordHash
+import io.bouckaert.kdav.User
+import io.bouckaert.kdav.client.ClientTestScope
+import io.bouckaert.kdav.client.clientTest
+import java.util.Base64
+import kotlin.io.path.createDirectory
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+
+/**
+ * rclone, which copies and synchronizes files. Recorded from rclone 1.60.1 in December 2026, with `vendor = other` in
+ * its configuration.
+ */
+class RcloneTest {
+    private val headers = arrayOf("User-Agent: rclone/", "Referer: http://localhost/", "Accept-Encoding: gzip")
+
+    private fun session(test: ClientTestScope.() -> Unit) = clientTest(*headers, test = test)
+
+    /** rclone looks at a file in the same way as it lists a folder. */
+    private fun ClientTestScope.propfind(status: Int, path: String) = expect(status, "PROPFIND $path", "Depth: 1")
+
+    private fun ClientTestScope.upload(path: String, content: String) {
+        expect(201, "PUT $path", "Content-Type: text/plain; charset=utf-8", body = content)
+        val stored = propfind(207, path).multiStatus
+        assertEquals("${content.length}", stored.value(stored.hrefs.single(), "getcontentlength"))
+    }
+
+    @Test
+    fun `copy a folder to the server`() = session {
+        for (path in listOf("/t", "/t/")) propfind(404, path)
+        // Folders are made at the same time, so the outer one may not be there yet. Then rclone makes that first.
+        expect(409, "MKCOL /t/sub%20dir/")
+        expect(404, "PROPFIND /t/sub%20dir/", "Depth: 0")
+        expect(201, "MKCOL /t/")
+        upload("/t/one.txt", "xxxxxxxxxx")
+        expect(405, "MKCOL /t/") // it exists, which is fine
+        expect(201, "MKCOL /t/sub%20dir/")
+        upload("/t/sub%20dir/two%20%C3%A9.txt", "xxxxxxxxxx")
+        assertEquals("xxxxxxxxxx", directory.resolve("t/sub dir/two é.txt").readText())
+
+        val members = propfind(207, "/t/").multiStatus
+        assertEquals(setOf("/t/", "/t/one.txt", "/t/sub%20dir/"), members.hrefs.toSet())
+    }
+
+    @Test
+    fun `read a file`() = session {
+        directory.resolve("one.txt").writeText("0123456789")
+        assertEquals("0123456789", expect(200, "GET /one.txt", "Depth: 0").text)
+        // rclone doesn't notice if it gets the whole file instead, and gives its user the wrong part.
+        val part = expect(206, "GET /one.txt", "Depth: 0", "Range: bytes=2-4")
+        assertEquals(listOf("234", "bytes 2-4/10"), listOf(part.text, part["Content-Range"]))
+    }
+
+    @Test
+    fun `move and copy on the server`() = session {
+        directory.resolve("t").createDirectory().resolve("one.txt").writeText("x")
+        propfind(404, "/t/three.txt")
+        expect(405, "MKCOL /t/")
+        expect(201, "MOVE /t/one.txt", "Destination: $server/t/three.txt", "Overwrite: F")
+        expect(201, "COPY /t/three.txt", "Destination: $server/t/four.txt", "Overwrite: F")
+        for (path in listOf("/u", "/u/")) propfind(404, path)
+        expect(201, "MOVE /t/", "Destination: $server/u/", "Overwrite: F")
+        val moved = directory.resolve("u").listDirectoryEntries().map { it.name }
+        assertEquals(setOf("four.txt", "three.txt"), moved.toSet())
+    }
+
+    @Test
+    fun `delete what is no longer there`() = session {
+        directory.resolve("u").createDirectory().resolve("sub dir").createDirectory().resolve("é.txt").writeText("x")
+        for (path in listOf("/u", "/u/", "/u/sub%20dir/")) propfind(207, path)
+        expect(204, "DELETE /u/sub%20dir/%C3%A9.txt")
+        assertEquals(1, propfind(207, "/u/sub%20dir/").multiStatus.hrefs.size)
+        expect(204, "DELETE /u/sub%20dir/")
+        expect(204, "DELETE /u/")
+        assertEquals(emptyList(), directory.listDirectoryEntries())
+    }
+
+    @Test
+    fun `free space`() = session {
+        val quota = expect(
+            207, "PROPFIND /", "Depth: 0", body = """
+                <?xml version="1.0" ?>
+                <D:propfind xmlns:D="DAV:">
+                 <D:prop>
+                  <D:quota-available-bytes/>
+                  <D:quota-used-bytes/>
+                 </D:prop>
+                </D:propfind>
+
+            """.trimIndent(),
+        ).multiStatus
+        assertEquals(2, quota.properties("/").size)
+    }
+
+    /** rclone knows only Basic, so it can log in only over HTTPS. */
+    @Test
+    fun `log in`() {
+        val methods = setOf(LoginMethod.Digest, LoginMethod.Basic)
+        val accounts = listOf(Account(User("alice"), PasswordHash.of("alice", "s é"), methods))
+        val basic = "Authorization: Basic ${Base64.getEncoder().encodeToString("alice:s é".toByteArray())}"
+        clientTest(*headers, basic, authentication = Authentication(accounts, isSecure = true)) {
+            propfind(207, "/")
+            expect(201, "PUT /a.txt", body = "hello")
+        }
+        clientTest(*headers, basic, authentication = Authentication(accounts, isSecure = false)) {
+            val offers = propfind(401, "/").all("WWW-Authenticate")
+            assertFalse(offers.any { it.startsWith("Basic") }, "$offers")
+        }
+    }
+}

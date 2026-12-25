@@ -6,6 +6,7 @@ plugins {
 dependencies {
     api(libs.ktor.server.core)
     testImplementation(kotlin("test"))
+    testImplementation(libs.ktor.server.netty)
     testImplementation(libs.ktor.server.test.host)
 }
 

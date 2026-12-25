@@ -5,6 +5,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 
 - Per-feature checklist: [docs/STANDARDS.md](docs/STANDARDS.md)
 - How WebDAV concepts map to ZFS: [docs/ZFS.md](docs/ZFS.md)
+- Real clients, and how to try one: [docs/CLIENTS.md](docs/CLIENTS.md)
 
 ## Decisions
 
@@ -225,7 +226,15 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 
 ## Open questions
 
-None at present.
+The [client tests](#client-tests) raised these. No client that was tried fails because of them:
+
+1. **Modification times.** A copied file gets the time of the upload. GNOME Files sends the original time in
+   `X-OC-Mtime`, and Windows in the property `Win32LastModifiedTime`. kdav ignores the first and only stores the second.
+   It could set the file's time to them.
+2. **HEAD on a collection** gets 405, like GET. Microsoft Office is said to use it to find out whether a folder exists,
+   and LibreOffice sends it too, but does not need it. 200 would be possible.
+3. **Executable files.** davfs2 and cadaver have a property for this, `executable`, which Apache's `mod_dav` also has.
+   kdav stores it as a dead property, so it does not change the file's permission to execute.
 
 ## ZFS checks
 
@@ -284,6 +293,17 @@ kdav-core/src/test/kotlin/io/bouckaert/kdav/
 │   ├── rfc5995/
 │   ├── rfc6578/
 │   └── rfc8144/
+├── client/
+│   ├── cadaver/
+│   ├── curl/
+│   ├── davfs2/
+│   ├── davix/
+│   ├── gvfs/
+│   ├── libreoffice/
+│   ├── macos/
+│   ├── office/
+│   ├── rclone/
+│   └── windows/
 └── (everything else)
 ```
 
@@ -301,9 +321,20 @@ kdav-core/src/test/kotlin/io/bouckaert/kdav/
 - `@Ignore` in `standards/` is only for deviations listed above. Unfinished work and failing tests
   never use it; tests arrive with the feature they cover.
 
+### Client tests
+
+`client/` has one folder for each client. A test repeats what that client sends when somebody does something with it,
+like saving a document, and checks what the client needs from the answers and what is on disk afterwards. The requests
+go over a real connection exactly as the client writes them.
+
+- Each file says where its requests come from: a recording of the real client, its source, or logs that others have
+  published. [docs/CLIENTS.md](docs/CLIENTS.md) has an overview.
+- If nobody has published what a client sends for some step, the test says that its request is a guess.
+- What a client expects never overrides an RFC. If they conflict, it is a deviation.
+
 ### Other tests
 
-Anything not derived from an RFC lives outside `standards/`: ZFS storage, configuration, internal
+Anything else lives outside `standards/` and `client/`: ZFS storage, configuration, internal
 units, and kdav's own behaviour, such as the refusals chosen for deviations.
 
 ### litmus
