@@ -2,6 +2,7 @@ package io.bouckaert.kdav.client.windows
 
 import io.bouckaert.kdav.client.ClientTestScope
 import io.bouckaert.kdav.client.clientTest
+import io.bouckaert.kdav.dav
 import kotlin.io.path.createDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
@@ -98,6 +99,7 @@ class ExplorerTest {
         // The attributes that Windows has stored are in the answers from now on.
         val file = propfind(207, "/", 1).multiStatus.properties("/Test%20%C3%A4.txt")
         assertEquals(4, file.keys.count { it.namespaceURI == "urn:schemas-microsoft-com:" })
+        assertEquals("Mon, 26 Nov 2012 22:48:16 GMT", file[dav("getlastmodified")]?.textContent)
     }
 
     /** Windows doesn't understand elements in the `DAV:` namespace without a prefix. */

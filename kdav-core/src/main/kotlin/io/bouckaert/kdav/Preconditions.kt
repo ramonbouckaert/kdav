@@ -4,7 +4,6 @@ import io.bouckaert.kdav.storage.Resource
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.fromHttpToGmtDate
 import io.ktor.server.application.ApplicationCall
 
 private val entityTag = Regex("""(W/)?("[^"]*")""")
@@ -46,5 +45,4 @@ private fun matches(header: String, resource: Resource?, strong: Boolean): Boole
 private fun Headers.joined(name: String): String? = getAll(name)?.joinToString(",")
 
 /** Seconds since the epoch. Invalid dates are ignored, as HTTP requires. */
-private fun Headers.date(name: String): Long? =
-    get(name)?.let { runCatching { it.fromHttpToGmtDate().timestamp / 1000 }.getOrNull() }
+private fun Headers.date(name: String): Long? = get(name)?.let(::parseHttpDate)?.epochSecond

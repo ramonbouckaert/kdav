@@ -44,6 +44,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.channels.WritableByteChannel
 import java.time.Duration
+import java.time.Instant
 import javax.xml.namespace.QName
 
 private val PROPFIND = HttpMethod("PROPFIND")
@@ -411,8 +412,10 @@ internal class WebDavHandler(
             metadata.properties,
             call.lockTokens,
             position(call, target, target.path.parent),
+            metadata.modified,
             check,
         ) { call.receiveUpload(it) }
+        call.confirmTime(result.resource)
         val status = if (result.created) HttpStatusCode.Created else HttpStatusCode.OK
         if (respondRepresentation(call, target, status, result.resource)) return
         result.resource.etag?.let { call.response.header(HttpHeaders.ETag, it) }
@@ -434,11 +437,13 @@ internal class WebDavHandler(
             metadata.properties,
             call.lockTokens,
             position(call, target, target.path),
+            metadata.modified,
             { call.checkPreconditions(it) },
         ) { call.receiveUpload(it) }
 
         val created = target.member(member.name)
         call.response.header(HttpHeaders.Location, created.href(created.path, false))
+        call.confirmTime(member.resource)
         if (respondRepresentation(call, created, HttpStatusCode.Created, member.resource)) return
         member.resource.etag?.let { call.response.header(HttpHeaders.ETag, it) }
         call.respond(HttpStatusCode.Created)
@@ -918,8 +923,10 @@ internal class WebDavHandler(
         val changes = parseProppatch(call.receiveXml())
         val resource = find(target)
         call.checkPreconditions(resource)
-        val refusals = changes.mapNotNull { change -> change.refusal()?.let { change.name to it } }.toMap()
-            .ifEmpty { updateProperties(call, target, changes) }
+        // Linux has one rule for this and for permissions: only the owner and root may change them.
+        val canSetTime = !resource.isCollection && resource.canChangePermissions
+        val refusals = changes.mapNotNull { change -> change.refusal(canSetTime)?.let { change.name to it } }.toMap()
+            .ifEmpty { updateProperties(call, target, changes, if (canSetTime) changes.fileTime else null) }
         if (refusals.isEmpty() && call.preferences.isMinimal) {
             call.preferencesApplied(MINIMAL)
             return call.respond(HttpStatusCode.NoContent)
@@ -930,13 +937,17 @@ internal class WebDavHandler(
         }
     }
 
-    /** Makes all of [changes] or none of them, returning why if they could not be stored. */
+    /**
+     * Makes all of [changes] or none of them, returning why if they could not be stored. They give a file the
+     * modification time [modified].
+     */
     private suspend fun updateProperties(
         call: ApplicationCall,
         target: Target,
         changes: List<PropertyChange>,
+        modified: Instant?,
     ): Map<QName, Refusal> = try {
-        store.updateProperties(target.path, call.lockTokens) { current ->
+        store.updateProperties(target.path, call.lockTokens, modified) { current ->
             call.checkPreconditions(current)
             current.properties.after(changes)
         }
@@ -1108,7 +1119,11 @@ private val ApplicationCall.host: String
 private val ApplicationCall.isFromAnotherSite: Boolean
     get() = request.headers[HttpHeaders.Origin]?.let { !isSameServer(it.substringAfter("://"), host) } ?: false
 
-private class UploadMetadata(val contentType: String?, val properties: Map<QName, Element>)
+private class UploadMetadata(
+    val contentType: String?,
+    val properties: Map<QName, Element>,
+    val modified: Instant?,
+)
 
 /** What the headers of the request say about its body. */
 private fun ApplicationCall.uploadMetadata(): UploadMetadata {
@@ -1121,7 +1136,12 @@ private fun ApplicationCall.uploadMetadata(): UploadMetadata {
     val language = request.headers[HttpHeaders.ContentLanguage]
     if (language != null && !isContentLanguage(language)) throw DavException(HttpStatusCode.BadRequest)
     val properties = listOfNotNull(language).associate { CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, it) }
-    return UploadMetadata(contentType, properties)
+    return UploadMetadata(contentType, properties, request.headers.fileTime)
+}
+
+/** Tells a client that asked for it that the [resource] it has uploaded kept its modification time. */
+private fun ApplicationCall.confirmTime(resource: Resource) {
+    if (request.headers.isKeptBy(resource)) response.header(OC_MTIME, "accepted")
 }
 
 private suspend fun ApplicationCall.receiveUpload(sink: WritableByteChannel) {

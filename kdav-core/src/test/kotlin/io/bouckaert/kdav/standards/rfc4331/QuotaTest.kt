@@ -15,6 +15,7 @@ import io.bouckaert.kdav.webDavTest
 import io.ktor.http.HttpStatusCode
 import org.w3c.dom.Element
 import java.nio.channels.WritableByteChannel
+import java.time.Instant
 import javax.xml.namespace.QName
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,6 +38,7 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         properties: Map<QName, Element>,
         lockTokens: Set<String>,
         position: Position?,
+        modified: Instant?,
         check: (Resource?) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ) = throw StoreException(reason)
@@ -48,6 +50,7 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
         properties: Map<QName, Element>,
         lockTokens: Set<String>,
         position: Position?,
+        modified: Instant?,
         check: (Resource) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ) = throw StoreException(reason)
@@ -55,6 +58,7 @@ private class FullStore(private val store: ResourceStore, private val reason: Re
     override suspend fun updateProperties(
         path: ResourcePath,
         lockTokens: Set<String>,
+        modified: Instant?,
         update: (Resource) -> Map<QName, Element>,
     ) = throw StoreException(reason)
 

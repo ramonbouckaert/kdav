@@ -3,12 +3,26 @@ package io.bouckaert.kdav.standards.rfc4918
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import java.time.Instant
+import java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
 import kotlin.io.path.exists
+import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class PutTest {
+    @Ignore("D-4918-4: a file gets the modification time that the client gives it")
+    @Test
+    fun `8_8 Last-Modified increases whenever the content changes`() = webDavTest {
+        val (old, new) = listOf("1700000000", "1600000000").map { time ->
+            send("PUT", "/a", time) { headers["X-OC-Mtime"] = time }
+            Instant.from(RFC_1123_DATE_TIME.parse(send("GET", "/a").headers["Last-Modified"]!!))
+        }
+        assertTrue(new > old)
+    }
+
     @Test
     fun `9_7_1 PUT creates a resource`() = webDavTest {
         assertEquals(HttpStatusCode.Created, send("PUT", "/a", "hello").status)

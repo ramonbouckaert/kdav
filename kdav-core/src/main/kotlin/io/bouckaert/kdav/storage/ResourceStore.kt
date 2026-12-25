@@ -259,7 +259,8 @@ public interface ResourceStore {
 
     /**
      * Creates or replaces a non-collection. Nothing changes if [write] fails. A null [contentType]
-     * leaves the recorded value alone. [properties] are added to those already set.
+     * leaves the recorded value alone. [properties] are added to those already set. The modification time becomes
+     * [modified], to the second, unless the user may not set it.
      */
     public suspend fun put(
         path: ResourcePath,
@@ -267,13 +268,14 @@ public interface ResourceStore {
         properties: Map<QName, Element>,
         lockTokens: Set<String> = emptySet(),
         position: Position? = null,
+        modified: Instant? = null,
         check: (Resource?) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ): PutResult
 
     /**
      * Creates a non-collection in [collection], with the first of [names] that is free. Nothing changes if
-     * [write] fails. [check] is given the collection.
+     * [write] fails. [check] is given the collection. The modification time becomes [modified], to the second.
      */
     public suspend fun addMember(
         collection: ResourcePath,
@@ -282,17 +284,20 @@ public interface ResourceStore {
         properties: Map<QName, Element>,
         lockTokens: Set<String> = emptySet(),
         position: Position? = null,
+        modified: Instant? = null,
         check: (Resource) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ): Member
 
     /**
-     * Replaces a resource's properties with the result of [update], all at once or not at all. [update]
-     * is called with other changes through this store to that resource held off. Throwing cancels the change.
+     * Replaces a resource's properties with the result of [update], and its modification time with [modified], to the
+     * second. This happens all at once or not at all. [update] is called with other changes through this store to that
+     * resource held off. Throwing cancels the change.
      */
     public suspend fun updateProperties(
         path: ResourcePath,
         lockTokens: Set<String> = emptySet(),
+        modified: Instant? = null,
         update: (Resource) -> Map<QName, Element>,
     )
 

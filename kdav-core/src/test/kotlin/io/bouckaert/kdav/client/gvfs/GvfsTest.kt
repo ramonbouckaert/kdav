@@ -63,9 +63,12 @@ class GvfsTest {
     fun `copy a file to the server and open it`() = session {
         info(404, "/a.txt")
         kind(404, "/a.txt")
-        expect(201, "PUT /a.txt", "Overwrite: T", "X-OC-Mtime: 1700000000", body = "hello\n")
+        val upload = expect(201, "PUT /a.txt", "Overwrite: T", "X-OC-Mtime: 1700000000", body = "hello\n")
+        assertEquals("accepted", upload["X-OC-Mtime"])
         assertEquals("hello\n", directory.resolve("a.txt").readText())
-        assertEquals("6", info(207, "/a.txt").multiStatus.value("/a.txt", "getcontentlength"))
+        val stored = info(207, "/a.txt").multiStatus
+        assertEquals("6", stored.value("/a.txt", "getcontentlength"))
+        assertEquals("Tue, 14 Nov 2023 22:13:20 GMT", stored.value("/a.txt", "getlastmodified"))
         kind(207, "/a.txt")
         assertEquals("hello\n", expect(200, "GET /a.txt").text)
     }

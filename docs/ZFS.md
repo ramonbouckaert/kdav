@@ -12,6 +12,7 @@ sync, versions, and search.
 | WebDAV | ZFS | Notes |
 |---|---|---|
 | Collection, resource | Directory, file | Real names, browsable outside kdav |
+| `getlastmodified` | The file's modification time | Clients can set it, to the second. [Details](#modification-times) |
 | Content type | Extended attribute `user.mime_type` | The freedesktop.org convention, so other programs can read it |
 | Content language | Extended attribute `user.xdg.language` | Also a freedesktop.org convention, though only a proposed one |
 | Dead properties, `displayname` | One extended attribute, `user.kdav.properties`, with `xattr=sa` | 32K in total per resource; more is refused with 507. [Why](#dead-properties) |
@@ -80,6 +81,21 @@ default:group::r-x
 default:group:alice:r-x
 default:mask::rwx
 default:other::---
+```
+
+### Modification times
+
+If a client says when a file was last changed, that becomes the file's modification time, so every other program sees it
+too. Linux allows this only to the owner of the file and root. For anybody else who may write to the file, an upload
+gets the present time as usual.
+
+Clients send whole seconds, and may send the same time for different content. But entity tags, sync and versions all
+recognize a change by the modification time. kdav therefore fills in the rest of the time, down to the nanosecond, at
+random:
+
+```
+$ stat --format=%y photo.jpg
+2023-11-15 09:13:20.419737115 +1100
 ```
 
 ### Dead properties

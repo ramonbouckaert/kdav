@@ -24,6 +24,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 | Bindings (RFC 5842) | Hard links. `DAV:resource-id` comes from ZFS's own numbers for the dataset and the file, so nothing extra is stored |
 | Redirects (RFC 4437) | An empty file with the target in an extended attribute |
 | Sync (RFC 6578) | Snapshots as sync tokens, with a 7-day expiry. kdav finds the changes by comparing them through `.zfs/snapshot`, not with `zfs diff`, which leaves out all but one path of a file with several. [Why](docs/ZFS.md#sync) |
+| Modification times | A file keeps the time that the client says it had before it was uploaded: in `X-OC-Mtime`, or failing that in the `Date` of the request. PROPPATCH can also set it, with ownCloud's `DAV:lastmodified` or with the property that Windows uses. [Details](docs/CLIENTS.md#modification-times) |
 | Search (RFC 5323) | No index: a search looks at everything in its scope, as a PROPFIND does. [Why](docs/ZFS.md#search) |
 
 ## Deviations from the RFCs
@@ -45,6 +46,7 @@ these requirements carry `@Ignore` with the ID (see [Testing](#testing)). D-3253
 | D-4918-1 | 4918 §9.2 | PROPPATCH makes all of its changes or none | Holds for every failure except a crash or power cut, which can separate a change to `getcontentlanguage` from the others. No test: it cannot be provoked over HTTP | The language has its own attribute, `user.xdg.language` |
 | D-4918-2 | 4918 §14.26 | `xml:lang` in scope is stored with a property | Dropped from `getcontentlanguage`, whose value is a language tag, not text in a language | The attribute is plain text |
 | D-4918-3 | 4918 §8.8 | `Last-Modified` at a URL increases whenever its content changes | Not after a MOVE of a file that is older than one deleted from the destination earlier, or in a replaced collection. The ETag still changes | A moved file keeps its modification time |
+| D-4918-4 | 4918 §8.6, §8.8 | `Last-Modified` at a URL increases whenever its content changes, and it and the ETag stay the same otherwise | A client can give a file any modification time, also an older one or the one that it has. If that changes the time but not the content, the ETag changes too. Different content still never has the same ETag | Files keep their original modification time |
 | D-6578-1 | 6578 §3.5.2 | A member added and then removed between two sync requests must be reported as removed | Not reported: it is in neither snapshot | Snapshot sync |
 
 ### Optional features left out
@@ -228,12 +230,9 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 
 The [client tests](#client-tests) raised these. No client that was tried fails because of them:
 
-1. **Modification times.** A copied file gets the time of the upload. GNOME Files sends the original time in
-   `X-OC-Mtime`, and Windows in the property `Win32LastModifiedTime`. kdav ignores the first and only stores the second.
-   It could set the file's time to them.
-2. **HEAD on a collection** gets 405, like GET. Microsoft Office is said to use it to find out whether a folder exists,
+1. **HEAD on a collection** gets 405, like GET. Microsoft Office is said to use it to find out whether a folder exists,
    and LibreOffice sends it too, but does not need it. 200 would be possible.
-3. **Executable files.** davfs2 and cadaver have a property for this, `executable`, which Apache's `mod_dav` also has.
+2. **Executable files.** davfs2 and cadaver have a property for this, `executable`, which Apache's `mod_dav` also has.
    kdav stores it as a dead property, so it does not change the file's permission to execute.
 
 ## ZFS checks
@@ -302,6 +301,7 @@ kdav-core/src/test/kotlin/io/bouckaert/kdav/
 │   ├── libreoffice/
 │   ├── macos/
 │   ├── office/
+│   ├── photosync/
 │   ├── rclone/
 │   └── windows/
 └── (everything else)

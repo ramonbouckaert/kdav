@@ -50,13 +50,16 @@ internal fun parseMkcol(body: ByteArray): List<PropertyChange> {
 private fun Element.properties(): List<Element> =
     childElements.filter { it.qName == dav("prop") }.flatMap { it.childElements }
 
-internal fun PropertyChange.refusal(): Refusal? = when {
+/** With [canSetTime], this is for a file whose modification time the user may set. */
+internal fun PropertyChange.refusal(canSetTime: Boolean = false): Refusal? = when {
     name in protectedProperties -> Refusal(HttpStatusCode.Forbidden, "cannot-modify-protected-property")
     // Storing it would pretend that it means something here (RFC 3253 section 3.12).
     name in unsupportedVersioningProperties -> Refusal(HttpStatusCode.Forbidden, UNSUPPORTED_PROPERTY)
     // RFC 4316 section 4.2.
     value?.datatype != null && !value.fitsDatatype() ->
         Refusal(HttpStatusCode.UnprocessableEntity, description = "Does not parse as xs:${value.datatype}")
+    name == LAST_MODIFIED && value != null && !canSetTime -> Refusal(HttpStatusCode.Forbidden)
+    name == LAST_MODIFIED && value != null && fileTime == null -> Refusal(HttpStatusCode.Conflict)
     name == CONTENT_LANGUAGE && value != null && !isContentLanguage(value.textContent.trim()) ->
         Refusal(HttpStatusCode.Conflict)
     else -> null
@@ -69,11 +72,12 @@ internal fun PropertyChange.refusalInMkcol(): Refusal? {
     return if (types == setOf(dav("collection"))) null else Refusal(HttpStatusCode.Forbidden, "valid-resourcetype")
 }
 
-/** These properties after [changes] are made in order. */
+/** These properties after [changes] are made in order. [LAST_MODIFIED] is left out, because it changes the file. */
 internal fun Map<QName, Element>.after(changes: List<PropertyChange>): Map<QName, Element> {
     val result = LinkedHashMap(this)
     for (change in changes) {
-        if (change.value == null) result.remove(change.name) else result[change.name] = change.value
+        if (change.value == null || change.name == LAST_MODIFIED) result.remove(change.name)
+        else result[change.name] = change.value
     }
     return result
 }

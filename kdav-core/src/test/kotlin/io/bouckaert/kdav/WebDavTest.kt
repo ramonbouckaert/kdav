@@ -30,6 +30,7 @@ import java.nio.channels.WritableByteChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -412,9 +413,10 @@ class WebDavTest {
                 properties: Map<QName, Element>,
                 lockTokens: Set<String>,
                 position: Position?,
+                modified: Instant?,
                 check: (Resource?) -> Unit,
                 write: suspend (WritableByteChannel) -> Unit,
-            ) = store.put(path, contentType, properties, lockTokens, position, check) {
+            ) = store.put(path, contentType, properties, lockTokens, position, modified, check) {
                 write(it)
                 store.createRedirect(path, Redirect("/target", isPermanent = false))
             }
@@ -664,9 +666,11 @@ class WebDavTest {
                 properties: Map<QName, Element>,
                 lockTokens: Set<String>,
                 position: Position?,
+                modified: Instant?,
                 check: (Resource?) -> Unit,
                 write: suspend (WritableByteChannel) -> Unit,
-            ) = store.put(path, contentType, properties, lockTokens, position, check, write).also { overwrite(path) }
+            ) = store.put(path, contentType, properties, lockTokens, position, modified, check, write)
+                .also { overwrite(path) }
 
             override suspend fun move(
                 from: ResourcePath,

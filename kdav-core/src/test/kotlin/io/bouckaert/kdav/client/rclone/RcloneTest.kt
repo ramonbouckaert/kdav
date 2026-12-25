@@ -19,7 +19,7 @@ import kotlin.test.assertFalse
 
 /**
  * rclone, which copies and synchronizes files. Recorded from rclone 1.60.1 in December 2026, with `vendor = other` in
- * its configuration.
+ * its configuration unless a test says otherwise.
  */
 class RcloneTest {
     private val headers = arrayOf("User-Agent: rclone/", "Referer: http://localhost/", "Accept-Encoding: gzip")
@@ -50,6 +50,47 @@ class RcloneTest {
 
         val members = propfind(207, "/t/").multiStatus
         assertEquals(setOf("/t/", "/t/one.txt", "/t/sub%20dir/"), members.hrefs.toSet())
+    }
+
+    /**
+     * With `vendor = nextcloud` or `owncloud`, it also keeps the times of files. It copies a file again if the time on
+     * the server is a different one.
+     */
+    @Test
+    fun `keep the time of a file`() = session {
+        val body = """
+            <?xml version="1.0"?>
+            <d:propfind  xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">
+             <d:prop>
+              <d:displayname />
+              <d:getlastmodified />
+              <d:getcontentlength />
+              <d:resourcetype />
+              <d:getcontenttype />
+              <oc:checksums />
+             </d:prop>
+            </d:propfind>
+
+        """.trimIndent()
+        fun modified() =
+            expect(207, "PROPFIND /one.txt", "Depth: 1", body = body).multiStatus.value("/one.txt", "getlastmodified")
+
+        expect(404, "PROPFIND /one.txt", "Depth: 1", body = body)
+        val checksum = "Oc-Checksum: SHA1:87acec17cd9dcd20a716cc2cf67417b71c8a7016"
+        val type = "Content-Type: text/plain; charset=utf-8"
+        for ((status, time) in listOf(201 to "1700000000", 204 to "1600000000")) {
+            expect(status, "PUT /one.txt", type, checksum, "X-Oc-Mtime: $time", body = "0123456789")
+            val expected = if (status == 201) "Tue, 14 Nov 2023 22:13:20 GMT" else "Sun, 13 Sep 2020 12:26:40 GMT"
+            assertEquals(expected, modified())
+        }
+
+        // Newer versions can also change only the time. This is from the source of rclone in December 2026.
+        val update = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<D:propertyupdate xmlns:D=\"DAV:\">\n <D:set>\n" +
+            "  <D:prop>\n   <lastmodified xmlns=\"DAV:\">1700000000</lastmodified>\n  </D:prop>\n </D:set>\n" +
+            "</D:propertyupdate>\n"
+        val answer = expect(207, "PROPPATCH /one.txt", body = update).multiStatus
+        assertEquals(1, answer.properties("/one.txt").size)
+        assertEquals("Tue, 14 Nov 2023 22:13:20 GMT", modified())
     }
 
     @Test

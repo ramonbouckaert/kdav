@@ -7,6 +7,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
@@ -351,6 +352,35 @@ class LinuxUsersTest {
         assertEquals("bob", send("alice", "GET", "/c/a").body())
         val properties = send("alice", "PROPFIND", "/c/a").body()
         for (name in listOf("mine", "yours")) assertContains(properties, "<$name xmlns=\"urn:e\">1<")
+    }
+
+    @Test
+    fun `only the owner of a file can set its modification time`() {
+        fun modified() = Files.getLastModifiedTime(server.directory.resolve("c/a")).to(TimeUnit.SECONDS)
+        fun patch(name: String, value: String) = "<propertyupdate xmlns='DAV:' xmlns:Z='urn:schemas-microsoft-com:'>" +
+            "<set><prop><$name>$value</$name></prop></set></propertyupdate>"
+
+        val header = "X-OC-Mtime" to "1700000000"
+        val windows = patch("Z:Win32LastModifiedTime", "Tue, 14 Nov 2023 22:13:20 GMT")
+        assertEquals(201, status("alice", "MKCOL", "/c"))
+        val own = send("alice", "PUT", "/c/a", header, body = "alice")
+        assertEquals("accepted", own.headers().firstValue(header.first).get())
+        assertEquals(1_700_000_000, modified())
+        assertEquals(200, acl("alice", "/c/a", "owner" to "read write", bobUrl to "read write"))
+
+        // Linux does not allow this, but bob may change the file.
+        val other = send("bob", "PUT", "/c/a", header, body = "bob")
+        assertEquals(204, other.statusCode())
+        assertTrue(other.headers().firstValue(header.first).isEmpty)
+        val time = modified()
+        assertTrue(time > 1_700_000_000)
+        val answer = send("bob", "PROPPATCH", "/c/a", body = patch("lastmodified", "1700000000"))
+        assertContains(answer.body(), "HTTP/1.1 403")
+        // Windows does not have to know that it only stored this.
+        assertContains(send("bob", "PROPPATCH", "/c/a", body = windows).body(), "HTTP/1.1 200")
+        assertEquals(time, modified())
+        assertContains(send("alice", "PROPPATCH", "/c/a", body = windows).body(), "HTTP/1.1 200")
+        assertEquals(1_700_000_000, modified())
     }
 
     @Test

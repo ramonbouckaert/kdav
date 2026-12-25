@@ -171,6 +171,15 @@ class ProppatchTest {
         }
     }
 
+    @Ignore("D-4918-4: a file gets the modification time that the client gives it")
+    @Test
+    fun `8_6 the entity tag stays the same as long as the body does`() = webDavTest {
+        send("PUT", "/a", "x")
+        val before = propfind("/a").value("/a", "getetag")
+        update("/a", set("<D:lastmodified>1700000000</D:lastmodified>"))
+        assertEquals(before, propfind("/a").value("/a", "getetag"))
+    }
+
     @Test
     fun `9_1 allprop returns dead properties and propname lists them`() = webDavTest {
         send("PUT", "/a", "x")

@@ -65,14 +65,18 @@ import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.attribute.UserDefinedFileAttributeView
 import java.time.Duration
+import java.time.Instant
 import java.time.InstantSource
+import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.xml.namespace.QName
 import kotlin.concurrent.read
 import kotlin.concurrent.withLock
 import kotlin.concurrent.write
+import kotlin.random.Random
 
 /**
  * Serves a directory on a ZFS dataset. Collections are directories and other resources are regular
@@ -398,6 +402,7 @@ public class ZfsStore private constructor(
         properties: Map<QName, Element>,
         lockTokens: Set<String>,
         position: Position?,
+        modified: Instant?,
         check: (Resource?) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ): PutResult {
@@ -410,7 +415,7 @@ public class ZfsStore private constructor(
             target to (existing != null && !canChange(target.parent))
         }
         val file = if (isElsewhere) temporaryMember(temporaryDirectory) else temporarySibling(target)
-        val upload = Upload(file, isElsewhere, contentType, properties, lockTokens, position)
+        val upload = Upload(file, isElsewhere, contentType, properties, lockTokens, position, modified)
         return receive(upload, write) { commit(upload, target, check) }
     }
 
@@ -421,6 +426,7 @@ public class ZfsStore private constructor(
         properties: Map<QName, Element>,
         lockTokens: Set<String>,
         position: Position?,
+        modified: Instant?,
         check: (Resource) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ): Member {
@@ -432,7 +438,8 @@ public class ZfsStore private constructor(
             temporaryMember(directory.path).also { requirePlace(it, position, lockTokens) }
             directory
         }
-        val upload = Upload(temporaryMember(directory.path), false, contentType, properties, lockTokens, position)
+        val file = temporaryMember(directory.path)
+        val upload = Upload(file, false, contentType, properties, lockTokens, position, modified)
         return receive(upload, write) {
             names.filterNot { isReserved(it) }.firstNotNullOf { name ->
                 val target = directory.path.resolve((collection / name).name)
@@ -483,6 +490,7 @@ public class ZfsStore private constructor(
         val properties: Map<QName, Element>,
         val lockTokens: Set<String>,
         val position: Position?,
+        val modified: Instant?,
     )
 
     private fun commit(upload: Upload, target: Path, check: (Resource?) -> Unit): PutResult {
@@ -502,6 +510,7 @@ public class ZfsStore private constructor(
             check(parent)
             requireToken(parent, upload.lockTokens)
             writeAttributes(upload.path, upload)
+            upload.modified?.let { setModified(upload.path, it) }
             val isCreated = placing(parent, target, statExisting(upload.path), upload.position, isDone = { it }) {
                 link(target, upload.path)
             }
@@ -536,6 +545,12 @@ public class ZfsStore private constructor(
                     replaceAttribute(current.path, REDIRECT, null)
                     writeAttributes(current.path, upload)
                     open(upload, READ).use { replaceContent(it, current) }
+                    try {
+                        // The client's time counts, even if it makes the file older (D-4918-4 in PLAN.md).
+                        upload.modified?.let { setModified(current.path, it) }
+                    } catch (_: FileSystemException) {
+                        // Only the file's owner may do this. The content is already written, so carry on.
+                    }
                 }
                 PutResult(false, resource(statExisting(current.path)))
             }
@@ -588,9 +603,19 @@ public class ZfsStore private constructor(
         }
     }
 
+    /**
+     * Sets the modification time to [time], in whole seconds because clients see no more than that. The rest is random:
+     * entity tags, versions and sync need a different time for different content, and clients can send the same one.
+     */
+    private fun setModified(path: Path, time: Instant) {
+        val fraction = Random.nextLong(1_000_000_000)
+        Files.setLastModifiedTime(path, FileTime.from(time.truncatedTo(ChronoUnit.SECONDS).plusNanos(fraction)))
+    }
+
     override suspend fun updateProperties(
         path: ResourcePath,
         lockTokens: Set<String>,
+        modified: Instant?,
         update: (Resource) -> Map<QName, Element>,
     ): Unit = io {
         val entry = resolve(path) ?: throw StoreException(Reason.NotFound)
@@ -601,7 +626,15 @@ public class ZfsStore private constructor(
             properties(attributes) // fails if they are damaged, rather than overwriting them
             val updated = update(resource(current, attributes = attributes))
             requireToken(current, lockTokens)
-            writeProperties(current.path, updated)
+            // The content stays the same, and so does the entity tag if this is the time that the file has already.
+            val time = modified?.takeIf { it.epochSecond != current.modified.to(TimeUnit.SECONDS) }
+            time?.let { setModified(current.path, it) }
+            try {
+                writeProperties(current.path, updated)
+            } catch (e: Exception) {
+                if (time != null) Files.setLastModifiedTime(current.path, current.modified)
+                throw e
+            }
         }
     }
 
