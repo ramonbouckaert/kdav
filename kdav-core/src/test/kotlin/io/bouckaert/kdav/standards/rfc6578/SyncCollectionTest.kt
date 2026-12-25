@@ -240,7 +240,7 @@ class SyncCollectionTest {
             "http://example.com/ns/sync/1234",
             "x",
             token.dropLast(1),
-            token.replace("/2", "/1"), // from another century
+            token.replaceFirst("/2", "/1"), // from another century
             "$token?after=%zz",
             sync("/d/").token,
             sync("/").token,

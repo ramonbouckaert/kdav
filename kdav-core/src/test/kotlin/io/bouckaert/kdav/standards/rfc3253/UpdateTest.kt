@@ -155,7 +155,7 @@ class UpdateTest {
         val version = versionedFile("/a")
         val other = versionedFile("/b", "other")
         val unknown = version.replaceAfterLast("-", "0".repeat(32)) + "/a"
-        val wrongPath = version.replace("/a", "/b")
+        val wrongPath = version.removeSuffix("/a") + "/b"
         for (href in listOf(other, unknown, "/b", "/nothing", wrongPath, "http://example.com$version")) {
             val response = update("/a", href)
             assertEquals(403, response.status.value, href)

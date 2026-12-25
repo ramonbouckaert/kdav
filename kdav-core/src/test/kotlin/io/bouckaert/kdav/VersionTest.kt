@@ -169,11 +169,12 @@ class VersionTest {
         send("PUT", "/a", "one")
         bind("/", "b", "/a")
         val first = versionControl("/a")
-        assertEquals(first.replace("/a", "/b"), checkedIn("/b"))
+        val firstOfB = first.removeSuffix("/a") + "/b"
+        assertEquals(firstOfB, checkedIn("/b"))
         nextVersion("/b", "two")
         multiStatus(update("/a", first))
         assertEquals("one", text("/b"))
-        assertEquals(first.replace("/a", "/b"), checkedIn("/b"))
+        assertEquals(firstOfB, checkedIn("/b"))
     }
 
     @Test
