@@ -18,7 +18,15 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
+/**
+ * The method REPORT ([section 3.6](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.6)) and the report
+ * `expand-property` ([section 3.8](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.8)) of RFC 3253.
+ *
+ * RFC 3744 requires both for access control, so these tests use principals and ACLs as examples of properties with
+ * URLs. The other report of this RFC is in [VersionTreeTest].
+ */
 class ReportTest {
+    /** An `expand-property` report on [path] with this [content], which must succeed. */
     private suspend fun WebDavTestScope.expand(path: String, content: String, vararg headers: Pair<String, String>) =
         multiStatus(
             send("REPORT", path, "<expand-property xmlns='DAV:'>$content</expand-property>") {
@@ -26,9 +34,10 @@ class ReportTest {
             },
         )
 
+    /** The only child with this [name] in the namespace `DAV:`. */
     private fun Element.childNamed(name: String): Element = childElements.single { it.qName == davName(name) }
 
-    /** The properties with [status] in a `DAV:response` that replaced a URL. */
+    /** The properties with [status] in a `DAV:response` that replaced a URL, by their names. */
     private fun properties(response: Element, status: Int = 200): Map<String, Element> {
         assertEquals(davName("response"), response.qName)
         return response.childElements.filter { it.qName == davName("propstat") }
@@ -36,8 +45,18 @@ class ReportTest {
             .flatMap { it.childNamed("prop").childElements }.associateBy { it.localName }
     }
 
+    /** The URL that the [response] has replaced. */
     private fun href(response: Element) = response.childNamed("href").textContent
 
+    /**
+     * [Section 3.1.5](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.1.5):
+     *
+     * > This property identifies the reports that are supported by the resource.
+     *
+     * For four kinds of resources, every report in the list is requested. Most need more in the body than they get
+     * here, so 400 is a good answer too. 403 is not, because it would mean that the report is not supported. Reports
+     * that search in a collection must be listed only for collections.
+     */
     @Test
     fun `3_1_5 supported-report-set lists the reports that work`() = aclTest {
         send("PUT", "/a", "x")
@@ -56,6 +75,15 @@ class ReportTest {
         }
     }
 
+    /**
+     * [Section 3.6](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.6):
+     *
+     * > (DAV:supported-report): The specified report MUST be supported by the resource identified by the request-URL.
+     *
+     * Two reports exist but not for this kind of resource, and one does not exist at all. All three are refused with
+     * the condition code. No body, broken XML and a depth that does not exist are bad requests, and where nothing
+     * exists the answer is 404.
+     */
     @Test
     fun `3_6 a report that is not supported`() = aclTest {
         send("PUT", "/a", "x")
@@ -70,6 +98,20 @@ class ReportTest {
         assertEquals(404, status("REPORT", "/missing", body = "<expand-property xmlns='DAV:'/>"))
     }
 
+    /**
+     * [Section 3.6](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.6):
+     *
+     * > The request MAY include a Depth header. If no Depth header is included, Depth:0 is assumed.
+     *
+     * [Section 3.6](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.6):
+     *
+     * > The request MUST be applied separately to the collection itself and to all members of the collection that
+     * > satisfy the Depth value. The DAV:prop element of a DAV:response for a given resource MUST contain the requested
+     * > report for that resource.
+     *
+     * The default is 0, and not `infinity` as for PROPFIND. The collection has two levels, so every depth has a
+     * different result.
+     */
     @Test
     fun `3_6 a report applies to members within the depth`() = aclTest {
         send("MKCOL", "/c")
@@ -85,6 +127,16 @@ class ReportTest {
         assertEquals("collection", all.properties("/c/d/").values.single().childElements.single().localName)
     }
 
+    /**
+     * [Section 3.8](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.8):
+     *
+     * > The properties reported in the DAV:prop elements of the DAV:multistatus element MUST be those identified by the
+     * > DAV:property elements in the DAV:expand-property element.
+     *
+     * Without anything nested, the report is like a PROPFIND. The test asks for a live property, for one with a URL,
+     * which must stay a URL, and for a dead one in another namespace that has an attribute. Two that do not exist are
+     * reported with 404.
+     */
     @Test
     fun `3_8 properties are reported without expanding them`() = aclTest {
         send("PUT", "/a", "x")
@@ -103,6 +155,16 @@ class ReportTest {
         assertEquals(listOf("nope", "none"), result.properties("/a", 404).keys.map { it.localPart })
     }
 
+    /**
+     * [Section 3.8](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.8):
+     *
+     * > The nested DAV:property elements can in turn contain DAV:property elements, so that multiple levels of DAV:href
+     * > expansion can be requested.
+     *
+     * One request asks for the current user, for the user's name and groups, and for the names of the groups. Without
+     * the report this would take four. A property that does not exist must be reported with 404 on the inner level as
+     * well.
+     */
     @Test
     fun `3_8 every href is replaced by the properties of the resource`() = aclTest {
         val groupNames = "<property name='displayname'/><property name='nope'/>"
@@ -117,6 +179,14 @@ class ReportTest {
         for (group in groups) assertEquals(setOf("nope"), properties(group, 404).keys)
     }
 
+    /**
+     * [Section 3.8](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.8):
+     *
+     * > every DAV:href in the value of the corresponding property is replaced by a DAV:response element
+     *
+     * In an ACL, the URL of a principal is not directly in the property but three elements further in. It must be
+     * replaced there, and everything around it must stay, like the privileges in the same ACE.
+     */
     @Test
     fun `3_8 hrefs at any depth in a property are replaced`() = aclTest {
         send("PUT", "/a", "x")
@@ -130,6 +200,18 @@ class ReportTest {
         assertEquals("read", ace.childNamed("grant").childNamed("privilege").childElements.single().localName)
     }
 
+    /**
+     * [Section 3.8](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.8):
+     *
+     * > retrieving in one request the properties from the resources identified by those DAV:href elements.
+     *
+     * A dead property has four URLs: of nothing, of a file that the user may not read, on another server, and one that
+     * is not http. The RFC does not say what to do with them. kdav gives each a `response` with a status, as in a
+     * PROPFIND, and leaves none out. The file that cannot be read has the missing privilege, too.
+     *
+     * kdav must never send a request to the other server. Otherwise a client could use it to reach servers that only
+     * kdav can reach.
+     */
     @Test
     fun `3_8 hrefs that lead nowhere or to something unreadable have a status`() = aclTest {
         send("PUT", "/a", "x")
@@ -150,6 +232,14 @@ class ReportTest {
         assertEquals(listOf("/b" to "read"), neededPrivileges(responses[1].childNamed("error")))
     }
 
+    /**
+     * [Section 3.8](https://www.rfc-editor.org/rfc/rfc3253.html#section-3.8):
+     *
+     * > `<!ATTLIST property name NMTOKEN #REQUIRED>`
+     *
+     * The name goes into the answer as the name of an element. So it must be one that is possible there: not missing or
+     * empty, and without spaces, colons, or anything that would change the XML.
+     */
     @Test
     fun `3_8 names that are not XML names are bad requests`() = aclTest {
         for (attributes in listOf("", "name=''", "name='a b'", "name='a:b'", "name='&lt;x/>'", "name='1'")) {

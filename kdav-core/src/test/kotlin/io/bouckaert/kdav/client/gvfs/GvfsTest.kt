@@ -15,15 +15,23 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
-/** gvfs, which GNOME's Files uses. Recorded from gvfs 1.60.0 in December 2026. */
+/**
+ * [gvfs](https://gitlab.gnome.org/GNOME/gvfs), with which GNOME's Files and most other GNOME programs open a server.
+ *
+ * Recorded from gvfs 1.60.0 in December 2026, with its command `gio`, which does the same as those programs. It has no
+ * locks. When it saves a file, it uses only the entity tag to find out whether somebody else has changed it.
+ */
 class GvfsTest {
+    /** What gvfs sends with every request. */
     private val headers = arrayOf(
         "Accept-Encoding: gzip, deflate", "User-Agent: gvfs/1.60.0", "Accept-Language: en-us, en;q=0.9",
         "Connection: Keep-Alive",
     )
 
+    /** A [test] with a server that asks for no password. */
     private fun session(test: ClientTestScope.() -> Unit) = clientTest(*headers, test = test)
 
+    /** A PROPFIND body with these [names], with the same line breaks as in gvfs. */
     private fun propfind(names: List<String>) = names.joinToString(
         separator = "\n",
         prefix = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n <D:propfind xmlns:D=\"DAV:\">\n  <D:prop>\n",
@@ -36,7 +44,10 @@ class GvfsTest {
         body = propfind(listOf("resourcetype", "getcontentlength")),
     )
 
-    /** What it asks to show a file or a folder. */
+    /**
+     * What it asks to show a file or a folder. The header `Apply-To-Redirect-Ref` is from RFC 4437: a redirect
+     * reference should be followed by the server and not shown.
+     */
     private fun ClientTestScope.info(status: Int, path: String, depth: Int = 0) = expect(
         status, "PROPFIND $path", "Content-Type: application/xml", "Depth: $depth", "Apply-To-Redirect-Ref: T",
         body = propfind(
@@ -47,6 +58,11 @@ class GvfsTest {
         ),
     )
 
+    /**
+     * Somebody enters the address of the server in Files, and sees the first folder.
+     *
+     * The size and the media type must be there, as Files shows them and selects an icon by the type.
+     */
     @Test
     fun `mount and list`() = session {
         directory.resolve("a é.txt").writeText("hello")
@@ -59,6 +75,13 @@ class GvfsTest {
         assertEquals("text/plain", members.value("/a%20%C3%A9.txt", "getcontenttype")?.substringBefore(';'))
     }
 
+    /**
+     * A file is dragged into the window and then opened.
+     *
+     * gvfs first makes sure that the name is free. It sends the modification time of the original in the header
+     * `X-OC-Mtime`, which comes from ownCloud. If the server confirms this with `accepted`, the file must really have
+     * that time afterwards.
+     */
     @Test
     fun `copy a file to the server and open it`() = session {
         info(404, "/a.txt")
@@ -73,6 +96,12 @@ class GvfsTest {
         assertEquals("hello\n", expect(200, "GET /a.txt").text)
     }
 
+    /**
+     * A file is moved to another folder, renamed and copied.
+     *
+     * For a new name, gvfs sends `Overwrite: F`. If the name is taken, the answer must be 412, and both files must stay
+     * as they were.
+     */
     @Test
     fun `move, rename and copy`() = session {
         directory.resolve("a.txt").writeText("hello")
@@ -89,6 +118,12 @@ class GvfsTest {
         assertEquals(2, directory.listDirectoryEntries().size)
     }
 
+    /**
+     * A text editor saves a file twice.
+     *
+     * It remembers the entity tag from after the first time and sends it with the second. HEAD with `If-Match` is how
+     * gvfs checks that nobody has changed the file. It must have 412 if somebody has.
+     */
     @Test
     fun `save in an editor`() = session {
         directory.resolve("d.txt").writeText("old")
@@ -102,6 +137,11 @@ class GvfsTest {
         expect(412, "HEAD /d.txt", "If-Match: $etag")
     }
 
+    /**
+     * gvfs deletes everything in a folder one by one, and then the folder.
+     *
+     * It leaves out the slash at the end of the folder, and asks for `Depth: 1` even for a file. Both must work.
+     */
     @Test
     fun `delete a folder`() = session {
         directory.resolve("dir").createDirectory().resolve("c é.txt").writeText("hello")
@@ -113,6 +153,7 @@ class GvfsTest {
         assertEquals(emptyList(), directory.listDirectoryEntries())
     }
 
+    /** What Files can show about a server. Both properties are from RFC 4331. */
     @Test
     fun `free space`() = session {
         val quota = expect(
@@ -122,7 +163,12 @@ class GvfsTest {
         assertEquals(2, quota.properties("/").size)
     }
 
-    /** gvfs knows only MD5, and counts how often it has used a nonce. */
+    /**
+     * gvfs knows Digest only with MD5, and counts how often it has used a nonce.
+     *
+     * So the server must offer MD5 next to SHA-256, and must accept one nonce with a rising count. The name of the file
+     * has an accent, and here it is escaped in capital letters.
+     */
     @Test
     fun `log in`() = clientTest(
         *headers,

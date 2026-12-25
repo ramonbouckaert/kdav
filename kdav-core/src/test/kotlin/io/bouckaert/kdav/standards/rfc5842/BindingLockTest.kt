@@ -8,28 +8,65 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+/** The body of a PROPPATCH that sets a dead property. What it is does not matter. */
 private const val SET = "<propertyupdate xmlns='DAV:'><set><prop><p xmlns=''/></prop></set></propertyupdate>"
 
+/**
+ * How locks and bindings work together (RFC 5842 [section 9](https://www.rfc-editor.org/rfc/rfc5842.html#section-9)).
+ *
+ * A lock protects two things: the resource, whichever name is used, and the one URL that was locked, the root of the
+ * lock. So a request can need the token at one name of a file and not at another. Locks without several bindings are
+ * tested in `standards/rfc4918`.
+ */
 class BindingLockTest {
+    /** Creates files, and collections for the [paths] that end in a slash. The content of each file is its own path. */
     private suspend fun WebDavTestScope.create(vararg paths: String) {
         for (path in paths) if (path.endsWith("/")) send("MKCOL", path) else send("PUT", path, path)
     }
 
-    /** The collections and resource of section 9.1. */
+    /**
+     * The collections and the resource of [section 9.1](https://www.rfc-editor.org/rfc/rfc5842.html#section-9.1): one
+     * file with a name in each of two collections.
+     */
     private suspend fun WebDavTestScope.createExample() {
         create("/CollX/", "/CollY/", "/CollX/test")
         bind("/CollY/", "test", "/CollX/test")
     }
 
+    /**
+     * Checks that the request was refused because of a lock, with this [condition].
+     *
+     * The answer must also have `lock-token-submitted`, which RFC 4918
+     * ([RFC 4918 section 16](https://www.rfc-editor.org/rfc/rfc4918.html#section-16)) has for all methods. So a client
+     * that only knows that one understands it too.
+     */
     private suspend fun WebDavTestScope.assertRefused(condition: String, response: HttpResponse) {
         assertEquals(423, response.status.value, condition)
         assertEquals(setOf(condition, "lock-token-submitted"), conditions(response))
     }
 
+    /** The tokens of all locks that PROPFIND finds at [path]. */
     private suspend fun WebDavTestScope.tokens(path: String) = activeLocks(path).map { it.token }
 
+    /**
+     * An `If` header that submits all [tokens] and is always true, whether they match the requested resource or not.
+     */
     private fun submit(vararg tokens: String) = "If" to tokens.joinToString(" ") { "(<$it>)" } + " (Not <DAV:no-lock>)"
 
+    /**
+     * [Section 9.1](https://www.rfc-editor.org/rfc/rfc5842.html#section-9.1):
+     *
+     * > applying a depth-zero write lock to "/CollX/test" will lock the resource R, and the lock-root of this lock will
+     * > be "http://www.example.com/CollX/test".
+     *
+     * [Section 9.1](https://www.rfc-editor.org/rfc/rfc5842.html#section-9.1):
+     *
+     * > a PUT or PROPPATCH request modifying the content or lockable properties of resource R (as R is locked) -- no
+     * > matter which URI is used as request target
+     *
+     * Both names show the same lock, and with the same root. The file cannot be changed through either of them by PUT,
+     * PROPPATCH or COPY without the token, and can with it.
+     */
     @Test
     fun `9_1 a lock covers the resource at every binding but its root is one URL`() = webDavTest {
         createExample()
@@ -46,6 +83,26 @@ class BindingLockTest {
         }
     }
 
+    /**
+     * [Section 9.1](https://www.rfc-editor.org/rfc/rfc5842.html#section-9.1):
+     *
+     * > a MOVE, REBIND, UNBIND, or DELETE request causing "/CollX/test" not to be mapped to resource R anymore (be it
+     * > addressed to "/CollX" or "/CollX/test").
+     *
+     * [Section 5](https://www.rfc-editor.org/rfc/rfc5842.html#section-5):
+     *
+     * > (DAV:protected-url-deletion-allowed): If the binding identified by the segment is protected by a write lock,
+     * > then the appropriate token MUST be specified in the request.
+     *
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc5842.html#section-6):
+     *
+     * > (DAV:protected-source-url-deletion-allowed): If the DAV:href URI is protected by a write lock, then the
+     * > appropriate token MUST be specified in the request.
+     *
+     * All four methods are tried on the locked URL and on the collection that it is in. In the second case DELETE and
+     * MOVE answer with a 207 that names the locked file. UNBIND and REBIND cannot fail in part, so they have a
+     * condition code of their own.
+     */
     @Test
     fun `9_1 removing the binding that is locked needs the token`() = webDavTest {
         createExample()
@@ -62,6 +119,21 @@ class BindingLockTest {
         assertEquals("/CollX/test", text("/CollX/test"))
     }
 
+    /**
+     * [Section 9.1](https://www.rfc-editor.org/rfc/rfc5842.html#section-9.1):
+     *
+     * > a DELETE request addressed to "/CollY" or "/CollY/test", as it does not affect the resource R, nor the
+     * > lock-root
+     *
+     * [Section 9.1](https://www.rfc-editor.org/rfc/rfc5842.html#section-9.1):
+     *
+     * > for the same reason, an UNBIND request removing the binding "test" from collection C2, or the binding "CollY"
+     * > from the root collection
+     *
+     * These are the cases from the RFC, and some more in which another resource takes the place of the unlocked name.
+     * Each must succeed without a token, and the lock must still be on the file at its own URL. The collections are put
+     * back in order after each.
+     */
     @Test
     fun `9_1 removing another binding does not need the token`() = webDavTest {
         createExample()
@@ -86,6 +158,12 @@ class BindingLockTest {
         }
     }
 
+    /**
+     * [Section 9.1](https://www.rfc-editor.org/rfc/rfc5842.html#section-9.1):
+     *
+     * > an UNLOCK request can be addressed through any URI mapped to resource R, as UNLOCK operates on the resource
+     * > identified by the Request-URI, not that URI
+     */
     @Test
     fun `9_1 UNLOCK works through any binding`() = webDavTest {
         createExample()
@@ -94,6 +172,18 @@ class BindingLockTest {
         assertEquals(emptyList(), tokens("/CollX/test"))
     }
 
+    /**
+     * [Section 9](https://www.rfc-editor.org/rfc/rfc5842.html#section-9):
+     *
+     * > the locked state is a property of the resource, not its URI
+     *
+     * The locked collection has two names for the file, and a third is in a collection that is not locked. There the
+     * lock must have the same effect, and its root must be the collection.
+     *
+     * Then one of the two names in the locked collection is removed. The other is left, so the file is still a member
+     * and still locked. The name outside can be removed without the token, because this changes neither the file nor
+     * the locked collection.
+     */
     @Test
     fun `9 a lock on a collection covers its members at every binding`() = webDavTest {
         createExample()
@@ -112,6 +202,15 @@ class BindingLockTest {
         assertEquals(204, unlock("/CollX/c/test", token).status.value)
     }
 
+    /**
+     * [RFC 4918 section 6.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-6.1):
+     *
+     * > If a member resource stops being a member of the collection, then the resource MUST no longer be indirectly
+     * > locked by L.
+     *
+     * The only name in the locked collection is removed. The file still exists under its other name, and the lock must
+     * not stay on it: nobody could see where it comes from.
+     */
     @Test
     fun `9 a member that has left a locked collection is no longer locked`() = webDavTest {
         createExample()
@@ -121,6 +220,14 @@ class BindingLockTest {
         assertEquals(204, status("PUT", "/CollY/test", body = "new"))
     }
 
+    /**
+     * [RFC 4918 section 6.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-6.1):
+     *
+     * > the new resource MUST become indirectly locked by L.
+     *
+     * A file with another name comes into a locked collection in four ways, one of them inside another collection. It
+     * must be locked at its other name as well. When the lock is removed, the file must be free there too.
+     */
     @Test
     fun `9 a resource that joins a locked collection is locked at every binding`() = webDavTest {
         val additions = mapOf<String, suspend WebDavTestScope.(Pair<String, String>) -> Int>(
@@ -142,6 +249,15 @@ class BindingLockTest {
         }
     }
 
+    /**
+     * [Section 9](https://www.rfc-editor.org/rfc/rfc5842.html#section-9):
+     *
+     * > write operations that modify the state of a locked resource require that the lock token is submitted with the
+     * > request.
+     *
+     * Making the new name is allowed, because it changes neither the resource nor the locked collection. But a PUT to
+     * it would change the locked file, so it must need the token.
+     */
     @Test
     fun `9 a new binding outside a locked collection does not get around the lock`() = webDavTest {
         create("/CollX/", "/CollX/test")
@@ -152,6 +268,15 @@ class BindingLockTest {
         assertEquals("/CollX/test", text("/CollX/test"))
     }
 
+    /**
+     * [Section 9](https://www.rfc-editor.org/rfc/rfc5842.html#section-9):
+     *
+     * > the locked state is a property of the resource, not its URI
+     *
+     * A collection with two names for one file is copied into the locked collection. The copy has two names for one new
+     * file ([section 2.3.3](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.3.3)). One of them is moved out, but
+     * the file still has the other in there, so it is still locked. The original outside must be free all along.
+     */
     @Test
     fun `9 a copy that is moved out of a locked collection is still locked if part of it stays`() = webDavTest {
         create("/c/", "/c/a", "/locked/")
@@ -163,6 +288,15 @@ class BindingLockTest {
         assertEquals(emptyList(), tokens("/c/a"))
     }
 
+    /**
+     * [RFC 4918 section 6.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-6.1):
+     *
+     * > A server MUST NOT create conflicting locks on a resource.
+     *
+     * The file is locked at its name in one collection, so the other collection cannot be locked with everything in it.
+     * The answer names the file by the URL that it has there, not by the one that was locked, because that is where the
+     * client meets it. A lock with a depth of 0 does not include the file and must be possible.
+     */
     @Test
     fun `9 a member locked at another binding prevents a lock on its collection`() = webDavTest {
         createExample()
@@ -175,6 +309,15 @@ class BindingLockTest {
         assertEquals(200, lock("/CollX/", "Depth" to "0").status.value)
     }
 
+    /**
+     * [RFC 4918 section 6.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-6.1):
+     *
+     * > An exclusive lock (Section 6.2) conflicts with any other kind of lock on the same resource, whether either lock
+     * > is direct or indirect.
+     *
+     * The file is in both collections. An exclusive lock on one of them covers it, so there cannot be one on the other.
+     * Two shared locks are possible, and then the file has both, whichever name is used.
+     */
     @Test
     fun `9 two collections cannot both have an exclusive lock on one member`() = webDavTest {
         createExample()
@@ -185,6 +328,16 @@ class BindingLockTest {
         for (path in listOf("/CollX/test", "/CollY/test")) assertEquals(tokens.toSet(), tokens(path).toSet())
     }
 
+    /**
+     * [RFC 4918 section 6.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-6.1):
+     *
+     * > If a member resource is added to the collection, the new member resource MUST NOT already have a conflicting
+     * > lock, because the new resource MUST become indirectly locked by L.
+     *
+     * The file has an exclusive lock of its own, and so has the collection that it is to be added to. It cannot have
+     * both. The token of the collection is submitted, so that is not the reason for the refusal. The answer must have
+     * the root of the lock that is in the way.
+     */
     @Test
     fun `9 a locked resource cannot join a collection with a conflicting lock`() = webDavTest {
         createExample()
@@ -200,6 +353,17 @@ class BindingLockTest {
         assertEquals("/CollX/test", text("/CollY/test"))
     }
 
+    /**
+     * [Section 4](https://www.rfc-editor.org/rfc/rfc5842.html#section-4):
+     *
+     * > (DAV:locked-update-allowed): If the collection identified by the Request-URI is write-locked, then the
+     * > appropriate token MUST be specified in an If request header.
+     *
+     * [section 5](https://www.rfc-editor.org/rfc/rfc5842.html#section-5) and
+     * [section 6](https://www.rfc-editor.org/rfc/rfc5842.html#section-6) have the same condition. All three methods
+     * change the names in a collection, so they need its token for new names and for existing ones, whatever the depth
+     * of the lock. With the token they must succeed.
+     */
     @Test
     fun `4 to 6 locked-update-allowed`() = webDavTest {
         create("/a", "/b", "/c/", "/c/b")
@@ -217,6 +381,25 @@ class BindingLockTest {
         }
     }
 
+    /**
+     * [Section 4](https://www.rfc-editor.org/rfc/rfc5842.html#section-4):
+     *
+     * > (DAV:locked-overwrite-allowed): If the collection already contains a binding with the specified path segment,
+     * > and if that binding is protected by a write lock, then the appropriate token MUST be specified in an If request
+     * > header.
+     *
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc5842.html#section-6):
+     *
+     * > (DAV:protected-url-modification-allowed): If the collection identified by the Request-URI already contains a
+     * > binding with the specified path segment, and if that binding is protected by a write lock, then the appropriate
+     * > token MUST be specified in the request.
+     *
+     * Two names for the same rule. The binding that would be replaced is a locked file, or a collection with a locked
+     * file further down. With the token the file can be replaced. The RFC does not say what becomes of the lock then.
+     * In kdav it stays on the URL and covers what is there now, as RFC 4918 demands for MOVE
+     * ([RFC 4918 section 7.6](https://www.rfc-editor.org/rfc/rfc4918.html#section-7.6)). This choice is recorded in
+     * PLAN.md.
+     */
     @Test
     fun `4 and 6 locked-overwrite-allowed and protected-url-modification-allowed`() = webDavTest {
         create("/a", "/b", "/c/", "/c/d/", "/c/d/a")
@@ -239,6 +422,15 @@ class BindingLockTest {
         }
     }
 
+    /**
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc5842.html#section-6):
+     *
+     * > (DAV:locked-source-collection-update-allowed): If the collection identified by the parent collection prefix of
+     * > the DAV:href URI is write-locked, then the appropriate token MUST be specified in the request.
+     *
+     * REBIND takes a name away from the collection that the source is in. So the token of that collection is needed as
+     * well.
+     */
     @Test
     fun `6 locked-source-collection-update-allowed`() = webDavTest {
         create("/c/", "/c/a")
@@ -247,6 +439,15 @@ class BindingLockTest {
         assertEquals(201, changeBinding("REBIND", "/", "new", "/c/a", submit(token)).status.value)
     }
 
+    /**
+     * [Section 9](https://www.rfc-editor.org/rfc/rfc5842.html#section-9):
+     *
+     * > the protection defined in item 3 of the list does not apply to additional URIs that may be mapped to the same
+     * > resource due to the existence of multiple bindings.
+     *
+     * Another name does not change the file, and the collection that it goes into is not locked. The lock must be
+     * visible at the new name, with the old URL as its root.
+     */
     @Test
     fun `4 a new binding to a locked resource does not need its token`() = webDavTest {
         create("/a")
@@ -256,6 +457,24 @@ class BindingLockTest {
         assertEquals(listOf(token), tokens("/b"))
     }
 
+    /**
+     * [Section 5](https://www.rfc-editor.org/rfc/rfc5842.html#section-5):
+     *
+     * > (DAV:lock-deleted): If the internal member URI of the binding specified by the Request-URI and the DAV:segment
+     * > element in the request body was protected by a write lock at the time of the request, that write lock must have
+     * > been deleted by the request.
+     *
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc5842.html#section-6):
+     *
+     * > (DAV:lock-deleted): If the URL specified in the DAV:href element in the request body was protected by a write
+     * > lock at the time of the request, that write lock must have been deleted by the request.
+     *
+     * The locked name is removed in eight ways: by every method that can do this, directly or with its collection. The
+     * file lives on at its other name, and must not be locked there.
+     *
+     * Then it is moved back to the URL that was locked. kdav keeps the record of a lock in an attribute of the file,
+     * and the attribute has the URL. If it were not removed, the lock would come back to life here.
+     */
     @Test
     fun `5 and 6 lock-deleted, and the lock does not come back with the binding`() = webDavTest {
         val removals = mapOf<String, suspend WebDavTestScope.(Pair<String, String>) -> Int>(
@@ -280,6 +499,14 @@ class BindingLockTest {
         }
     }
 
+    /**
+     * [Section 9](https://www.rfc-editor.org/rfc/rfc5842.html#section-9):
+     *
+     * > the lock-root is the URI through which the lock was created, not a resource.
+     *
+     * A file gets a second name in a collection, and is locked at that name with a depth of infinity. The lock is on
+     * the file alone. The root is the new name, and the collection must not be locked with it.
+     */
     @Test
     fun `9 a lock on a new binding of a file is separate from its collection`() = webDavTest {
         create("/c/", "/a")

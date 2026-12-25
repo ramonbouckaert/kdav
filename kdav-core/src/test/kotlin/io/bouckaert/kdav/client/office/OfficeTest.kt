@@ -16,28 +16,39 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 /**
- * Microsoft Office, with a document on a network drive. The drive does most of the work, so the requests come from two
- * programs. Not recorded from Office, but put together from what others have published:
+ * Microsoft Office, with a document on a network drive.
+ *
+ * The drive does most of the work, so the requests come from two programs. Not recorded from Office, but put together
+ * from what others have published:
+ *
  * - opening: [nextcloud/server](https://github.com/nextcloud/server/pull/16739) and
  *   [nextcloud/files_lock](https://github.com/nextcloud/files_lock/issues/1343), which also shows how the lock is kept
- * - how Word saves: [Microsoft KB 211632](https://support.microsoft.com/kb/211632). Nobody seems to have published the
- *   requests for this, so they are a guess
+ * - how Word saves:
+ *   [Microsoft KB 211632](https://web.archive.org/web/20190913132251/https://support.microsoft.com/en-us/help/211632),
+ *   which is only in the Internet Archive now. Nobody seems to have published the requests for this, so they are a
+ *   guess
  * - Office for Mac: [sabre/dav](https://sabre.io/dav/clients/msoffice/)
+ *
+ * What the drive does without Office is in [ExplorerTest][io.bouckaert.kdav.client.windows.ExplorerTest].
  */
 class OfficeTest {
+    /** The headers of the network drive. Office's own requests have others. */
     private val drive = arrayOf(
         "Connection: Keep-Alive", "User-Agent: Microsoft-WebDAV-MiniRedir/10.0.17763", "translate: f",
     )
 
+    /** The body of a LOCK from the network drive. */
     private val lockInfo = "<?xml version=\"1.0\" encoding=\"utf-8\" ?><D:lockinfo xmlns:D=\"DAV:\"><D:lockscope>" +
         "<D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner><D:href>alice</D:href></D:owner>" +
         "</D:lockinfo>"
 
+    /** Locks a file for an hour. The [status] is 200, or 423 if somebody else has it. */
     private fun ClientTestScope.lock(status: Int, path: String) = expect(
         status, "LOCK $path", *drive, "Content-Type: text/xml; charset=\"utf-8\"", "Timeout: Second-3600",
         body = lockInfo,
     )
 
+    /** Creates a file with this [content] through the drive, and returns the token of its lock, which stays. */
     private fun ClientTestScope.create(path: String, content: String): String {
         expect(404, "PROPFIND $path", *drive, "Depth: 0", "Content-Length: 0")
         expect(201, "PUT $path", *drive, "Content-Length: 0")
@@ -47,9 +58,22 @@ class OfficeTest {
         return token
     }
 
+    /** Removes the lock with this [token]. */
     private fun ClientTestScope.unlock(path: String, token: String) =
         expect(204, "UNLOCK $path", *drive, "Lock-Token: <$token>")
 
+    /**
+     * Word opens a document, saves it once and closes it.
+     *
+     * 1. Word asks by itself what the server can do, and the drive locks and reads the document. 2. Word creates a
+     * small hidden file, whose name begins with `~$`. It tells others who has the document open. 3. Somebody else tries
+     * to lock or change the document, and must get 423. 4. Word saves. It writes a new file, deletes the document, and
+     * gives the new file its name. The requests for this are a guess. 5. Everything is unlocked, and the hidden file is
+     * deleted.
+     *
+     * Step 4 is the difficult one. The lock belongs to the document and is gone when that is deleted, so the MOVE must
+     * work without a token.
+     */
     @Test
     fun `open, save and close a document`() = clientTest {
         val folder = directory.resolve("Documents").createDirectory()
@@ -86,7 +110,13 @@ class OfficeTest {
         assertFalse(folder.resolve("~\$Test.docx").exists())
     }
 
-    /** The lock lasts an hour, and is refreshed every half hour while the document is open. */
+    /**
+     * The lock lasts an hour, and is refreshed every half hour while the document is open.
+     *
+     * A refresh is a LOCK without a body and with the token in `If` (RFC 4918 section 9.10.2). It must return the same
+     * token with the full time again. Otherwise Word would lose the document to somebody else after an hour, or could
+     * not save it.
+     */
     @Test
     fun `leave a document open`() = clientTest {
         directory.resolve("Test.docx").writeText("old")
@@ -101,7 +131,12 @@ class OfficeTest {
         unlock("/Test.docx", token)
     }
 
-    /** Before it opens a document, Office asks without a real token. It must be told how to log in. */
+    /**
+     * Before it opens a document, Office asks without a real token. It must be told how to log in.
+     *
+     * The header has a login method that kdav does not know, and nothing after it. This must be answered with 401 and
+     * the methods that kdav has, not with 400. The two spellings differ in the space at the end.
+     */
     @Test
     fun `an empty Bearer token`() = clientTest(
         authentication = Authentication(listOf(Account(User("alice"), PasswordHash.of("alice", "secret")))),
@@ -112,6 +147,12 @@ class OfficeTest {
         }
     }
 
+    /**
+     * Office for Mac asks for the properties of a document before it opens it.
+     *
+     * It wants a property of Microsoft's, `getmodifiedby`, in the namespace `DAV:`. It must be reported with 404,
+     * without disturbing the others.
+     */
     @Test
     fun `Office for Mac opens a URL`() = clientTest {
         directory.resolve("Test.docx").writeText("old")

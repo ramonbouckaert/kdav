@@ -14,21 +14,40 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-/** How other methods treat a resource with several bindings, and how clients recognise one. */
+/**
+ * How other methods treat a resource with several bindings, and how clients recognise one (RFC 5842
+ * [section 2](https://www.rfc-editor.org/rfc/rfc5842.html#section-2) and
+ * [section 3](https://www.rfc-editor.org/rfc/rfc5842.html#section-3)).
+ *
+ * The methods that make bindings are in [BindMethodsTest].
+ */
 class BindingTest {
+    /** The dead property that the tests set. */
     private val note = QName("urn:x", "note")
 
+    /** Sets [note] on a resource to this [value]. */
     private suspend fun WebDavTestScope.annotate(path: String, value: String) = proppatch(
         path,
         "<propertyupdate xmlns='DAV:'><set><prop><note xmlns='urn:x'>$value</note></prop></set></propertyupdate>",
     )
 
+    /** The value of the dead property at [path]. */
     private suspend fun WebDavTestScope.note(path: String) = propfind(path).properties(path)[note]?.textContent
 
+    /** Creates files, and collections for the [paths] that end in a slash. The content of each file is its own path. */
     private suspend fun WebDavTestScope.create(vararg paths: String) {
         for (path in paths) if (path.endsWith("/")) send("MKCOL", path) else send("PUT", path, path)
     }
 
+    /**
+     * [Section 2](https://www.rfc-editor.org/rfc/rfc5842.html#section-2):
+     *
+     * > There is no difference between an initial binding added by PUT, COPY, or MKCOL and additional bindings added
+     * > with BIND.
+     *
+     * A file is changed through its second name, and the first must have the new content. The entity tag and the date
+     * must be equal too, since both are about the same file.
+     */
     @Test
     fun `2 every binding leads to the same resource`() = webDavTest {
         create("/x/", "/y/", "/x/a")
@@ -39,6 +58,17 @@ class BindingTest {
         for (name in listOf("ETag", "Last-Modified")) assertEquals(one[name], other[name], name)
     }
 
+    /**
+     * [Section 2](https://www.rfc-editor.org/rfc/rfc5842.html#section-2):
+     *
+     * > the removal of one binding to a resource (e.g., with a DELETE or a MOVE) MUST NOT disrupt another binding to
+     * > that resource, e.g., by turning that binding into a dangling path segment. The server MUST NOT reclaim system
+     * > resources after removing one binding, while other bindings to the resource remain.
+     *
+     * This tries all the ways to remove a name: directly, with its collection, and by putting something else in its
+     * place. The content, the dead property and the identity of the file must be the same at the other name. With a
+     * symbolic link instead of a hard link it would now lead nowhere.
+     */
     @Test
     fun `2 removing one binding does not disrupt another`() = webDavTest {
         create("/x/", "/other")
@@ -64,6 +94,14 @@ class BindingTest {
         }
     }
 
+    /**
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.3):
+     *
+     * > COPY causes the resource identified by the Request-URI to be duplicated and makes the new resource accessible
+     * > using the URI specified in the Destination header.
+     *
+     * The copy has another id, and a change to it must not appear at either name of the source.
+     */
     @Test
     fun `2_3 COPY makes a new resource with one new binding`() = webDavTest {
         create("/a")
@@ -74,6 +112,17 @@ class BindingTest {
         assertEquals(listOf("/a", "/a"), listOf(text("/a"), text("/b")))
     }
 
+    /**
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.3):
+     *
+     * > If a COPY request causes an existing resource to be updated, the bindings to that resource MUST be unaffected
+     * > by the COPY request.
+     *
+     * The destination is one of two names of a file. Afterwards both must still lead to the file that was there before,
+     * now with the new content and the new property. A server that deleted the file and made another one would separate
+     * the two names. This is where the RFC goes further than
+     * [RFC 4918 section 9.8.4](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.8.4), which would allow that.
+     */
     @Test
     fun `2_3 COPY over a resource updates it and keeps its bindings`() = webDavTest {
         create("/new", "/a")
@@ -89,6 +138,20 @@ class BindingTest {
         }
     }
 
+    /**
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.3):
+     *
+     * > If a COPY request causes an existing resource to be updated, the bindings to that resource MUST be unaffected
+     * > by the COPY request.
+     *
+     * The same, for everything in a collection. Files and collections that exist in both must keep their ids, and get
+     * the content and the properties of the source. The names that lead there from outside must show this.
+     *
+     * What exists only in the source is added. What exists only at the destination is removed, because RFC 4918 demands
+     * the same members as in the source
+     * ([RFC 4918 section 9.8.4](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.8.4)). But the file that is
+     * removed has a name outside, and must live on there with its old content.
+     */
     @Test
     fun `2_3 COPY over a collection updates its members and keeps their bindings`() = webDavTest {
         create("/new/", "/new/a", "/new/c/", "/new/c/a", "/new/added")
@@ -108,6 +171,11 @@ class BindingTest {
         assertEquals("/new/added", text("/old/added"))
     }
 
+    /**
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.3):
+     *
+     * > Consequently, a COPY with "Depth: 0" does not duplicate the bindings contained by the collection.
+     */
     @Test
     fun `2_3 COPY with Depth 0 does not copy bindings`() = webDavTest {
         create("/x/", "/x/a")
@@ -115,6 +183,15 @@ class BindingTest {
         assertEquals(listOf("/y/"), propfind("/y/", "infinity").hrefs)
     }
 
+    /**
+     * [Section 2.3.2](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.3.2):
+     *
+     * > A COPY of /CollX with "Depth: infinity" to /CollY will not result in a changed hierarchy, and Resource R3 will
+     * > be updated with the content of either Resource R1 or Resource R2.
+     *
+     * This is the example of the RFC. At the destination, both names lead to one file, and in the source to two. The
+     * names must still be together afterwards, and the content must be one of the two, not a mixture.
+     */
     @Test
     fun `2_3_2 COPY can update one resource from several`() = webDavTest {
         create("/x/", "/x/x.gif", "/x/y.gif", "/y/", "/y/x.gif")
@@ -127,6 +204,17 @@ class BindingTest {
         assertEquals(setOf("/y/", "/y/x.gif", "/y/y.gif"), propfind("/y/", "infinity").hrefs.toSet())
     }
 
+    /**
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.3):
+     *
+     * > If a COPY request would cause a new resource to be created as a copy of an existing resource, and that COPY
+     * > request has already created a copy of that existing resource, the COPY request instead creates another binding
+     * > to the previous copy, instead of creating a new resource
+     *
+     * This is the example of [section 2.3.3](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.3.3), with a third
+     * name in an inner collection. The copy must have one new file with three names. The test changes it through one
+     * name and reads it through all of them. The source must stay as it was.
+     */
     @Test
     fun `2_3_3 COPY of a collection copies a resource with several bindings once`() = webDavTest {
         create("/x/", "/x/c/", "/x/x.gif")
@@ -141,6 +229,15 @@ class BindingTest {
         assertEquals("/x/x.gif", text("/x/x.gif"))
     }
 
+    /**
+     * [Section 2.4](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.4):
+     *
+     * > When DELETE is applied to a collection, it MUST NOT modify the membership of any other collection that is not
+     * > itself a member of the collection being deleted.
+     *
+     * A file two levels down in the deleted collection has a name in another one. Both the name and the file must still
+     * be there.
+     */
     @Test
     fun `2_4 DELETE of a collection does not change other collections`() = webDavTest {
         create("/a/", "/a/c/", "/a/c/x", "/b/")
@@ -150,6 +247,14 @@ class BindingTest {
         assertEquals(setOf("/b/", "/b/y"), propfind("/b/", "infinity").hrefs.toSet())
     }
 
+    /**
+     * [Section 2.5](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.5):
+     *
+     * > if the resource being moved is a collection, the bindings to any members of that collection MUST be unaffected.
+     *
+     * After the MOVE, the file in the collection and its name outside must still be the same resource. If the server
+     * had made a copy and deleted the original, they would be two.
+     */
     @Test
     fun `2_5 MOVE of a collection does not affect other bindings to its members`() = webDavTest {
         create("/a/", "/a/x", "/b/")
@@ -160,6 +265,15 @@ class BindingTest {
         assertEquals("new", text("/b/y"))
     }
 
+    /**
+     * [Section 2.5](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.5):
+     *
+     * > applying a MOVE to a Request-URI and a Destination URI has the effect of removing a binding to a resource (at
+     * > the Request-URI) and creating a new binding to that resource (at the Destination URI).
+     *
+     * This is the example of [section 2.5.1](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.5.1): only the name
+     * in the request changes, and the other still leads to the same resource.
+     */
     @Test
     fun `2_5_1 MOVE replaces one binding with another`() = webDavTest {
         create("/3")
@@ -170,6 +284,14 @@ class BindingTest {
         assertEquals(listOf(id, id), listOf(resourceId("/1"), resourceId("/X")))
     }
 
+    /**
+     * [Section 2.6](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.6):
+     *
+     * > the value of a dead property MUST be independent of the number of bindings to its host resource or of the path
+     * > submitted to PROPFIND.
+     *
+     * The property is set through each name and read through the other.
+     */
     @Test
     fun `2_6 a dead property is the same through every binding`() = webDavTest {
         create("/a")
@@ -180,6 +302,20 @@ class BindingTest {
         }
     }
 
+    /**
+     * [Section 2.7](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.7):
+     *
+     * > Two resources might have identical contents and properties, but not be the same resource (e.g., an update to
+     * > one resource does not affect the other resource).
+     *
+     * [Section 2.7](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.7):
+     *
+     * > If the values of DAV:resource-id returned by PROPFIND requests through two bindings are identical character by
+     * > character, the client can be assured that the two bindings are to the same resource.
+     *
+     * Five resources have five ids, although two of them are files with the same content. The two names of one file
+     * have the same id.
+     */
     @Test
     fun `2_7 resource-id tells whether two bindings are to the same resource`() = webDavTest {
         create("/x/", "/y/")
@@ -190,6 +326,16 @@ class BindingTest {
         assertEquals(resourceId("/a"), resourceId("/b"))
     }
 
+    /**
+     * [Section 2.7](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.7):
+     *
+     * > a PUT or a COPY that updates an existing resource must not change the value of its DAV:resource-id property. A
+     * > REBIND, since it does not create a new resource, but only changes the location of an existing resource, must
+     * > not change the value of the DAV:resource-id property.
+     *
+     * A file and a collection go through everything that changes a resource or its place: PUT, PROPPATCH, COPY over
+     * them, MOVE and REBIND. At the end both must have the id that they had at the beginning.
+     */
     @Test
     fun `2_7 resource-id never changes`() = webDavTest {
         create("/a", "/other", "/c/", "/d/", "/d/a")
@@ -209,6 +355,15 @@ class BindingTest {
         assertEquals(collection, resourceId("/e/"))
     }
 
+    /**
+     * [Section 2.7](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.7):
+     *
+     * > Even after the resource is no longer accessible through any URI, that value MUST NOT be reassigned to another
+     * > resource's DAV:resource-id property.
+     *
+     * A file system uses the number of a deleted file again for a new one, so the number alone is not enough for an id.
+     * The test creates and deletes a resource at the same URL 80 times, in four ways, and must never see an id twice.
+     */
     @Test
     fun `2_7 a new resource never gets the resource-id of an old one`() = webDavTest {
         val seen = mutableSetOf<String>()
@@ -227,6 +382,14 @@ class BindingTest {
         }
     }
 
+    /**
+     * [Section 3](https://www.rfc-editor.org/rfc/rfc5842.html#section-3):
+     *
+     * > A DAV:allprop PROPFIND request SHOULD NOT return any of the properties defined by this document.
+     *
+     * `propname` must list `resource-id`, which shows that it is there. kdav does not have `parent-set`; see D-5842-3
+     * in PLAN.md.
+     */
     @Test
     fun `3 allprop leaves these properties out`() = webDavTest {
         send("PUT", "/a", "x")
@@ -236,6 +399,15 @@ class BindingTest {
         assertTrue(QName("DAV:", "resource-id") in all)
     }
 
+    /**
+     * [Section 3.1](https://www.rfc-editor.org/rfc/rfc5842.html#section-3.1):
+     *
+     * > The value of DAV:resource-id is a URI, and may use any registered URI scheme that guarantees the uniqueness of
+     * > the value across all resources for all time (e.g., the urn:uuid: URN namespace defined in \[RFC4122\]
+     *
+     * kdav uses UUIDs of version 5, which are calculated from other data and not random (RFC 9562 §5.5). So it does not
+     * have to store them, and files that another program has created have one too.
+     */
     @Test
     fun `3_1 resource-id is a URI in a scheme that guarantees uniqueness`() = webDavTest {
         create("/c/", "/c/a")
@@ -244,6 +416,17 @@ class BindingTest {
         for (path in listOf("/", "/c/", "/c/a")) assertTrue(resourceId(path).matches(uuid), resourceId(path))
     }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc5842.html#section-3.2):
+     *
+     * > It contains an href/segment pair for each collection that has a binding to the resource.
+     *
+     * The property is optional, and kdav does not have it. This is deviation D-5842-3 in PLAN.md, and the reason why
+     * the test is ignored: ZFS counts the names of a file, but does not tell where they are.
+     *
+     * The test would give a file a name in a second collection. The property must then have both collections, each with
+     * the name that the file has there.
+     */
     @Ignore("D-5842-3: ZFS does not say where the hard links of a file are")
     @Test
     fun `3_2 parent-set has every collection with a binding to the resource`() = webDavTest {
@@ -255,6 +438,13 @@ class BindingTest {
         assertEquals(setOf<Pair<String?, String?>>("/" to "a", "/c/" to "b"), parents.toSet())
     }
 
+    /**
+     * [Section 2.7](https://www.rfc-editor.org/rfc/rfc5842.html#section-2.7):
+     *
+     * > The value of DAV:resource-id MUST NOT be changed.
+     *
+     * PROPPATCH must refuse it with 403, and the id must be the same afterwards.
+     */
     @Test
     fun `2_7 resource-id cannot be changed`() = webDavTest {
         create("/a")
@@ -265,6 +455,15 @@ class BindingTest {
         assertEquals(id, resourceId("/a"))
     }
 
+    /**
+     * [Section 8.1](https://www.rfc-editor.org/rfc/rfc5842.html#section-8.1):
+     *
+     * > If the server supports bindings, it MUST return the compliance class name "bind" as a field in the "DAV"
+     * > response header (see \[RFC4918\], Section 10.1) from an OPTIONS request on any resource implemented by that
+     * > server.
+     *
+     * This includes files, although BIND only works on collections, and URLs where nothing exists.
+     */
     @Test
     fun `8_1 OPTIONS advertises bind on every resource`() = webDavTest {
         create("/c/", "/a")

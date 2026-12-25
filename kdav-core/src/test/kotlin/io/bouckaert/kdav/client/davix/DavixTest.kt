@@ -7,8 +7,26 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
-/** davix, which scientific computing centres use to move files. Recorded from davix 0.8.10 in December 2026. */
+/**
+ * [davix](https://davix.web.cern.ch/), with which scientific computing centres move files.
+ *
+ * Recorded from davix 0.8.10 in December 2026. Its `User-Agent` says that it contains neon.
+ */
 class DavixTest {
+    /**
+     * A folder is created and listed, and a file is uploaded, downloaded, moved and deleted.
+     *
+     * Its PROPFIND is unusual in several ways, and must work all the same:
+     *
+     * - There is no `Content-Type`, although there is a body.
+     * - `resourcetype` contains `collection`, where the element should be empty in a request.
+     * - It asks for properties of another storage system, in the namespace `LCGDM:`. That name has a colon and nothing
+     *   after it.
+     * - The folder has no slash at the end, but must have one in the answer.
+     *
+     * It moves files without an `Overwrite` header, which means that an existing one would be replaced (RFC 4918
+     * section 10.6).
+     */
     @Test
     fun `a session`() = clientTest("User-Agent: libdavix/0.8.10 neon/0.0.29", "Keep-Alive: ", "TE: trailers") {
         expect(201, "MKCOL /d")

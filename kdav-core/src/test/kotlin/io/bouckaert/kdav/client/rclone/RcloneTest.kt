@@ -18,23 +18,41 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 /**
- * rclone, which copies and synchronizes files. Recorded from rclone 1.60.1 in December 2026, with `vendor = other` in
- * its configuration unless a test says otherwise.
+ * [rclone](https://rclone.org/), which copies and synchronizes files.
+ *
+ * Recorded from rclone 1.60.1 in December 2026, with `vendor = other` in its configuration unless a test says
+ * otherwise. It works on several files at the same time, compares sizes and times to find out what to copy, and uses no
+ * locks.
  */
 class RcloneTest {
+    /** What rclone sends with every request. */
     private val headers = arrayOf("User-Agent: rclone/", "Referer: http://localhost/", "Accept-Encoding: gzip")
 
+    /** A [test] with a server that asks for no password. */
     private fun session(test: ClientTestScope.() -> Unit) = clientTest(*headers, test = test)
 
-    /** rclone looks at a file in the same way as it lists a folder. */
+    /**
+     * rclone looks at a file in the same way as it lists a folder: with `Depth: 1` and without a body, which asks for
+     * all properties.
+     */
     private fun ClientTestScope.propfind(status: Int, path: String) = expect(status, "PROPFIND $path", "Depth: 1")
 
+    /**
+     * Uploads a new file and checks its size afterwards, as rclone does. If the size were wrong, rclone would report a
+     * failed copy.
+     */
     private fun ClientTestScope.upload(path: String, content: String) {
         expect(201, "PUT $path", "Content-Type: text/plain; charset=utf-8", body = content)
         val stored = propfind(207, path).multiStatus
         assertEquals("${content.length}", stored.value(stored.hrefs.single(), "getcontentlength"))
     }
 
+    /**
+     * `rclone copy`, with a folder in a folder.
+     *
+     * Folders are created at the same time, so the inner one can come first. Then 409 tells rclone to create the outer
+     * one. If it exists already, 405 must say so, and rclone goes on.
+     */
     @Test
     fun `copy a folder to the server`() = session {
         for (path in listOf("/t", "/t/")) propfind(404, path)
@@ -55,6 +73,13 @@ class RcloneTest {
     /**
      * With `vendor = nextcloud` or `owncloud`, it also keeps the times of files. It copies a file again if the time on
      * the server is a different one.
+     *
+     * So the time in the header must be exactly what PROPFIND reports afterwards, for a new file and for one that is
+     * replaced. The request also has a checksum, which kdav ignores, and asks for properties of ownCloud, which must be
+     * reported as missing.
+     *
+     * Newer versions can also change only the time. That request is not recorded, but from the source of rclone in
+     * December 2026.
      */
     @Test
     fun `keep the time of a file`() = session {
@@ -93,6 +118,11 @@ class RcloneTest {
         assertEquals("Tue, 14 Nov 2023 22:13:20 GMT", modified())
     }
 
+    /**
+     * `rclone cat`, for a whole file and for a part of it.
+     *
+     * rclone does not notice if it gets the whole file instead of a part, and gives its user the wrong bytes.
+     */
     @Test
     fun `read a file`() = session {
         directory.resolve("one.txt").writeText("0123456789")
@@ -102,6 +132,12 @@ class RcloneTest {
         assertEquals(listOf("234", "bytes 2-4/10"), listOf(part.text, part["Content-Range"]))
     }
 
+    /**
+     * `rclone moveto` and `rclone copyto` for a file, and then `moveto` for a folder.
+     *
+     * The content does not have to go through the computer of the user. rclone has made sure that the new name is free,
+     * and sends `Overwrite: F`. The folder is moved with everything in it.
+     */
     @Test
     fun `move and copy on the server`() = session {
         directory.resolve("t").createDirectory().resolve("one.txt").writeText("x")
@@ -115,6 +151,11 @@ class RcloneTest {
         assertEquals(setOf("four.txt", "three.txt"), moved.toSet())
     }
 
+    /**
+     * `rclone sync`, when files and folders are missing in the source, and `rclone purge`.
+     *
+     * sync deletes the files first, and then the folders from the inside out.
+     */
     @Test
     fun `delete what is no longer there`() = session {
         directory.resolve("u").createDirectory().resolve("sub dir").createDirectory().resolve("é.txt").writeText("x")
@@ -126,6 +167,7 @@ class RcloneTest {
         assertEquals(emptyList(), directory.listDirectoryEntries())
     }
 
+    /** `rclone about`, which needs both properties from RFC 4331. */
     @Test
     fun `free space`() = session {
         val quota = expect(
@@ -143,7 +185,12 @@ class RcloneTest {
         assertEquals(2, quota.properties("/").size)
     }
 
-    /** rclone knows only Basic, so it can log in only over HTTPS. */
+    /**
+     * rclone knows only Basic, so it can log in only over HTTPS.
+     *
+     * It sends the password with the first request, without waiting for 401. Over a secure connection this must work at
+     * once. Over plain HTTP kdav must refuse it, although the password is right, and must not even offer Basic.
+     */
     @Test
     fun `log in`() {
         val methods = setOf(LoginMethod.Digest, LoginMethod.Basic)

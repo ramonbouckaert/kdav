@@ -8,21 +8,59 @@ import io.ktor.client.statement.bodyAsText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** MKREDIRECTREF and UPDATEREDIRECTREF. */
+/**
+ * MKREDIRECTREF ([section 6](https://www.rfc-editor.org/rfc/rfc4437.html#section-6)) and UPDATEREDIRECTREF
+ * ([section 7](https://www.rfc-editor.org/rfc/rfc4437.html#section-7)) of RFC 4437, which create a redirect reference
+ * and change it.
+ *
+ * A redirect reference is a resource that sends every client on to another URL. How it does this is in [RedirectTest].
+ */
 class RedirectMethodsTest {
+    /**
+     * The header that makes a request apply to the reference itself, instead of being redirected
+     * ([section 12.2](https://www.rfc-editor.org/rfc/rfc4437.html#section-12.2)).
+     */
     private val toReference = "Apply-To-Redirect-Ref" to "T"
+    /** The method that creates a redirect reference. */
     private val creating = "MKREDIRECTREF"
+    /** The method that changes a redirect reference. */
     private val updating = "UPDATEREDIRECTREF"
 
+    /**
+     * Checks that the request was refused with this [status] and this [condition] only.
+     *
+     * [Section 3](https://www.rfc-editor.org/rfc/rfc4437.html#section-3):
+     *
+     * > Servers MUST report pre-/postcondition failures as described in Section 1.6 of this document.
+     */
     private suspend fun WebDavTestScope.assertRefused(status: Int, condition: String, response: HttpResponse) {
         assertEquals(status, response.status.value, condition)
         assertEquals(setOf(condition), conditions(response))
     }
 
-    /** The status and Redirect-Ref header that a GET receives. */
+    /**
+     * The status and `Redirect-Ref` header that a GET receives. The header has the target exactly as it was given
+     * ([section 12.1](https://www.rfc-editor.org/rfc/rfc4437.html#section-12.1)).
+     */
     private suspend fun WebDavTestScope.redirection(path: String) =
         send("GET", path).let { it.status.value to it.headers["Redirect-Ref"] }
 
+    /**
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc4437.html#section-6.1):
+     *
+     * > This request resulted in the creation of a new redirect reference resource at
+     * > http://www.example.com/~whitehead/dav/spec08.ref, which points to the resource identified by the DAV:reftarget
+     * > property.
+     *
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc4437.html#section-6.1):
+     *
+     * > The redirect reference resource's DAV:resourcetype property is set to DAV:redirectref, and its
+     * > DAV:redirect-lifetime property has the value DAV:temporary.
+     *
+     * The request is the one from the RFC, and the server is mounted so that its URL fits. All that the RFC says about
+     * the result is checked: the status, the target that a GET is sent to, the type and the lifetime. The target is
+     * outside of the part of the server that kdav is responsible for, which is allowed.
+     */
     @Test
     fun `6_1 the example of MKREDIRECTREF`() = webDavTest("/~whitehead/dav") {
         val body = """<?xml version="1.0" encoding="utf-8" ?>
@@ -48,6 +86,19 @@ class RedirectMethodsTest {
         assertEquals("temporary", properties[davName("redirect-lifetime")]!!.firstChild.localName)
     }
 
+    /**
+     * [Section 13.1](https://www.rfc-editor.org/rfc/rfc4437.html#section-13.1):
+     *
+     * > It can be either DAV:permanent (HTTP status 301) or DAV:temporary (HTTP status 302).
+     *
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc4437.html#section-6):
+     *
+     * > If no DAV:redirect-lifetime element is specified, the server MUST behave as if a value of DAV:temporary was
+     * > specified.
+     *
+     * The difference matters to clients: they may remember a permanent redirect, and then never ask for the old URL
+     * again.
+     */
     @Test
     fun `6 and 13_1 the lifetime decides the status`() = webDavTest {
         for ((lifetime, status) in mapOf(null to 302, "temporary" to 302, "permanent" to 301)) {
@@ -56,6 +107,20 @@ class RedirectMethodsTest {
         }
     }
 
+    /**
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc4437.html#section-6):
+     *
+     * > The request body MUST be a DAV:mkredirectref XML element.
+     *
+     * [Section 7](https://www.rfc-editor.org/rfc/rfc4437.html#section-7):
+     *
+     * > The request body MUST be a DAV:updateredirectref XML element.
+     *
+     * For both methods the test tries no body, no XML, the right element without its namespace, another element, a
+     * target without a URL and one with two, and a lifetime that is empty or says both. MKREDIRECTREF also needs a
+     * target, while UPDATEREDIRECTREF can do without. After all of this the new reference must not exist, and the old
+     * one must be unchanged.
+     */
     @Test
     fun `6 and 7 the body must be the right XML element`() = webDavTest {
         redirect("/ref", "/target")
@@ -75,6 +140,16 @@ class RedirectMethodsTest {
         assertEquals(302 to "/target", redirection("/ref"))
     }
 
+    /**
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc4437.html#section-6):
+     *
+     * > (DAV:resource-must-be-null): A resource MUST NOT exist at the Request-URI.
+     *
+     * Something is there already: the root, a file, a collection with and without a slash, and another reference. The
+     * last needs the header, since the request would be redirected without it. The file and the reference must still be
+     * as they were. The status is 409 and not 403, because the client can remove the conflict and try again
+     * ([RFC 3253 section 1.6](https://www.rfc-editor.org/rfc/rfc3253.html#section-1.6)).
+     */
     @Test
     fun `6 resource-must-be-null`() = webDavTest {
         send("PUT", "/a", "x")
@@ -88,6 +163,13 @@ class RedirectMethodsTest {
         assertEquals(302 to "/target", redirection("/ref"))
     }
 
+    /**
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc4437.html#section-6):
+     *
+     * > (DAV:parent-resource-must-be-non-null): The Request-URI minus the last past segment MUST identify a collection.
+     *
+     * The parent does not exist in the first request, and is a file in the second. The status is 409, as for MKCOL.
+     */
     @Test
     fun `6 parent-resource-must-be-non-null`() = webDavTest {
         send("PUT", "/a", "x")
@@ -96,11 +178,28 @@ class RedirectMethodsTest {
         }
     }
 
+    /**
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc4437.html#section-6):
+     *
+     * > (DAV:name-allowed): The last segment of the Request-URI is available for use as a resource name.
+     *
+     * File names on Linux can have 255 bytes, and this one has 256.
+     */
     @Test
     fun `6 name-allowed`() = webDavTest {
         assertRefused(403, "name-allowed", changeRedirect(creating, "/" + "x".repeat(256), "/target"))
     }
 
+    /**
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc4437.html#section-6):
+     *
+     * > (DAV:redirect-lifetime-supported): If the request body contains a DAV:redirect-lifetime element, the server
+     * > MUST support the specified lifetime.
+     *
+     * `eternal` does not exist. It is not a mistake in the request, because "future protocols may define additional
+     * values" ([section 13.1](https://www.rfc-editor.org/rfc/rfc4437.html#section-13.1)), so it gets this condition
+     * code and not a plain 400.
+     */
     @Test
     fun `6 and 7 redirect-lifetime-supported`() = webDavTest {
         redirect("/ref", "/target")
@@ -111,6 +210,16 @@ class RedirectMethodsTest {
         assertEquals(302 to "/target", redirection("/ref"))
     }
 
+    /**
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc4437.html#section-6):
+     *
+     * > (DAV:legal-reftarget): The specified is a legal URI or relative-ref.
+     *
+     * Each value breaks the syntax of RFC 3986 in another way: characters that must be escaped, broken escapes, a
+     * scheme that is not valid, brackets in the wrong place, a port that is not a number, or two fragments. The last
+     * one would matter for security as well. It has a line break and what looks like another header. If it got into
+     * `Location`, an attacker could add headers to the answers that others receive.
+     */
     @Test
     fun `6 and 7 legal-reftarget`() = webDavTest {
         redirect("/ref", "/target")
@@ -127,6 +236,19 @@ class RedirectMethodsTest {
         assertEquals(302 to "/target", redirection("/ref"))
     }
 
+    /**
+     * [Section 3](https://www.rfc-editor.org/rfc/rfc4437.html#section-3):
+     *
+     * > A target resource can be anything that can be identified by an absolute URI
+     *
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc4437.html#section-6):
+     *
+     * > MUST contain either a URI or a relative-ref (see \[RFC3986\], Sections 3 and 4.2).
+     *
+     * These are legal, however unusual they look: other schemes such as `mailto`, `tel` and `ldap`, addresses with a
+     * user or an IPv6 address, all kinds of relative references, even the empty one, and every character that RFC 3986
+     * allows. `Redirect-Ref` must return each exactly as it was given.
+     */
     @Test
     fun `3 and 6 anything with a URI can be a target`() = webDavTest {
         val legal = listOf(
@@ -144,6 +266,22 @@ class RedirectMethodsTest {
         }
     }
 
+    /**
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc4437.html#section-6):
+     *
+     * > (DAV:locked-update-allowed): If the collection identified by the Request-URI minus the last path segment is
+     * > write-locked, then the appropriate token MUST be specified in an If request header.
+     *
+     * [Section 7](https://www.rfc-editor.org/rfc/rfc4437.html#section-7):
+     *
+     * > (DAV:locked-update-allowed): if the resource is write-locked, then the appropriate token MUST be specified in
+     * > an If request header.
+     *
+     * The new reference is refused in a locked collection, whatever the depth of the lock, and accepted with the token.
+     * Then the reference itself is locked and changed in the same way. The answer has two condition codes: this one,
+     * and `lock-token-submitted`, which RFC 4918
+     * ([RFC 4918 section 16](https://www.rfc-editor.org/rfc/rfc4918.html#section-16)) has for all methods.
+     */
     @Test
     fun `6 and 7 locked-update-allowed`() = webDavTest {
         send("MKCOL", "/c/")
@@ -169,6 +307,15 @@ class RedirectMethodsTest {
         assertEquals(302 to "/new", redirection("/c/ref"))
     }
 
+    /**
+     * [Section 7.1](https://www.rfc-editor.org/rfc/rfc4437.html#section-7.1):
+     *
+     * > This request has updated the redirect reference's DAV:reftarget property to
+     * > "/i-d/draft-webdav-protocol-08b.txt" and has not changed the DAV:redirect-lifetime value.
+     *
+     * It is sent to a temporary and to a permanent reference, because only with both can one see that the lifetime
+     * stays the same.
+     */
     @Test
     fun `7_1 the example of UPDATEREDIRECTREF`() = webDavTest {
         for ((lifetime, status) in listOf("temporary" to 302, "permanent" to 301)) {
@@ -185,6 +332,18 @@ class RedirectMethodsTest {
         }
     }
 
+    /**
+     * [Section 7](https://www.rfc-editor.org/rfc/rfc4437.html#section-7):
+     *
+     * > If no DAV:reftarget element is specified, the server MUST NOT change the target of the redirect reference.
+     *
+     * [Section 7](https://www.rfc-editor.org/rfc/rfc4437.html#section-7):
+     *
+     * > If no DAV:redirect-lifetime element is specified, the server MUST NOT change the lifetime of the redirect
+     * > reference.
+     *
+     * Four requests follow each other: only the lifetime, only the target, nothing at all, and both.
+     */
     @Test
     fun `7 what the request does not mention stays the same`() = webDavTest {
         redirect("/ref", "/target")
@@ -200,6 +359,15 @@ class RedirectMethodsTest {
         }
     }
 
+    /**
+     * [Section 7](https://www.rfc-editor.org/rfc/rfc4437.html#section-7):
+     *
+     * > (DAV:must-be-redirectref): the resource identified by the Request-URI must be a redirect reference resource as
+     * > defined by this specification.
+     *
+     * This is tried on the root, a file, a collection, and an empty file, because kdav stores a reference as an empty
+     * file with an attribute. Where nothing exists, the status is 404 and the condition code is the same.
+     */
     @Test
     fun `7 must-be-redirectref`() = webDavTest {
         send("PUT", "/a", "x")

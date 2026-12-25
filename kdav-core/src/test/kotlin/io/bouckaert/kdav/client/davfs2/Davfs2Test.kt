@@ -20,15 +20,25 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 
 /**
- * davfs2, which mounts a server as a file system on Linux. Recorded from davfs2 1.7.2 with neon 0.36.0 in December
- * 2026.
+ * [davfs2](https://savannah.nongnu.org/projects/davfs2), which mounts a server as a file system on Linux.
+ *
+ * Recorded from davfs2 1.7.2 with neon 0.36.0 in December 2026. Programs see ordinary files. davfs2 keeps copies of
+ * them, and uploads a file some seconds after a program has closed it. In between, it holds a lock, and it checks the
+ * entity tag to find out whether anybody else has changed the file. So it depends on both more than any other client
+ * here.
+ *
+ * How it logs in is in [CadaverTest][io.bouckaert.kdav.client.cadaver.CadaverTest], because the two use the same
+ * library.
  */
 class Davfs2Test {
+    /** A [test] with the headers that davfs2 sends every time. */
     private fun session(test: ClientTestScope.() -> Unit) =
         clientTest("User-Agent: davfs2/1.7.2 neon/0.36.0", "Connection: TE", "TE: trailers", test = test)
 
+    /** Whether a file is a program. The property comes from Apache's `mod_dav_fs`, and neon and davfs2 know it. */
     private val executable = QName("http://apache.org/dav/props/", "executable")
 
+    /** What davfs2 asks when somebody opens the folder at this [path]. */
     private fun ClientTestScope.list(path: String) = expect(
         207, "PROPFIND $path", "Depth: 1", "Content-Type: application/xml", body = """
             <?xml version="1.0" encoding="utf-8"?>
@@ -43,6 +53,10 @@ class Davfs2Test {
         """.trimIndent(),
     ).multiStatus
 
+    /**
+     * Locks a file as davfs2 does before a program writes to it, and returns the token. The [status] is 201 if this
+     * creates the file. The answer must confirm what was asked for, with half an hour.
+     */
     private fun ClientTestScope.lock(status: Int, path: String): String {
         val answer = expect(
             status, "LOCK $path", "Content-Type: application/xml", "Depth: 0", "Timeout: Second-1800", body = """
@@ -59,27 +73,43 @@ class Davfs2Test {
         return answer.lockToken
     }
 
+    /** The entity tag of a file. The HEAD must also have its right length, which davfs2 shows to programs. */
     private fun ClientTestScope.etag(path: String): String {
         val answer = expect(200, "HEAD $path")
         assertEquals("${Files.size(directory.resolve(path.drop(1)))}", answer["Content-Length"])
         return answer["ETag"]!!
     }
 
-    /** Sends the new content of a file, which must still have this [etag], and returns the new entity tag. */
+    /**
+     * Sends the new content of a file, which must still have this [etag], and returns the new entity tag. The new one
+     * must differ, or davfs2 would not notice changes.
+     */
     private fun ClientTestScope.upload(path: String, content: String, etag: String, token: String): String {
         expect(204, "PUT $path", "If-Match: $etag", "If: <$server$path> (<$token>)", body = content)
         return etag(path).also { assertNotEquals(etag, it) }
     }
 
+    /** Removes the lock with this [token]. */
     private fun ClientTestScope.unlock(path: String, token: String) =
         expect(204, "UNLOCK $path", "Lock-Token: <$token>")
 
-    /** What happens when a program writes a new file. */
+    /**
+     * What happens when a program writes a new file. LOCK on a URL where nothing is creates an empty file (RFC 4918
+     * section 7.3), so that nobody else can take the name. The content follows later. Returns the entity tag.
+     */
     private fun ClientTestScope.create(path: String, content: String): String {
         val token = lock(201, path)
         return upload(path, content, etag(path), token).also { unlock(path, token) }
     }
 
+    /**
+     * `mount -t davfs`, then `ls -l`.
+     *
+     * - `OPTIONS` must have class 2. Without it, davfs2 does not lock files.
+     * - The folder itself must be in the list. Other folders must have a slash at the end and the type `collection`.
+     * - The entity tag in the list must be the same as in HEAD, because davfs2 compares the two.
+     * - `executable` has never been set, so it must be reported with 404 and not left out.
+     */
     @Test
     fun `mount and list`() = session {
         directory.resolve("a é.txt").writeText("hello")
@@ -98,6 +128,7 @@ class Davfs2Test {
         }
     }
 
+    /** `df`, which shows the size of the file system. Both properties are from RFC 4331, and must be numbers. */
     @Test
     fun `free space`() = session {
         val quota = expect(
@@ -115,6 +146,12 @@ class Davfs2Test {
         }
     }
 
+    /**
+     * A program writes a file, and later adds a line to it.
+     *
+     * For the second upload davfs2 doesn't ask for the entity tag again. It uses the one from after the first, so
+     * nothing that kdav does by itself may change it, like removing the lock.
+     */
     @Test
     fun `write and change a file`() = session {
         val etag = create("/a.txt", "hello\n")
@@ -128,6 +165,13 @@ class Davfs2Test {
         assertEquals("11", list("/").value("/a.txt", "getcontentlength"))
     }
 
+    /**
+     * Another program changes the file directly in ZFS, without WebDAV, while davfs2 still has the old content.
+     *
+     * The upload has the old entity tag and must be refused with 412, although the lock is valid. Otherwise the changes
+     * of the other program would be lost. This only works because kdav makes the entity tag from what ZFS knows about
+     * the file, and not from its own requests.
+     */
     @Test
     fun `a file that something else has changed`() = session {
         val etag = create("/a.txt", "hello\n")
@@ -138,6 +182,12 @@ class Davfs2Test {
         assertEquals("from another program\n", directory.resolve("a.txt").readText())
     }
 
+    /**
+     * `touch empty`.
+     *
+     * davfs2 uploads even an empty file after it has created it with LOCK, with `Content-Length: 0`. This must work
+     * like any other upload.
+     */
     @Test
     fun `an empty file`() = session {
         val token = lock(201, "/empty")
@@ -147,6 +197,12 @@ class Davfs2Test {
         assertEquals("", directory.resolve("empty").readText())
     }
 
+    /**
+     * `mv` for a file and for a folder, `rm` and `rmdir`.
+     *
+     * After moving a file davfs2 asks for its entity tag. A folder is moved with everything in it, and the names have
+     * accents, which it escapes in small letters.
+     */
     @Test
     fun `move and delete`() = session {
         create("/a.txt", "hello\n")
@@ -161,7 +217,13 @@ class Davfs2Test {
         assertEquals(emptyList(), directory.listDirectoryEntries())
     }
 
-    /** Many editors write a new file, and give it the name of the old one as soon as they have closed it. */
+    /**
+     * Many editors write a new file, and give it the name of the old one as soon as they have closed it.
+     *
+     * davfs2 waits with uploads, so at the time of the MOVE the new file is still empty and locked. It uploads the
+     * content only under the final name. The old file must be replaced, and the lock must not go along (RFC 4918
+     * section 7.6), so davfs2 can take out a new one there.
+     */
     @Test
     fun `save in an editor`() = session {
         create("/doc", "v1\n")
@@ -179,6 +241,15 @@ class Davfs2Test {
         assertFalse(directory.resolve("doc.new").exists())
     }
 
+    /**
+     * `chmod +x`, and then a program that changes the file.
+     *
+     * Setting the property must not change the entity tag, because the content is still the same. Otherwise davfs2
+     * would download the file again, or refuse to upload the next change. It asks with GET whether its copy is still
+     * good, which must have 304.
+     *
+     * kdav stores the property like any other. It does not make the file in ZFS executable.
+     */
     @Test
     fun `make a file executable and open it again`() = session {
         val etag = create("/doc", "v2\n")

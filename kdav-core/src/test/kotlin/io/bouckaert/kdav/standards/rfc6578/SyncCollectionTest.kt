@@ -23,12 +23,31 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/**
+ * The report `sync-collection` (RFC 6578 [section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2)), with
+ * which a client asks what has changed in a collection since last time.
+ *
+ * The client sends the token from its last report, and gets the changes and a new token. In kdav a token stands for a
+ * ZFS snapshot, and the changes are the differences between two of them. Which changes count is in
+ * [ReportedChangeTest], how deep the report goes in [SyncLevelTest], and what happens with very long ones in
+ * [TruncationTest].
+ */
 class SyncCollectionTest {
+    /** Whether the property `supported-report-set` of [path] lists the report. */
     private suspend fun WebDavTestScope.hasReport(path: String) =
         property(path, "supported-report-set").childElements.any {
             it.childElements.single().childElements.single().qName == davName("sync-collection")
         }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > If the DAV:sync-collection report is implemented by a WebDAV server, then the server MUST list the report in
+     * > the "DAV:supported-report-set" property on any collection that supports synchronization.
+     *
+     * This is how clients find out that they can use it, and don't have to list everything each time. A file must not
+     * have it.
+     */
     @Test
     fun `3_2 the report is listed on collections that support it`() = webDavTest {
         send("MKCOL", "/c")
@@ -38,6 +57,14 @@ class SyncCollectionTest {
         assertTrue(!hasReport("/c/a"))
     }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > The request-URI MUST identify a collection.
+     *
+     * A file gets 403 with the condition code for a report that is not supported (RFC 3253), and a URL without anything
+     * gets 404.
+     */
     @Test
     fun `3_2 the request-URI must identify a collection`() = webDavTest {
         send("PUT", "/a", "x")
@@ -47,6 +74,16 @@ class SyncCollectionTest {
         assertEquals(404, requestSync("/missing/").status.value)
     }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > The request body MUST be a DAV:sync-collection XML element (see Section 6.1), which MUST contain one
+     * > DAV:sync-token XML element, one DAV:sync-level element, and one DAV:prop XML element, and MAY contain a
+     * > DAV:limit XML element.
+     *
+     * Each of the three is missing once and there twice once. The level 2 does not exist, and the last three have a
+     * limit that is no number, negative or empty. All get 400.
+     */
     @Test
     fun `3_2 the body must have one sync-token, one sync-level and one prop`() = webDavTest {
         val incomplete = listOf(
@@ -64,6 +101,15 @@ class SyncCollectionTest {
         for (body in incomplete) assertEquals(400, status("REPORT", "/", body = body), body)
     }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > This report is only defined when the Depth header has value "0"; other values result in a 400 (Bad Request)
+     * > error response. Note that \[RFC3253\], Section 3.6, states that if the Depth header is not present, it defaults
+     * > to a value of "0".
+     *
+     * How deep the report goes is in the body, as `sync-level`.
+     */
     @Test
     fun `3_2 the only Depth is 0, which is the default`() = webDavTest {
         send("PUT", "/a", "x")
@@ -74,6 +120,25 @@ class SyncCollectionTest {
         }
     }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > The response body for a successful request MUST be a DAV:multistatus XML element, which MUST contain one
+     * > DAV:sync-token element in addition to one DAV:response element for each member URL that was added, has had its
+     * > mapped resource changed, or was deleted since the last synchronization operation
+     *
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > For members that have changed (i.e., are new or have had their mapped resource modified), the DAV:response MUST
+     * > contain at least one DAV:propstat element and MUST NOT contain any DAV:status element. For members that have
+     * > been removed, the DAV:response MUST contain one DAV:status with a value set to '404 Not Found' and MUST NOT
+     * > contain any DAV:propstat element.
+     *
+     * After the first report, one file is changed, one is added, one is deleted, and one stays the same. The second
+     * report must have the first three and not the last. Clients tell the kinds of changes apart by where the status
+     * is, so this is checked for each. The token is at the end, as in the DTD of
+     * [section 6.4](https://www.rfc-editor.org/rfc/rfc6578.html#section-6.4).
+     */
     @Test
     fun `3_2 the response has one sync-token and a response for each member that changed`() = webDavTest {
         for (name in listOf("same", "changed", "removed")) send("PUT", "/$name", "x")
@@ -98,6 +163,15 @@ class SyncCollectionTest {
         assertTrue(report.result.properties("/removed", 404).isEmpty())
     }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > In the case where multiple member URLs of the request-URI are mapped to the same resource, if the resource is
+     * > changed, each member URL MUST be returned in the response.
+     *
+     * One file has three names in two collections, and is changed by one of them. This is the reason why kdav compares
+     * snapshots itself. The command `zfs diff` reports only one of the names.
+     */
     @Test
     fun `3_2 a member URL for each binding of a resource that changed`() = webDavTest {
         for (name in listOf("c", "d")) send("MKCOL", "/$name")
@@ -109,6 +183,16 @@ class SyncCollectionTest {
         assertEquals(listOf("/c/a", "/c/b", "/d/e"), sync("/", token, "infinite").changed)
     }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > For members that have changed (i.e., are new or have had their mapped resource modified), the DAV:response MUST
+     * > contain at least one DAV:propstat element
+     *
+     * A property that does not exist must be reported with 404, as in a PROPFIND. If the client asks for no properties,
+     * there must still be a `propstat` and no status, because the member would otherwise look as if it had been
+     * removed.
+     */
     @Test
     fun `3_2 the properties that were asked for`() = webDavTest {
         send("PUT", "/a", "x")
@@ -118,6 +202,15 @@ class SyncCollectionTest {
         assertNull(sync("/", properties = "").result.status("/a"))
     }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > However, the token MUST be a valid URI to allow its use in an If precondition request header (see Section 5).
+     *
+     * The token of a truncated report also says how far the report got, so it contains the name of a file. Here the
+     * name has a space, an accent, `&` and `?`, which must all be escaped. There can be no fragment, since an `If`
+     * header does not allow it.
+     */
     @Test
     fun `3_2 the token is a URI`() = webDavTest {
         send("PUT", "/a%20%C3%A9%26%3F", "x")
@@ -128,6 +221,16 @@ class SyncCollectionTest {
         }
     }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > (DAV:valid-sync-token): The DAV:sync-token element value MUST be a valid token previously returned by the
+     * > server for the collection targeted by the request-URI.
+     *
+     * The wrong tokens are the example from the RFC, something that is no URI, a token without its last character, one
+     * with another time, one with a broken addition, and good ones for two other collections. Each must be refused with
+     * the condition code, and not treated as "nothing has changed". The right one must still work.
+     */
     @Test
     fun `3_2 a token must have been given out for this collection`() = webDavTest {
         send("MKCOL", "/c")
@@ -151,6 +254,17 @@ class SyncCollectionTest {
         assertEquals(emptyList(), sync("/c/", token).hrefs)
     }
 
+    /**
+     * [Section 3.1](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.1):
+     *
+     * > In some cases, a server might only wish to maintain a limited amount of history about changes to a collection.
+     * > In that situation, it will return an error to the client when the client presents a token that is "out of
+     * > date". At that point, the client has to fall back to synchronizing the entire collection by re-running the
+     * > report request using an empty token value.
+     *
+     * The test destroys the snapshot, as kdav does itself after 7 days. The old token must be refused, and an empty one
+     * must work and get another token.
+     */
     @Test
     fun `3_2 a token that is too old`() = webDavTest {
         val token = sync("/").token
@@ -161,6 +275,16 @@ class SyncCollectionTest {
         assertNotEquals(token, sync("/").token)
     }
 
+    /**
+     * [Section 3.6](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.6):
+     *
+     * > When truncation occurs, the DAV:sync-token value returned in the response MUST represent the correct state for
+     * > the partial set of changes returned.
+     *
+     * The client has read the first page of a report when the snapshot that it started from is destroyed. The second
+     * page would have a deletion that only a comparison with that snapshot can show. So the token must be refused. If
+     * kdav simply sent what is there now, the client would keep the deleted file forever.
+     */
     @Test
     fun `3_2 a token for the next page of a report that is too old`() = webDavTest {
         for (name in listOf("a", "b", "c")) send("PUT", "/$name", "x")
@@ -176,6 +300,14 @@ class SyncCollectionTest {
         assertEquals("valid-sync-token", error(response).first)
     }
 
+    /**
+     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2):
+     *
+     * > Even so, servers MUST limit themselves to invalidating tokens only when absolutely necessary.
+     *
+     * Several devices can have different tokens for the same collection. The test makes four, with one change between
+     * each of them. All are used at the end, and each must have only the changes after it.
+     */
     @Test
     fun `3_2 tokens stay valid`() = webDavTest {
         val tokens = mutableListOf(sync("/").token)

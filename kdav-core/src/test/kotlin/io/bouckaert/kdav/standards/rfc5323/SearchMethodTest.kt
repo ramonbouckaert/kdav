@@ -30,13 +30,29 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The SEARCH method, and how clients find out about it (RFC 5323 sections 2 and 3). */
+/**
+ * The method SEARCH, and how clients find out about it (RFC 5323
+ * [section 2](https://www.rfc-editor.org/rfc/rfc5323.html#section-2) and
+ * [section 3](https://www.rfc-editor.org/rfc/rfc5323.html#section-3)).
+ *
+ * This is what counts for a search in any language. The one language that kdav has, `basicsearch`, is in
+ * [BasicSearchTest], and what a client can find out about it in [SchemaDiscoveryTest].
+ */
 class SearchMethodTest {
+    /** Creates the collections `/c/` and `/c/d/`, and one file on each of the three levels. */
     private suspend fun WebDavTestScope.createTree() {
         for (path in listOf("/c", "/c/d")) send("MKCOL", path)
         for (path in listOf("/a", "/c/b", "/c/d/e")) send("PUT", path, "x")
     }
 
+    /**
+     * [Section 2.2.2](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.2.2):
+     *
+     * > The server MUST process a text/xml or application/xml request body, and MAY process request bodies in other
+     * > formats.
+     *
+     * The types mean the same, and clients use both. A charset after the type must not be a problem.
+     */
     @Test
     fun `2_2_2 a body in either XML type is processed`() = webDavTest {
         for (type in listOf("text/xml", "application/xml", "application/xml; charset=utf-8")) {
@@ -45,6 +61,16 @@ class SearchMethodTest {
         }
     }
 
+    /**
+     * [Section 2.2.2](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.2.2):
+     *
+     * > If a request body with content type text/xml or application/xml is included, it MUST be either a
+     * > DAV:searchrequest or a DAV:query-schema-discovery XML element. Its single child element identifies the query
+     * > grammar.
+     *
+     * The bodies are empty, not XML, without a query, with another element around it, with the right name in the wrong
+     * namespace, and with two queries. All get 400.
+     */
     @Test
     fun `2_2_2 the body must be a query or ask for a schema`() = webDavTest {
         val query = searchBody()
@@ -55,6 +81,15 @@ class SearchMethodTest {
         }
     }
 
+    /**
+     * [Section 2.2.2](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.2.2):
+     *
+     * > (DAV:search-grammar-supported): when an XML request body is present, the search grammar identified by the
+     * > document element's child element must be a supported search grammar.
+     *
+     * A server may have any number of query languages, and a client may invent one. The one here does not exist, so
+     * both kinds of requests get 403 with the condition code. A client can then try another language.
+     */
     @Test
     fun `2_2_2 the search grammar must be supported`() = webDavTest {
         for (root in listOf("searchrequest", "query-schema-discovery")) {
@@ -64,6 +99,19 @@ class SearchMethodTest {
         }
     }
 
+    /**
+     * [Section 2.2.2](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.2.2):
+     *
+     * > (DAV:search-multiple-scope-supported): if the SEARCH request specified multiple scopes, the server MUST support
+     * > this optional feature.
+     *
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.3):
+     *
+     * > There MUST be one DAV:response for each resource that matched the search criteria.
+     *
+     * The first query searches in two places that have nothing in common. In the second, the scopes overlap, and one is
+     * within another. Every resource must be in the result once, however many scopes it is in.
+     */
     @Test
     fun `2_2_2 several scopes`() = webDavTest {
         createTree()
@@ -74,6 +122,20 @@ class SearchMethodTest {
         assertEquals(listOf("/c/", "/c/b", "/c/d/", "/c/d/e"), overlapping.hrefs.sorted())
     }
 
+    /**
+     * [Section 2.2.2](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.2.2):
+     *
+     * > (DAV:search-scope-valid): the supplied search scope must be valid. There can be various reasons for a search
+     * > scope to be invalid, including unsupported URI schemes and communication problems. Servers MAY add \[RFC4918\]
+     * > compliant DAV:response elements as content to the condition element indicating the precise reason for the
+     * > failure.
+     *
+     * One of the two scopes is good and the other is not: nothing is there, a file has a slash after its name, or it is
+     * on another server, of another scheme, or no URL. The whole search is refused with 409, because the client would
+     * otherwise not notice that a part is missing. The answer names the scope and has the reason as a status, as in the
+     * example of [section 2.4.1](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.4.1). The status in it is a
+     * choice of kdav.
+     */
     @Test
     fun `2_2_2 the scopes must be valid`() = webDavTest {
         createTree()
@@ -92,6 +154,19 @@ class SearchMethodTest {
         }
     }
 
+    /**
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.3):
+     *
+     * > the response MUST use the WebDAV multistatus format (\[RFC4918\], Section 13).
+     *
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.3):
+     *
+     * > For each such response, the DAV:href element contains the URI of the resource, and the response MUST include a
+     * > DAV:propstat element.
+     *
+     * Each file has the ETag that GET sends, and 404 for the property that it does not have, as in a PROPFIND. A query
+     * that asks for no property at all still gets a `propstat`, with nothing in it.
+     */
     @Test
     fun `2_3 there is a response with properties for each resource that matches`() = webDavTest {
         createTree()
@@ -107,17 +182,45 @@ class SearchMethodTest {
         assertTrue(empty.properties("/a").isEmpty())
     }
 
+    /**
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.3):
+     *
+     * > Note: the WebDAV multistatus format requires at least one DAV:response child element. This specification
+     * > relaxes that restriction so that empty results can be represented.
+     *
+     * A search that finds nothing has succeeded, so it must have 207 and not 404.
+     */
     @Test
     fun `2_3 the result can be empty`() = webDavTest {
         createTree()
         assertEquals(emptyList(), found("<is-defined><prop><x:x/></prop></is-defined>"))
     }
 
+    /**
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.3):
+     *
+     * > The results of this method SHOULD NOT be cached.
+     *
+     * kdav says this in the header `Cache-Control`.
+     */
     @Test
     fun `2_3 the result should not be cached`() = webDavTest {
         assertEquals("no-store", requestSearch(searchBody()).headers["Cache-Control"])
     }
 
+    /**
+     * [Section 2.3](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.3):
+     *
+     * > Note that for each matching resource found, there may be multiple URIs within the search scope mapped to it. In
+     * > this case, a server SHOULD report only one of these URIs. Clients can use the live property DAV:resource-id,
+     * > defined in Section 3.1 of \[WEBDAV-BIND\] to identify possible duplicates.
+     *
+     * A file gets a second name with BIND (RFC 5842). The search must have three results with three different ids,
+     * although there are four URLs. If only the second name is in the scope, it must be found by that.
+     *
+     * There is one more trap. The media type can come from the ending of the name, so a file may match by one name and
+     * not by the other. Then kdav must report the one that matches.
+     */
     @Test
     fun `2_3 a resource should be reported at only one of its URLs`() = webDavTest {
         createTree()
@@ -132,6 +235,23 @@ class SearchMethodTest {
         assertEquals(listOf("/c/image.gif"), found(compare("eq", "image/gif", property = "<getcontenttype/>")))
     }
 
+    /**
+     * [Section 2.3.1](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.3.1):
+     *
+     * > A server MAY limit the number of resources in a reply, for example, to limit the amount of resources expended
+     * > in processing a query. If it does so, the reply MUST use status code 207, return a DAV:multistatus response
+     * > body, and indicate a status of 507 (Insufficient Storage) for the search arbiter URI. It SHOULD include the
+     * > partial results.
+     *
+     * [Section 2.3.1](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.3.1):
+     *
+     * > If partial results are included and the client requested an ordered result set in the original request, then
+     * > any partial results that are returned MUST be ordered as the client directed.
+     *
+     * kdav must keep a result in memory to put it in order, so it has a limit of 100,000 for sorted results only. The
+     * test does not create so many files. It uses a store that pretends that one file has 100,010 names. The result
+     * must have the first 100,000 in the right order, and 507 for the URL of the request.
+     */
     @Test
     fun `2_3_1 a truncated result says so, and is ordered`() {
         val count = 100_010
@@ -160,12 +280,30 @@ class SearchMethodTest {
         }
     }
 
+    /**
+     * [Section 2.4](https://www.rfc-editor.org/rfc/rfc5323.html#section-2.4):
+     *
+     * > If a SEARCH request could not be executed or the attempt to execute it resulted in an error, the server MUST
+     * > indicate the failure with an appropriate status code
+     *
+     * Nothing is at the URL, or the query makes no sense.
+     */
     @Test
     fun `2_4 a search that fails has an error status`() = webDavTest {
         assertEquals(404, requestSearch(searchBody(), "/missing").status.value)
         assertEquals(400, requestSearch(searchBody("<eq/>")).status.value)
     }
 
+    /**
+     * [Section 3.1](https://www.rfc-editor.org/rfc/rfc5323.html#section-3.1):
+     *
+     * > If a resource supports the SEARCH method, then the server MUST list SEARCH in the Allow header ... DASL servers
+     * > MUST include the DASL header in the OPTIONS response. This header identifies the search grammars supported by
+     * > that resource.
+     *
+     * This is how a client finds out that it can search at all. The method must then really work on each of these
+     * resources, files included. Where nothing exists, neither header may promise it.
+     */
     @Test
     fun `3_1 OPTIONS lists the method and the grammars`() = webDavTest {
         createTree()
@@ -180,6 +318,15 @@ class SearchMethodTest {
         assertNull(response.headers["DASL"])
     }
 
+    /**
+     * [Section 3](https://www.rfc-editor.org/rfc/rfc5323.html#section-3):
+     *
+     * > Servers supporting the WebDAV extensions \[RFC3253\] and/or \[RFC3744\] MUST also: o report SEARCH in the live
+     * > property DAV:supported-method-set for all search arbiter resources, and o support the live property
+     * > DAV:supported-query-grammar-set as defined in Section 3.3.
+     *
+     * kdav supports both of these RFCs. The structure of the property is checked element by element.
+     */
     @Test
     fun `3_3 the grammars are also a property, and the method is in supported-method-set`() = webDavTest {
         createTree()
@@ -193,12 +340,32 @@ class SearchMethodTest {
         }
     }
 
+    /**
+     * [Section 3.3](https://www.rfc-editor.org/rfc/rfc5323.html#section-3.3):
+     *
+     * > DAV:supported-query-grammar-set (Protected)
+     *
+     * A protected property cannot be changed by a client, and the attempt has the condition code for that.
+     */
     @Test
     fun `3_3 the property is protected`() = webDavTest {
         val result = setProperty("/", "<supported-query-grammar-set/>")
         assertEquals(davName("cannot-modify-protected-property"), result.condition("/", 403))
     }
 
+    /**
+     * [Section 7](https://www.rfc-editor.org/rfc/rfc5323.html#section-7):
+     *
+     * > A query MUST NOT allow clients to retrieve information that wouldn't have been available through the GET or
+     * > PROPFIND methods in the first place. In particular: o Query constraints on WebDAV properties for which the
+     * > client does not have read access need to be evaluated as if the property did not exist
+     *
+     * The user may not read one of the files. If a search for its length found it, the user could find out the length
+     * by trying numbers, although PROPFIND does not show it.
+     *
+     * The file counts as one without properties. So a query for what does *not* have a length does find it, as the RFC
+     * wants. It is then reported with 403 and the missing privilege, which is also what PROPFIND says.
+     */
     @Test
     fun `7 a search reveals nothing about resources that the client may not read`() = webDavTest {
         createTree()
@@ -219,6 +386,14 @@ class SearchMethodTest {
         assertEquals(davName("need-privileges"), result.condition("/a", 403))
     }
 
+    /**
+     * [Section 7.1](https://www.rfc-editor.org/rfc/rfc5323.html#section-7.1):
+     *
+     * > Therefore, implementers must be aware that external XML entities should be treated as untrustworthy.
+     *
+     * The query would compare a property with the content of a file on the server. kdav refuses every body with
+     * external entities, with the condition code from RFC 4918.
+     */
     @Test
     fun `7_1 external entities are refused`() = webDavTest {
         val body = "<!DOCTYPE x [<!ENTITY e SYSTEM 'file:///etc/passwd'>]>" + searchBody(compare("eq", "&e;"))

@@ -310,6 +310,8 @@ kdav-core/src/test/kotlin/io/bouckaert/kdav/
 - Together, the tests cover every testable server requirement of each RFC, through the library's
   public HTTP behaviour.
 - Each test names the RFC section it covers and asserts what the RFC says, not what kdav does.
+- Each test has a doc comment with a quote from the RFC, a link to its section, and an explanation of how the test shows
+  this. It also says what is kdav's own choice. For a deviation, it has the reason and what kdav does instead.
 - Every deviation has at least one test in the folder of its RFC, annotated with its ID:
 
   ```kotlin
@@ -331,6 +333,7 @@ go over a real connection exactly as the client writes them.
 
 - Each file says where its requests come from: a recording of the real client, its source, or logs that others have
   published. [docs/CLIENTS.md](docs/CLIENTS.md) has an overview.
+- Each test has a doc comment that says what somebody does with the client, and what is special about its requests.
 - If nobody has published what a client sends for some step, the test says that its request is a guess.
 - What a client expects never overrides an RFC. If they conflict, it is a deviation.
 

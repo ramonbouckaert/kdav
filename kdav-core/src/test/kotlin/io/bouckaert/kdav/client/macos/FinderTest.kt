@@ -15,25 +15,34 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * The Finder and everything else that uses a mounted server on macOS. Not recorded from a Mac, but written from Apple's
- * source of the file system, [webdavfs 403.100.1](https://github.com/apple-oss-distributions/webdavfs). The names that
- * it asks for are from [sabre/dav](https://sabre.io/dav/clients/finder/).
+ * The Finder and everything else that uses a mounted server on macOS.
+ *
+ * Not recorded from a Mac, but written from Apple's source of the file system,
+ * [webdavfs 403.100.1](https://github.com/apple-oss-distributions/webdavfs). The names that it asks for are from
+ * [sabre/dav](https://sabre.io/dav/clients/finder/).
+ *
+ * macOS turns what programs do with files into requests. Programs know nothing about WebDAV, so there are many
+ * requests, and everything that a Mac keeps with a file must have a place on the server.
  */
 class FinderTest {
+    /** A [test] with the headers that macOS sends every time. */
     private fun session(test: ClientTestScope.() -> Unit) =
         clientTest("User-Agent: WebDAVFS/1.7 (01708000) Darwin/9.6.0 (i386)", "Accept: */*", test = test)
 
+    /** A PROPFIND body with these [names], with the same line breaks as in Apple's source. */
     private fun propfind(vararg names: String) = names.joinToString(
         separator = "",
         prefix = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:propfind xmlns:D=\"DAV:\">\n<D:prop>\n",
         postfix = "</D:prop>\n</D:propfind>\n",
     ) { "<D:$it/>\n" }
 
+    /** What macOS asks to find out whether something exists, how large it is, and whether it is a folder. */
     private fun ClientTestScope.stat(status: Int, path: String, depth: Int = 0) = expect(
         status, "PROPFIND $path", "Content-Type: text/xml", "Depth: $depth",
         body = propfind("getlastmodified", "getcontentlength", "creationdate", "resourcetype"),
     )
 
+    /** Locks a file for ten minutes and returns the token. The owner is the same for every Mac. */
     private fun ClientTestScope.lock(path: String): String {
         val answer = expect(
             200, "LOCK $path", "Depth: 0", "Timeout: Second-600", "Content-Type: text/xml; charset=\"utf-8\"",
@@ -44,6 +53,12 @@ class FinderTest {
         return answer.lockToken
     }
 
+    /**
+     * Sends the new content of a file, with the [token] of its lock.
+     *
+     * The body comes in chunks, so the length is not in `Content-Length` but in a header of Apple's own. A server that
+     * cannot read chunks would store an empty file. Afterwards, macOS asks for the new entity tag.
+     */
     private fun ClientTestScope.upload(path: String, content: String, token: String) {
         val length = content.toByteArray().size
         expect(
@@ -56,7 +71,10 @@ class FinderTest {
         assertNotNull(stored.value(stored.hrefs.single(), "getetag"))
     }
 
-    /** What happens when a program writes a new file. */
+    /**
+     * What happens when a program writes a new file. It is created empty with PUT, then locked, and filled with a
+     * second PUT.
+     */
     private fun ClientTestScope.create(path: String, content: String) {
         stat(404, path)
         expect(201, "PUT $path", "Content-Length: 0")
@@ -66,6 +84,15 @@ class FinderTest {
         expect(204, "UNLOCK $path", "Lock-Token: <$token>")
     }
 
+    /**
+     * "Connect to Server" in the Finder, and a look into a folder.
+     *
+     * - `OPTIONS` must have class 2. Without it, macOS mounts the server read-only.
+     * - It asks for the free space with the names from RFC 4331 and with two older ones. The latter must have 404.
+     * - It looks for several names that have a meaning on a Mac, like `.DS_Store`. None exists, and each needs a clear
+     *   404.
+     * - The first folder is listed with one more property than the others, in a namespace of Apple's.
+     */
     @Test
     fun `connect and open a folder`() = session {
         directory.resolve("Fotos").createDirectory().resolve("a.txt").writeText("hello")
@@ -93,6 +120,13 @@ class FinderTest {
         assertEquals("5", folder.value("/Fotos/a.txt", "getcontentlength"))
     }
 
+    /**
+     * A file is dragged into the window of the server.
+     *
+     * macOS creates two files. What a Mac disk stores as attributes of the file goes into a second one, whose name
+     * begins with `._`. kdav treats it like any other file. The content has an accent, so its length in bytes is not
+     * the number of letters, and the character may be divided between two chunks.
+     */
     @Test
     fun `copy a file to the server`() = session {
         create("/a.txt", "héllo")
@@ -101,6 +135,13 @@ class FinderTest {
         assertEquals(2, directory.listDirectoryEntries().size)
     }
 
+    /**
+     * A program has a file open for a long time, writes to it, and then moves and deletes it.
+     *
+     * macOS refreshes the lock before it expires, with a LOCK that has no body. The token must stay the same. Another
+     * program without the token gets 423. MOVE and DELETE have the token of the file itself, which must be enough, and
+     * the lock is gone after both. So the file needs a new one at its new place.
+     */
     @Test
     fun `keep a file open`() = session {
         create("/a.txt", "one")
@@ -119,6 +160,13 @@ class FinderTest {
         assertEquals(emptyList(), directory.listDirectoryEntries())
     }
 
+    /**
+     * A file replaces another one, and a folder replaces an empty one.
+     *
+     * macOS never sends an `Overwrite` header. According to RFC 4918 section 10.6, an existing file must be replaced
+     * then. macOS itself has made sure that this is what the program wants. It takes the time of a change from the
+     * header `Date`, so this must be there in the right format.
+     */
     @Test
     fun `rename and delete`() = session {
         create("/a.txt", "one")
@@ -136,7 +184,15 @@ class FinderTest {
         assertEquals(listOf("b.txt"), directory.listDirectoryEntries().map { it.name })
     }
 
-    /** Large files are read in parts, and other files are kept until they have changed. */
+    /**
+     * Large files are read in parts, and other files are kept until they have changed.
+     *
+     * - With `If-Modified-Since`, macOS asks whether its copy is still good.
+     * - For a part, it takes whatever comes back. A server that ignored `Range` would give programs the wrong bytes.
+     * - It continues a download with a date in `If-Range`. RFC 9110 section 13.1.5 allows a date only if it is a strong
+     *   validator, and kdav does not regard it as one, because a file can change twice in one second. So kdav sends the
+     *   whole file, and macOS starts again.
+     */
     @Test
     fun `read a file`() = session {
         directory.resolve("a.txt").writeText("0123456789")
@@ -151,7 +207,12 @@ class FinderTest {
         assertEquals("0123456789", rest.text)
     }
 
-    /** macOS writes an accent as a character of its own, after the letter. */
+    /**
+     * macOS writes an accent as a character of its own, after the letter.
+     *
+     * "ü" is then two characters, `u` and U+0308, while most other systems use one. kdav must keep the name as it was
+     * sent. If it came back in the other form, a Mac might not find its own file again.
+     */
     @Test
     fun `names with accents`() = session {
         create("/u%CC%88.txt", "hello")

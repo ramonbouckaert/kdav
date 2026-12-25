@@ -12,13 +12,32 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
+/** The ordering type from the example in [section 5.2](https://www.rfc-editor.org/rfc/rfc3648.html#section-5.2). */
 private const val COMPASS = "http://example.org/orderings/compass.html"
 
 /** A request with some more headers, which returns its status. */
 private typealias Request = suspend (Array<Pair<String, String>>) -> Int
 
+/**
+ * Collections whose members have an order that clients decide (RFC 3648): how they are created, where new members go,
+ * and in which order they are listed.
+ *
+ * Changing the order with ORDERPATCH is in [OrderpatchTest]. That both are recorded in versions
+ * ([section 9](https://www.rfc-editor.org/rfc/rfc3648.html#section-9)) does not concern kdav, which has versions of
+ * files only.
+ */
 class OrderedCollectionTest {
-    /** Every way to add something to `/c` that kdav has, with the name that it gets. `/x` and `/y/` can be used. */
+    /**
+     * Every way to add something to `/c` that kdav has, with the name that it gets. `/x` and `/y/` can be used.
+     *
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.1):
+     *
+     * > When a new member is added to a collection with a client-maintained ordering (for example, with PUT, COPY, or
+     * > MKCOL), its position in the ordering can be set with the new Position header.
+     *
+     * The RFC names three methods as examples and means all of them. So the rules about positions are tested with every
+     * entry of this list. A new method that creates resources belongs in here.
+     */
     private val additions: Map<String, suspend WebDavTestScope.(Array<Pair<String, String>>) -> Int> = mapOf(
         "PUT" to { status("PUT", "/c/new", *it, body = "x") },
         "POST" to { status("POST", "/c/", "Slug" to "new", *it, body = "x") },
@@ -33,7 +52,10 @@ class OrderedCollectionTest {
         "MKREDIRECTREF" to { changeRedirect("MKREDIRECTREF", "/c/new", "/x", null, *it).status.value },
     )
 
-    /** `/x` and `/y/` are older than anything in `/c`. */
+    /**
+     * Runs [test] once for each way to add something, each time on an empty server. `/x` and `/y/` are older than
+     * anything in `/c`, so an order by age would be noticed.
+     */
     private fun additionsTest(test: suspend WebDavTestScope.(String, Request) -> Unit) {
         for ((method, add) in additions) webDavTest {
             send("PUT", "/x", "x")
@@ -42,8 +64,27 @@ class OrderedCollectionTest {
         }
     }
 
+    /**
+     * The members of a collection without the slash at the end of collections, so that every method gives the same
+     * name.
+     */
     private suspend fun WebDavTestScope.names(path: String) = members(path).map { it.removeSuffix("/") }
 
+    /**
+     * [Section 4](https://www.rfc-editor.org/rfc/rfc3648.html#section-4):
+     *
+     * > each of its internal member URIs MUST appear in the ordering exactly once, and the ordering MUST NOT include
+     * > any URIs that are not internal members of the collection.
+     *
+     * [Section 4](https://www.rfc-editor.org/rfc/rfc3648.html#section-4):
+     *
+     * > The server MUST remove an internal member URI from the ordering when it is removed from the collection.
+     * > Removing an internal member MUST NOT affect the ordering of the remaining internal members.
+     *
+     * Members are removed in three ways: by DELETE, UNBIND and MOVE. At the end a new file gets the name of one that
+     * was deleted. It must go to the end, and not to the place that the old one had, which would show that the old name
+     * was still in the ordering.
+     */
     @Test
     fun `4 each member is in the ordering once, and removing one leaves the rest alone`() = webDavTest {
         orderedCollection("/c", "d", "a", "c", "b")
@@ -58,6 +99,16 @@ class OrderedCollectionTest {
         assertEquals(listOf("b", "a"), members("/c"))
     }
 
+    /**
+     * [Section 4](https://www.rfc-editor.org/rfc/rfc3648.html#section-4):
+     *
+     * > An ordering is considered to be part of the state of a collection resource. Consequently, the ordering is the
+     * > same no matter which URI is used to access the collection and is protected by locks or access control
+     * > constraints on the collection.
+     *
+     * A PUT over an existing file does not need the token of a lock on its collection, because it leaves the names in
+     * there alone. With `Position` it changes the order, and so it does need it. The same goes for COPY.
+     */
     @Test
     fun `4 the ordering is protected by a lock on the collection`() = webDavTest {
         orderedCollection("/c", "b", "a")
@@ -69,6 +120,11 @@ class OrderedCollectionTest {
         assertEquals(listOf("a", "b"), members("/c"))
     }
 
+    /**
+     * [Section 4.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-4.1):
+     *
+     * > A DAV:allprop PROPFIND request SHOULD NOT return any of the properties defined in this document.
+     */
     @Test
     fun `4_1 allprop leaves out the property`() = webDavTest {
         orderedCollection("/c")
@@ -76,6 +132,12 @@ class OrderedCollectionTest {
         assertFalse(davName("ordering-type") in result.properties("/c/"))
     }
 
+    /**
+     * [Section 4.1.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-4.1.1):
+     *
+     * > This property cannot be set using PROPPATCH. Its value can only be set by including the Ordering-Type header
+     * > with a MKCOL request or by submitting an ORDERPATCH request.
+     */
     @Test
     fun `4_1_1 ordering-type is protected`() = webDavTest {
         orderedCollection("/c", type = COMPASS)
@@ -85,6 +147,13 @@ class OrderedCollectionTest {
         assertEquals(COMPASS, orderingType("/c/"))
     }
 
+    /**
+     * [Section 4.1.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-4.1.1):
+     *
+     * > The DAV:ordering-type property indicates whether the collection is ordered
+     *
+     * A file has no members to put in an order, so it must answer 404 for the property.
+     */
     @Test
     fun `4_1_1 only collections have an ordering-type`() = webDavTest {
         send("PUT", "/a", "x")
@@ -92,6 +161,19 @@ class OrderedCollectionTest {
         assertEquals(setOf(davName("ordering-type")), result.properties("/a", 404).keys)
     }
 
+    /**
+     * [Section 5.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-5.1):
+     *
+     * > (DAV:ordering-type-set): if the Ordering-Type header was present, the request MUST have created a new
+     * > collection resource with the DAV:ordering-type being set according to the Ordering-Type request header.
+     *
+     * [Section 5.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-5.1):
+     *
+     * > If the Ordering-Type header is not present, the collection will be unordered.
+     *
+     * The type can be any URI, which says what the order means, or one of the two that the RFC defines. An unordered
+     * collection has the property too, so that a client can tell it from a server that knows nothing about ordering.
+     */
     @Test
     fun `5_1 MKCOL sets the ordering type`() = webDavTest {
         val types = mapOf(
@@ -108,6 +190,13 @@ class OrderedCollectionTest {
         }
     }
 
+    /**
+     * [Section 5.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-5.1):
+     *
+     * > Ordering-Type = "Ordering-Type" ":" absoluteURI ; absoluteURI: see RFC2396, section 3
+     *
+     * The values are a word, a path, something with spaces, and nothing. All get 400, and no collection may be created.
+     */
     @Test
     fun `5_1 the ordering type must be a URI`() = webDavTest {
         for (type in listOf("compass", "/orderings/compass", "not a uri", "")) {
@@ -116,6 +205,15 @@ class OrderedCollectionTest {
         }
     }
 
+    /**
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.1):
+     *
+     * > If the request is adding a new internal member URI to the collection, the server MUST append the new member to
+     * > the end of the ordering.
+     *
+     * This is for requests without the header, which includes all clients that don't know about ordering. The names `b`
+     * and `a` are not in alphabetical order, so the result cannot come from a normal listing.
+     */
     @Test
     fun `6_1 a new member goes to the end`() = additionsTest { method, add ->
         orderedCollection("/c", "b", "a")
@@ -123,6 +221,15 @@ class OrderedCollectionTest {
         assertEquals(listOf("b", "a", "new"), names("/c"), method)
     }
 
+    /**
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.1):
+     *
+     * > (DAV:position-set): if a Position header is present, the request MUST create the new collection member at the
+     * > specified position.
+     *
+     * Each of the four forms is tried with every method: `first`, `last`, `before` and `after`, the last two both in
+     * the middle and at an end.
+     */
     @Test
     fun `6_1 a new member goes to the position in the header`() {
         val expected = mapOf(
@@ -140,12 +247,20 @@ class OrderedCollectionTest {
         }
     }
 
-    /** What can replace the file `/c/new`. */
+    /** Runs [test] for each way to replace the file `/c/new`. The methods that are left out only create resources. */
     private fun replacementsTest(test: suspend WebDavTestScope.(String, Request) -> Unit) {
         val adding = setOf("POST", "MKCOL", "LOCK", "MKREDIRECTREF")
         additionsTest { method, add -> if (method !in adding) test(method, add) }
     }
 
+    /**
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.1):
+     *
+     * > If the request is replacing an existing resource, the server MUST preserve the present ordering.
+     *
+     * The replaced file is in the middle. If a server deleted the old one and added the new one, it would go to the
+     * end.
+     */
     @Test
     fun `6_1 a replacement keeps the position without the header`() = replacementsTest { method, add ->
         orderedCollection("/c", "b", "new", "a")
@@ -153,6 +268,14 @@ class OrderedCollectionTest {
         assertEquals(listOf("b", "new", "a"), names("/c"), method)
     }
 
+    /**
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.1):
+     *
+     * > If the request is replacing an existing resource and the Position header is present, the server MUST remove the
+     * > internal member URI from its current position, and insert it at the newly requested position.
+     *
+     * The name must be in the listing once, at the new place only.
+     */
     @Test
     fun `6_1 a replacement goes to the position in the header`() {
         val expected = mapOf(
@@ -168,6 +291,15 @@ class OrderedCollectionTest {
         }
     }
 
+    /**
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.1):
+     *
+     * > (DAV:collection-must-be-ordered): the target collection MUST be ordered.
+     *
+     * The status is the 409 of the example in [section 6.2](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.2),
+     * because the client could change the collection and try again. The listings afterwards show that nothing was
+     * added, and that the source of a MOVE is still where it was.
+     */
     @Test
     fun `6_1 a position needs an ordered collection`() = additionsTest { method, add ->
         send("MKCOL", "/c")
@@ -179,6 +311,16 @@ class OrderedCollectionTest {
         assertEquals("collection-must-be-ordered", error(response).first)
     }
 
+    /**
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.1):
+     *
+     * > (DAV:segment-must-identify-member): the referenced segment MUST identify a resource that exists and is
+     * > different from the affected resource.
+     *
+     * The segments are names that don't exist, the new member itself, the collection above, and a name with a slash in
+     * it. The last request replaces an existing file and wants to put it before itself. The status is 403, as in
+     * [section 7.2](https://www.rfc-editor.org/rfc/rfc3648.html#section-7.2). Nothing may have changed.
+     */
     @Test
     fun `6_1 the segment must identify another member`() = additionsTest { method, add ->
         orderedCollection("/c", "b", "a")
@@ -191,6 +333,14 @@ class OrderedCollectionTest {
         assertEquals("segment-must-identify-member", error(response).first)
     }
 
+    /**
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.1):
+     *
+     * > segment is defined in Section 3.3 of \[RFC2396\].
+     *
+     * The names have a space, an accent and a percent sign, which all need an escape. The second request has the digits
+     * of the escapes and the word `BEFORE` in the other case, and both mean the same.
+     */
     @Test
     fun `6_1 a segment is encoded as in a URL`() = webDavTest {
         orderedCollection("/c", "a%20b", "%C3%A9%25", "z")
@@ -199,6 +349,14 @@ class OrderedCollectionTest {
         assertEquals(listOf("a%20b", "1", "2", "%C3%A9%25", "z"), members("/c"))
     }
 
+    /**
+     * [Section 6.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.1):
+     *
+     * > Position = "Position" ":" ("first" | "last" | (("before" | "after") segment))
+     *
+     * A word that is not defined, a segment that is missing, too much text, nothing, and a broken escape get 400. A
+     * server that ignored them would put the member in a place that the client did not mean.
+     */
     @Test
     fun `6_1 a malformed header is refused`() = webDavTest {
         orderedCollection("/c", "a")
@@ -208,6 +366,20 @@ class OrderedCollectionTest {
         assertEquals(listOf("a"), members("/c"))
     }
 
+    /**
+     * [Section 6.2](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.2):
+     *
+     * > The Position header in this example caused the server to set its position in the ordering of the /~slein/dav/
+     * > collection immediately after requirements.html.
+     *
+     * [Section 6.2](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.2):
+     *
+     * > In this case, the server returned a 409 (Conflict) status code because the /~user/dav/ collection is an
+     * > unordered collection.
+     *
+     * These are the COPY and the MOVE from the RFC, with shorter paths. The collection has another member after
+     * `requirements.html`, so "immediately after" is not the same as "at the end".
+     */
     @Test
     fun `6_2 the examples`() = webDavTest {
         send("PUT", "/spec08.html", "x")
@@ -222,6 +394,16 @@ class OrderedCollectionTest {
         assertEquals("collection-must-be-ordered", error(move).first)
     }
 
+    /**
+     * [Section 6.3](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.3):
+     *
+     * > The following sequence of requests will rename a collection member while preserving its position, independently
+     * > of how the server implements the MOVE operation
+     *
+     * A client looks where the member is, and sends this position along with the MOVE. The test has the third step of
+     * the sequence. Without the header kdav keeps the position as well, but other servers may not
+     * ([section 6.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-6.1)).
+     */
     @Test
     fun `6_3 a member can be renamed without losing its position`() = webDavTest {
         orderedCollection("/c", "c", "a", "b")
@@ -229,6 +411,21 @@ class OrderedCollectionTest {
         assertEquals(listOf("c", "z", "b"), members("/c"))
     }
 
+    /**
+     * [Section 8](https://www.rfc-editor.org/rfc/rfc3648.html#section-8):
+     *
+     * > when responding to a PROPFIND on an ordered collection, the server MUST order the response elements according
+     * > to the ordering defined on the collection.
+     *
+     * [Section 8](https://www.rfc-editor.org/rfc/rfc3648.html#section-8):
+     *
+     * > The only requirement is that the members of any ordered collection appear in the order defined for that
+     * > collection.
+     *
+     * There are three ordered collections, two of them inside the first. The members of different ones may be mixed in
+     * the answer, so each is checked for itself. At the end the test makes sure that all ten resources are there, once
+     * each.
+     */
     @Test
     fun `8 members of ordered collections come in order at any depth`() = webDavTest {
         orderedCollection("/a", "z")
@@ -245,6 +442,15 @@ class OrderedCollectionTest {
         assertEquals(all.size, all.distinct().size)
     }
 
+    /**
+     * [Section 8.1](https://www.rfc-editor.org/rfc/rfc3648.html#section-8.1):
+     *
+     * > In this example, the server responded with a list of the collection members in the order defined for the
+     * > collection.
+     *
+     * The collection, its members and the request are from the RFC, except for a dead property that has nothing to do
+     * with the order. The collection has its type `DAV:custom`, and the files answer 404 for that property.
+     */
     @Test
     fun `8_1 the example`() = webDavTest {
         val order = listOf("lakehazen.html", "siorapaluk.html", "iqaluit.html", "newyork.html")
@@ -256,6 +462,20 @@ class OrderedCollectionTest {
         assertEquals(setOf(davName("ordering-type")), result.properties("/MyColl/iqaluit.html", 404).keys)
     }
 
+    /**
+     * [Section 10](https://www.rfc-editor.org/rfc/rfc3648.html#section-10):
+     *
+     * > When responding to an OPTIONS request, only a collection or a null resource can include ordered-collections in
+     * > the value of the DAV header.
+     *
+     * [Section 10](https://www.rfc-editor.org/rfc/rfc3648.html#section-10):
+     *
+     * > by listing the new ORDERPATCH method as one it supports, and by listing the new ordered-collections compliance
+     * > class in the DAV header.
+     *
+     * A null resource is a URL where nothing exists. MKCOL with `Ordering-Type` is possible there, but ORDERPATCH is
+     * not, so only the class is listed. A file and a redirect reference must have neither.
+     */
     @Test
     fun `10 OPTIONS advertises ordered-collections where there is or could be a collection`() = webDavTest {
         send("MKCOL", "/c")
@@ -269,6 +489,15 @@ class OrderedCollectionTest {
         }
     }
 
+    /**
+     * [Section 10](https://www.rfc-editor.org/rfc/rfc3648.html#section-10):
+     *
+     * > RFC 3253 \[RFC3253\] introduces the live properties DAV:supported-method-set (section 3.1.3) and
+     * > DAV:supported-live-property-set (section 3.1.4). Servers MUST support these properties as defined in RFC 3253.
+     *
+     * `ordering-type` must be in the list of live properties. The methods must be exactly those that `Allow` has for
+     * the same resource. This is compared for a collection and for a file, whose methods differ.
+     */
     @Test
     fun `10_2 live properties tell what is supported`() = webDavTest {
         send("PUT", "/a", "x")

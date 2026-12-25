@@ -46,6 +46,8 @@ Java, Kotlin and Gradle versions depend on each other. Before changing one, chec
   assert what the RFC says and name the section.
 - Tests that repeat what a real client sends go in `client/<client>/`, next to `standards/`. Say where the requests come
   from, and mark any that are a guess.
+- Every test and class in `standards/` and `client/` has a doc comment. In `standards/` it quotes the RFC, with a link
+  to the section, and explains how the test shows this. In `client/` it says what the client does and why.
 - All other tests go outside both.
 - `kdav-server` tests run the litmus WebDAV suite, which must be installed: `sudo apt install litmus`.
 - Storage tests need a writable directory on ZFS: `/kdavtest`, or set `KDAV_TEST_ROOT`. Quota tests need

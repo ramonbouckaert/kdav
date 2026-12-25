@@ -27,13 +27,24 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/**
+ * The properties by which a client can see who may do what (RFC 3744
+ * [section 5](https://www.rfc-editor.org/rfc/rfc3744.html#section-5)).
+ *
+ * kdav keeps no access rules of its own. All values come from the permissions and the POSIX ACL of a file, so what a
+ * client sees is what applies to other programs too. How an ACL is changed is in [AclTest].
+ */
 class AccessPropertyTest {
+    /** All properties of section 5. */
     private val names = listOf(
         "owner", "group", "supported-privilege-set", "current-user-privilege-set", "acl", "acl-restrictions",
         "inherited-acl-set", "principal-collection-set",
     )
 
-    /** A file, a collection, a redirect reference, a principal and a collection of principals. */
+    /**
+     * One of each kind of resource that kdav has: a file, a collection, a redirect reference, a user, a group, and the
+     * two collections of principals.
+     */
     private suspend fun WebDavTestScope.everyKind(): List<String> {
         send("PUT", "/a", "x")
         send("MKCOL", "/c")
@@ -41,9 +52,11 @@ class AccessPropertyTest {
         return listOf("/a", "/c/", "/r", ALICE, STAFF, "/.kdav-principals/users/", "/.kdav-principals/groups/")
     }
 
+    /** The properties in the answer to a PROPFIND for [path] alone, with this [content] in the `propfind` element. */
     private suspend fun WebDavTestScope.properties(path: String, content: String) =
         multiStatusOf(path, content).properties(path)
 
+    /** The answer to a PROPFIND for [path] alone. A redirect reference answers for itself and is not followed. */
     private suspend fun WebDavTestScope.multiStatusOf(path: String, content: String) =
         multiStatus(
             send("PROPFIND", path, "<propfind xmlns='DAV:'>$content</propfind>") {
@@ -52,9 +65,23 @@ class AccessPropertyTest {
             },
         )
 
+    /** Changes the permissions of a file on the disk, as another program could. */
     private fun WebDavTestScope.chmod(path: String, permissions: String) =
         Files.setPosixFilePermissions(directory.resolve(path), PosixFilePermissions.fromString(permissions))
 
+    /**
+     * [Section 5](https://www.rfc-editor.org/rfc/rfc3744.html#section-5):
+     *
+     * > HTTP resources that support the WebDAV Access Control Protocol MUST contain the following properties.
+     *
+     * [Section 5](https://www.rfc-editor.org/rfc/rfc3744.html#section-5):
+     *
+     * > a PROPFIND allprop request (as defined in Section 12.14.1 of \[RFC2518\]) SHOULD NOT return the names and
+     * > values of the properties defined in this section.
+     *
+     * For each kind of resource, `propname` must list all of them, `allprop` must have none, and a request by name must
+     * find each.
+     */
     @Test
     fun `5 every resource has the access control properties but allprop leaves them out`() = aclTest {
         for (path in everyKind()) {
@@ -66,6 +93,15 @@ class AccessPropertyTest {
         }
     }
 
+    /**
+     * [Section 5](https://www.rfc-editor.org/rfc/rfc3744.html#section-5):
+     *
+     * > if the resource is accessible via multiple URI, the value of access control properties is the same across these
+     * > URI.
+     *
+     * The file has two names in kdav by a hard link (RFC 5842). An ACE that is set through one must be there through
+     * the other.
+     */
     @Test
     fun `5 the values are the same for every URL of a resource`() = aclTest {
         send("PUT", "/a", "x")
@@ -75,6 +111,18 @@ class AccessPropertyTest {
         assertEquals(aces("/a"), aces("/b"))
     }
 
+    /**
+     * [Section 5.1](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.1):
+     *
+     * > This property identifies a particular principal as being the "owner" of the resource.
+     *
+     * [Section 5.2](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.2):
+     *
+     * > This property is commonly found on repositories that implement the Unix privileges model.
+     *
+     * The numbers in the URLs are compared with those on the disk. The URLs must lead to principals, even though the
+     * owner is not one of the users that kdav knows here.
+     */
     @Test
     fun `5_1 and 5_2 the owner and the group are principals`() = aclTest {
         send("PUT", "/a", "x")
@@ -88,6 +136,15 @@ class AccessPropertyTest {
         }
     }
 
+    /**
+     * [Section 5.5](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.5):
+     *
+     * > This is a protected property that specifies the list of access control entries (ACEs)
+     *
+     * The other sections say it in the same way, or leave it to the server for the owner and the group. PROPPATCH must
+     * refuse each of them with the condition code of RFC 3253, and the ACL must be the same afterwards. It can only be
+     * changed with the method ACL.
+     */
     @Test
     fun `5_1 to 5_8 the properties are protected`() = aclTest {
         send("PUT", "/a", "x")
@@ -112,6 +169,15 @@ class AccessPropertyTest {
         return contained + name
     }
 
+    /**
+     * [Section 5.3](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.3):
+     *
+     * > A description is a human-readable description of what this privilege controls access to. Servers MUST indicate
+     * > the human language of the description using the xml:lang attribute
+     *
+     * The test goes through the whole tree for every kind of resource. Each privilege must have a text in it, in
+     * English, which is the only language that kdav has.
+     */
     @Test
     fun `5_3 the supported privileges have descriptions in a language`() = aclTest {
         for (path in everyKind()) {
@@ -128,6 +194,24 @@ class AccessPropertyTest {
         }
     }
 
+    /**
+     * [Section 3.11](https://www.rfc-editor.org/rfc/rfc3744.html#section-3.11):
+     *
+     * > DAV:all is an aggregate privilege that contains the entire set of privileges that can be applied to the
+     * > resource.
+     *
+     * [Section 3.12](https://www.rfc-editor.org/rfc/rfc3744.html#section-3.12):
+     *
+     * > DAV:write MUST contain DAV:bind, DAV:unbind, DAV:write-properties and DAV:write-content.
+     *
+     * [Section 3.12](https://www.rfc-editor.org/rfc/rfc3744.html#section-3.12):
+     *
+     * > DAV:read MUST NOT contain DAV:write, DAV:write-acl, DAV:write-properties, or DAV:write-content.
+     *
+     * The section has five rules about what a privilege must not contain. The test compares the complete contents of
+     * `read` and `write`, which leaves no room for anything else, and checks that the three privileges for the ACL
+     * contain nothing.
+     */
     @Test
     fun `3_11 and 3_12 privileges contain only what they may`() = aclTest {
         send("PUT", "/a", "x")
@@ -146,13 +230,25 @@ class AccessPropertyTest {
         }
     }
 
-    /** The names of the privileges that can be granted. */
+    /** The names of the privileges that can be granted, which are those that are not abstract. */
     private fun concrete(privileges: List<Element>): Set<String> = privileges.flatMap { privilege ->
         val nested = concrete(privilege.childElements.filter { it.qName == davName("supported-privilege") })
         val name = privilege.child(davName("privilege"))!!.childElements.single().localName
         if (privilege.child(davName("abstract")) == null) nested + name else nested
     }.toSet()
 
+    /**
+     * [Section 5.4](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.4):
+     *
+     * > a protected property containing the exact set of privileges (as computed by the server) granted to the
+     * > currently authenticated HTTP user. Aggregate privileges and their contained privileges are listed.
+     *
+     * The permissions of a file are changed on the disk, and the property must follow. The user is the owner of the
+     * file. So with `r--rw-rw-` they may only read, although everybody else may write, and with the last one they have
+     * no access at all. The right to change the ACL is always there, because Linux gives it to the owner.
+     *
+     * If the file cannot be read, neither can the property, so the test checks that the request is refused.
+     */
     @Test
     fun `5_4 the current user's privileges are the ones that they have`() = aclTest {
         send("PUT", "/a", "x")
@@ -173,6 +269,14 @@ class AccessPropertyTest {
         }
     }
 
+    /**
+     * [Section 5.4](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.4):
+     *
+     * > each element in the DAV:current-user-privilege-set property MUST identify a non-abstract privilege from the
+     * > DAV:supported-privilege-set property.
+     *
+     * Both properties are requested together for each kind of resource, and compared.
+     */
     @Test
     fun `5_4 only privileges that can be granted are listed`() = aclTest {
         for (path in everyKind()) {
@@ -184,6 +288,15 @@ class AccessPropertyTest {
         }
     }
 
+    /**
+     * [Section 5.5](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.5):
+     *
+     * > Each DAV:ace element specifies the set of privileges to be either granted or denied to a single principal.
+     *
+     * Five sets of permissions and the ACEs that they must give, in the order owner, group, everybody else. The first
+     * ACE is always the protected one that lets the owner change the ACL. If the owner may not read the file, the ACL
+     * cannot be read either.
+     */
     @Test
     fun `5_5 the ACL has the permissions of the file`() = aclTest {
         send("PUT", "/a", "x")
@@ -202,6 +315,17 @@ class AccessPropertyTest {
         }
     }
 
+    /**
+     * [Section 6](https://www.rfc-editor.org/rfc/rfc3744.html#section-6):
+     *
+     * > In this scheme, if the current user is the owner of the file, access is granted if the corresponding privilege
+     * > bit is set and denied if not set, regardless of the permissions set on the file's group and for the world.
+     *
+     * The first case has the permissions of the RFC's example. The ACEs are evaluated in order, so the owner needs a
+     * deny ACE before the group's grant. The example denies `all` after each grant. kdav has a deny ACE only where a
+     * later one would grant something, which means the same and is easier to read. In the second case it is the group
+     * that has less than everybody else.
+     */
     @Test
     fun `6 UNIX permissions are a mixture of grant and deny ACEs`() = aclTest {
         send("PUT", "/a", "x")
@@ -221,6 +345,15 @@ class AccessPropertyTest {
         assertEquals(expected, aces("/a").drop(1))
     }
 
+    /**
+     * [Section 5.5.3](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.5.3):
+     *
+     * > If the ACL of a resource contains an ACE with a DAV:protected element, an attempt to remove that ACE from the
+     * > ACL MUST fail.
+     *
+     * On Linux the owner of a file can always change its permissions, and nobody can take this away. So the ACE has to
+     * say so, or clients would offer to remove it.
+     */
     @Test
     fun `5_5_3 the ACE that lets the owner change the ACL is protected`() = aclTest {
         for (path in everyKind()) {
@@ -229,6 +362,14 @@ class AccessPropertyTest {
         }
     }
 
+    /**
+     * [Section 5.6](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.6):
+     *
+     * > `<no-invert>` Inverted ACEs are not supported
+     *
+     * An inverted ACE is for everybody except one principal, which a POSIX ACL cannot store. The other three
+     * restrictions do not apply to kdav as they are defined, so they must not be listed.
+     */
     @Test
     fun `5_6 the restrictions say that ACEs cannot be inverted`() = aclTest {
         send("PUT", "/a", "x")
@@ -236,6 +377,13 @@ class AccessPropertyTest {
         assertEquals(listOf(davName("no-invert")), restrictions)
     }
 
+    /**
+     * [Section 5.7](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.7):
+     *
+     * > `<!ELEMENT inherited-acl-set (href*)>`
+     *
+     * The property has to exist, and is always empty in kdav. This goes with the deviation in the next test.
+     */
     @Test
     fun `5_7 no other resources are said to control access`() = aclTest {
         for (path in everyKind()) {
@@ -243,6 +391,20 @@ class AccessPropertyTest {
         }
     }
 
+    /**
+     * [Section 5.7](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.7):
+     *
+     * > To have a privilege on a resource, not only must the ACL on that resource (specified in the DAV:acl property of
+     * > that resource) grant the privilege, but so must the ACL of each resource identified in the
+     * > DAV:inherited-acl-set property of that resource.
+     *
+     * On Linux a file can only be reached with permission to search all directories above it, so they do control
+     * access. But the property would say that every privilege is needed on them, such as permission to write to the
+     * directory for changing the file, and that is not true. This is deviation D-3744-1 in PLAN.md, and the reason why
+     * the test is ignored.
+     *
+     * The test would expect the collection that a file is in.
+     */
     @Ignore("D-3744-1: search permission on the collections above is needed, but this property does not say so")
     @Test
     fun `5_7 inherited-acl-set lists the other resources that control access`() = aclTest {
@@ -251,6 +413,16 @@ class AccessPropertyTest {
         assertContains(hrefs("/c/a", "inherited-acl-set"), "/c/")
     }
 
+    /**
+     * [Section 5.8](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.8):
+     *
+     * > This protected property of a resource contains a set of URLs that identify the root collections that contain
+     * > the principals that are available on the server that implements this resource.
+     *
+     * For every kind of resource, the test follows the URLs and lists what is there. The URLs must be collections, and
+     * together they must have both users and both groups. This is how a client can offer a list of people to choose
+     * from.
+     */
     @Test
     fun `5_8 the principal collections contain the principals`() = aclTest {
         for (path in everyKind()) {
@@ -265,6 +437,15 @@ class AccessPropertyTest {
         }
     }
 
+    /**
+     * [Section 5.5](https://www.rfc-editor.org/rfc/rfc3744.html#section-5.5):
+     *
+     * > the list of access control entries (ACEs), which define what principals are to get what privileges for this
+     * > resource.
+     *
+     * Principals come from the configuration and from Linux. So everybody can read them, nobody can change them, and
+     * the only ACE is protected. The last request comes from somebody who is not logged in, and has the same answer.
+     */
     @Test
     fun `5_5 principals can be read and not changed`() = aclTest {
         for (path in listOf(ALICE, BOB, STAFF, "/.kdav-principals/users/")) {

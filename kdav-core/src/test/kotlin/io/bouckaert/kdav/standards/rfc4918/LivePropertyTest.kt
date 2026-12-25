@@ -13,7 +13,31 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/**
+ * The live properties of RFC 4918 [section 15](https://www.rfc-editor.org/rfc/rfc4918.html#section-15), whose values
+ * come from the server.
+ *
+ * Which of them clients may change is in [ProppatchTest]. What happens to them in COPY and MOVE is in [CopyTest] and
+ * [MoveTest].
+ */
 class LivePropertyTest {
+    /**
+     * [Section 15.3](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.3):
+     *
+     * > Contains the Content-Language header value ... as it would be returned by a GET without accept headers.
+     *
+     * [Section 15.6](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.6):
+     *
+     * > Contains the ETag header value ... as it would be returned by a GET without accept headers.
+     *
+     * [section 15.3](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.3) to
+     * [section 15.7](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.7) define five properties as the value of a
+     * header of GET. The test compares each pair for the same file, letter by letter. A client may take an entity tag
+     * from a listing and later use it in an `If-Match`, so a difference as small as missing quotation marks would make
+     * it fail.
+     *
+     * The file has a language and a name with an extension, so that every one of the headers has a value to compare.
+     */
     @Test
     fun `15 entity properties agree with the GET headers`() = webDavTest {
         send("PUT", "/a.html", "hello") { headers["Content-Language"] = "en-AU" }
@@ -32,6 +56,19 @@ class LivePropertyTest {
         }
     }
 
+    /**
+     * [Section 15.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.1):
+     *
+     * > Value: date-time (defined in \[RFC3339\], see the ABNF in Section 5.6.)
+     *
+     * [Section 15.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.1):
+     *
+     * > If present, it contains a timestamp of the moment when the resource was created.
+     *
+     * This property has another format than `getlastmodified`, which is a frequent mistake. `Instant.parse` accepts
+     * only the right one. The time must be close to the present, because ZFS records when a file was created. A minute
+     * is allowed for slow computers.
+     */
     @Test
     fun `15_1 creationdate is an RFC 3339 date-time`() = webDavTest {
         send("PUT", "/a", "x")
@@ -39,6 +76,21 @@ class LivePropertyTest {
         assertTrue(Duration.between(created, Instant.now()).abs().seconds < 60)
     }
 
+    /**
+     * [Section 15.8](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.8):
+     *
+     * > If there are no locks, but the server supports locks, the property will be present but contain zero
+     * > 'activelock' elements. If there are one or more locks, an 'activelock' element appears for each lock on the
+     * > resource.
+     *
+     * Without locks the property must exist and be empty. Then the collection gets a shared lock of infinite depth,
+     * which covers the file in it indirectly, and the file gets a second one of its own. So the root has no locks, the
+     * collection has one, and the file has two. Each lock must name its root: the URL that was in the LOCK request, and
+     * the one that a client needs for UNLOCK.
+     *
+     * At the end the same is requested in a listing of the collection, where the server has to work the locks out for
+     * each member.
+     */
     @Test
     fun `15_8 lockdiscovery lists direct and indirect locks`() = webDavTest {
         send("MKCOL", "/c")
@@ -55,6 +107,15 @@ class LivePropertyTest {
         assertEquals(2, listed.childNodes.length)
     }
 
+    /**
+     * [Section 15.10](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.10):
+     *
+     * > Returns a listing of the combinations of scope and access types that may be specified in a lock request on the
+     * > resource.
+     *
+     * kdav supports both scopes, with the only type that there is, for collections as well as files. A client can look
+     * here before it asks for a lock, instead of trying one kind after the other.
+     */
     @Test
     fun `15_10 supportedlock lists exclusive and shared write locks on every resource`() = webDavTest {
         send("PUT", "/a", "x")
@@ -69,6 +130,15 @@ class LivePropertyTest {
         }
     }
 
+    /**
+     * [Section 15.9](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.9):
+     *
+     * > MUST be defined on all DAV-compliant resources. Each child element identifies a specific type the resource
+     * > belongs to, such as 'collection' ... The default value is empty.
+     *
+     * This is how a client tells folders from files. For a file the property must still be there, and be empty. If it
+     * were reported as missing, a client might take that for an error.
+     */
     @Test
     fun `15_9 resourcetype is defined on every resource`() = webDavTest {
         send("PUT", "/a", "x")
