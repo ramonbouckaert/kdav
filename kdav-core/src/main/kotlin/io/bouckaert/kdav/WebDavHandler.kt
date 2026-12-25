@@ -363,7 +363,6 @@ internal class WebDavHandler(
         }
     }
 
-    /** Sends a document that opens a collection in the user's WebDAV client (RFC 4709). */
     /**
      * Sends a page for browsers. It has no length, entity tag or date: RFC 4918 section 15 would want the first two as
      * properties of the collection too, and the date of a collection does not change with the files in it.
@@ -381,6 +380,7 @@ internal class WebDavHandler(
         call.respondOutputStream(listingContentType) { bufferedWriter().also { listing.writeTo(it) }.flush() }
     }
 
+    /** Sends a document that opens a collection in the user's WebDAV client (RFC 4709). */
     private suspend fun mount(call: ApplicationCall, target: Target) {
         val url = call.server + target.href(target.path, isCollection = true)
         val document = mountDocument(url, user?.name).toByteArray()
