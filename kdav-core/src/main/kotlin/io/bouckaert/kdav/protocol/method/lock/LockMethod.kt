@@ -1,9 +1,7 @@
 package io.bouckaert.kdav.protocol.method.lock
 
-import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.protocol.access.privilege.find
 import io.bouckaert.kdav.protocol.condition.NOT_IN_SCOPE
-import io.bouckaert.kdav.protocol.condition.checkPreconditions
 import io.bouckaert.kdav.protocol.condition.lockTokens
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.DavException
@@ -16,6 +14,7 @@ import io.bouckaert.kdav.protocol.lock.parseLockInfo
 import io.bouckaert.kdav.protocol.lock.parseTimeout
 import io.bouckaert.kdav.protocol.lock.respondLocks
 import io.bouckaert.kdav.protocol.method.DavMethod
+import io.bouckaert.kdav.protocol.method.requireWritable
 import io.bouckaert.kdav.protocol.ordering.position
 import io.bouckaert.kdav.protocol.response.failure
 import io.bouckaert.kdav.protocol.response.respondMultiStatus
@@ -42,9 +41,7 @@ internal object LockMethod : DavMethod {
         val parent = store.find(target.path.parent, urls)
         val result = try {
             store.lock(target.path, request, call.lockTokens, position(target.parent)) {
-                if (it == null) rights.require(target.parent, parent, Privilege.Bind)
-                else rights.require(target, it, Privilege.WriteContent)
-                call.checkPreconditions(it)
+                requireWritable(it, parent)
             }
         } catch (e: MemberException) {
             return call.respondMultiStatus {
