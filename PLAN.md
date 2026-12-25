@@ -138,6 +138,9 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   the content type.
 - **MOVE to another dataset returns 502.** RFC 4918 §9.9.4 allows this. COPY between datasets works.
 - **GET on a collection returns 405**, unless it asks for a mount document. RFC 4918 §9.4 leaves the response open.
+- **GET can ask for one range of bytes.** With several, the answer is the whole file, which RFC 9110 §14.2 allows. A
+  download that `If-Range` continues needs the entity tag: a date is not enough, because a file can change twice in one
+  second (§8.8.2.2). macOS sends a date, so it starts again.
 - **A mount document names the collection itself**, without `dm:open`, which RFC 4709 §3.3 makes optional. The user
   may not have access to the collections above it.
 - **Only the types that XML Schema defines are checked**, apart from `ID`, `IDREF`, `ENTITY` and `NOTATION`, which

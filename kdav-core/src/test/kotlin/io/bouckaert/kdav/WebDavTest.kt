@@ -11,11 +11,15 @@ import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
+import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
+import io.ktor.server.application.createApplicationPlugin
+import io.ktor.server.response.header
+import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -24,6 +28,9 @@ import java.nio.ByteBuffer
 import java.nio.channels.WritableByteChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import javax.xml.namespace.QName
 import kotlin.io.path.createDirectory
@@ -61,6 +68,35 @@ class WebDavTest {
     @Test
     fun `unimplemented methods get 501`() = webDavTest {
         assertEquals(HttpStatusCode.NotImplemented, send("CHECKOUT", "/").status)
+    }
+
+    @Test
+    fun `every answer has the date`() = webDavTest {
+        val etag = send("PUT", "/a", "x").headers["ETag"]!!
+        val answers = listOf(
+            200 to send("GET", "/a"), 201 to send("MKCOL", "/b"), 204 to send("DELETE", "/b"),
+            207 to send("PROPFIND", "/"), 304 to send("GET", "/a") { headers["If-None-Match"] = etag },
+            404 to send("GET", "/none"), 405 to send("GET", "/"), 501 to send("CHECKOUT", "/"),
+        )
+        for ((status, response) in answers) {
+            assertEquals(status, response.status.value)
+            val date = ZonedDateTime.parse(response.headers["Date"]!!, DateTimeFormatter.RFC_1123_DATE_TIME)
+            assertTrue(Duration.between(date, ZonedDateTime.now()).abs() < Duration.ofMinutes(1), "$status: $date")
+        }
+    }
+
+    @Test
+    fun `the application may set the date itself`() = withTestDirectory { directory ->
+        testApplication {
+            install(createApplicationPlugin("Dates") { onCall { it.response.header("Date", "set already") } })
+            routing { webDav(testStore(directory)) }
+            assertEquals(listOf("set already"), client.get("/").headers.getAll("Date"))
+        }
+    }
+
+    @Test
+    fun `OPTIONS tells Microsoft's clients to use WebDAV`() = webDavTest {
+        for (path in listOf("/", "/missing")) assertEquals("DAV", send("OPTIONS", path).headers["MS-Author-Via"], path)
     }
 
     @Test

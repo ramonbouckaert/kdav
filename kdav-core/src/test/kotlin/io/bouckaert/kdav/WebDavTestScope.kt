@@ -299,20 +299,25 @@ fun webDavTest(
     /** What to serve, given the empty directory. */
     root: (Path) -> Path = { it },
     test: suspend WebDavTestScope.() -> Unit,
-) {
+) = withTestDirectory { directory ->
+    testApplication {
+        val store = wrap(testStore(directory, root(directory)))
+        routing {
+            if (authentication == null) {
+                webDav(store, mount, isSecure, users, user)
+            } else {
+                webDav(store, authentication, mount)
+            }
+        }
+        WebDavTestScope(createClient { followRedirects = false; expectSuccess = false }, directory).test()
+    }
+}
+
+/** Runs a [test] with an empty directory on ZFS, and cleans up after it. */
+fun withTestDirectory(test: (Path) -> Unit) {
     val directory = createTestDirectory()
     try {
-        testApplication {
-            val store = wrap(testStore(directory, root(directory)))
-            routing {
-                if (authentication == null) {
-                    webDav(store, mount, isSecure, users, user)
-                } else {
-                    webDav(store, authentication, mount)
-                }
-            }
-            WebDavTestScope(createClient { followRedirects = false; expectSuccess = false }, directory).test()
-        }
+        test(directory)
     } finally {
         val directories = directory.toFile().walkTopDown().onEnter { it.setReadable(true) && it.setExecutable(true) }
         directories.filter { it.isDirectory }.forEach { it.setWritable(true) }

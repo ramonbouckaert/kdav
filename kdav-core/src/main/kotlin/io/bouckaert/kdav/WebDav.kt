@@ -2,11 +2,15 @@ package io.bouckaert.kdav
 
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
+import io.ktor.http.HttpHeaders
+import io.ktor.http.toHttpDate
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.log
+import io.ktor.server.response.header
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.application
 import io.ktor.server.routing.route
+import io.ktor.util.date.GMTDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.hours
@@ -57,6 +61,10 @@ private fun Route.serve(
     }
     route("${path.trimEnd('/')}/{$RESOURCE_PARAMETER...}") {
         handle {
+            // Every answer needs this (RFC 9110 section 6.6.1). Ktor's DefaultHeaders plugin may have added it already.
+            if (call.response.headers[HttpHeaders.Date] == null) {
+                call.response.header(HttpHeaders.Date, GMTDate().toHttpDate())
+            }
             identify(call) { user ->
                 WebDavHandler(if (user == null) store else store.actingAs(user), user, isSecure, known).handle(call)
             }

@@ -31,13 +31,17 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondOutputStream
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.discard
+import io.ktor.utils.io.jvm.javaio.toOutputStream
 import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.io.readByteArray
 import org.w3c.dom.Element
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.channels.WritableByteChannel
 import java.time.Duration
 import javax.xml.namespace.QName
@@ -255,6 +259,7 @@ internal class WebDavHandler(
         )
         call.response.header(HttpHeaders.DAV, classes.joinToString())
         if (resource != null) call.response.header("DASL", GRAMMARS)
+        call.response.header("MS-Author-Via", "DAV") // tells Microsoft's clients to use WebDAV (MS-WDVSE section 2.2.2)
         call.allow(resource)
         call.respond(HttpStatusCode.OK)
     }
@@ -325,9 +330,13 @@ internal class WebDavHandler(
         val version = VersionPath.parse(target.path)
         val content = store.open(version?.file ?: target.path, version?.id)
         content.stream.use {
-            call.validators(content.resource)
+            val range = call.range(content.resource)
+            val isResumed = range != null && HttpHeaders.IfRange in call.request.headers
+            call.validators(content.resource, isResumed)
             call.checkPreconditions(content.resource, isRead = true)
-            call.respondContent(HttpStatusCode.OK, target, content)
+            call.response.header(HttpHeaders.AcceptRanges, "bytes")
+            if (range == null) call.respondContent(HttpStatusCode.OK, target, content)
+            else call.respondPart(range, target, content, isResumed)
         }
     }
 
@@ -1121,9 +1130,10 @@ private suspend fun ApplicationCall.receiveUpload(sink: WritableByteChannel) {
     if (expected != null && received != expected) throw DavException(HttpStatusCode.BadRequest)
 }
 
-private fun ApplicationCall.validators(resource: Resource) {
+/** With [isResumed], the client has the rest of the file and its headers, and needs only the entity tag. */
+private fun ApplicationCall.validators(resource: Resource, isResumed: Boolean = false) {
     resource.etag?.let { response.header(HttpHeaders.ETag, it) }
-    response.header(HttpHeaders.LastModified, resource.lastModified)
+    if (!isResumed) response.header(HttpHeaders.LastModified, resource.lastModified)
 }
 
 /** Sends [content], or for a HEAD request only what describes it. */
@@ -1135,6 +1145,57 @@ private suspend fun ApplicationCall.respondContent(status: HttpStatusCode, targe
         respondHead(status, type, resource.length)
     } else {
         respondOutputStream(type, status, resource.length) { content.stream.copyTo(this) }
+    }
+}
+
+/** The part of the file that a GET asks for. Null for all of it. */
+private fun ApplicationCall.range(resource: Resource): LongRange? {
+    if (request.httpMethod != HttpMethod.Get) return null
+    val header = request.headers.getAll(HttpHeaders.Range)?.singleOrNull() ?: return null
+    // This can also be a date. But a file can change twice in one second, so that would not be reliable enough
+    // (RFC 9110 section 13.1.5).
+    val validator = request.headers[HttpHeaders.IfRange]
+    if (validator != null && (validator != resource.etag || validator.startsWith("W/"))) return null
+    return parseRange(header, resource.length)
+}
+
+/** Sends only this [range] of the [content], or 416 if that is empty (RFC 9110 sections 15.3.7 and 15.5.17). */
+private suspend fun ApplicationCall.respondPart(
+    range: LongRange,
+    target: Target,
+    content: Content,
+    isResumed: Boolean,
+) {
+    val resource = content.resource
+    if (range.isEmpty()) {
+        response.header(HttpHeaders.ContentRange, "bytes */${resource.length}")
+        return respond(HttpStatusCode.RequestedRangeNotSatisfiable)
+    }
+    response.header(HttpHeaders.ContentRange, "bytes ${range.first}-${range.last}/${resource.length}")
+    val length = range.last - range.first + 1
+    if (!isResumed) resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
+    val type = if (isResumed) null else resource.contentTypeAt(target.path)
+    // Not respondOutputStream, which makes up a type if there is none.
+    respond(object : OutgoingContent.WriteChannelContent() {
+        override val status = HttpStatusCode.PartialContent
+        override val contentLength = length
+        override val contentType = type
+        override suspend fun writeTo(channel: ByteWriteChannel) = withContext(Dispatchers.IO) {
+            content.stream.skipNBytes(range.first)
+            channel.toOutputStream().use { content.stream.copyTo(it, length) }
+        }
+    })
+}
+
+/** Copies this many bytes, or all there are if a program other than kdav has made the file shorter. */
+private fun InputStream.copyTo(output: OutputStream, length: Long) {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var left = length
+    while (left > 0) {
+        val count = read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+        if (count < 0) return
+        output.write(buffer, 0, count)
+        left -= count
     }
 }
 
