@@ -17,6 +17,7 @@ import io.bouckaert.kdav.storage.engine.part.LockTransfer
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
 import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
+import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 
 /** Gives files several paths with hard links. */
@@ -70,10 +71,7 @@ internal class FileBindingStore(
 
     override suspend fun unbind(path: ResourcePath, lockTokens: Set<String>): Unit = session.io {
         if (path.isRoot) throw StoreException(Reason.Forbidden)
-        val entry = files.existing(path)
-        val parent = files.existing(entry.path.parent)
-        coordinator.change(listOf(entry, parent)) {
-            val current = files.existing(entry.path)
+        coordinator.changeAffected({ findMember(path) }) { (current, parent) ->
             locks.requireToken(parent, lockTokens)
             locks.requirePathToken(current, path, lockTokens)
             removal.requirePossible(current.path, parent, lockTokens)
@@ -82,22 +80,30 @@ internal class FileBindingStore(
         }
     }
 
+    private fun findMember(path: ResourcePath): Member {
+        val entry = files.existing(path)
+        return Member(entry, files.existing(entry.path.parent))
+    }
+
     override suspend fun delete(
         path: ResourcePath,
         lockTokens: Set<String>,
         check: (Resource?) -> Unit,
     ): List<ResourceFailure> = session.io {
         if (path.isRoot) throw StoreException(Reason.Forbidden)
-        val entry = files.existing(path)
-        val failures = Failures(files, fileSystem)
-        coordinator.change(entry) {
-            val current = files.existing(entry.path)
+        coordinator.change(path) { current ->
             check(describer.describe(current))
-            val parent = files.existing(entry.path.parent)
+            val parent = files.existing(current.path.parent)
             locks.requirePathToken(current, path, lockTokens)
             locks.requireToken(parent, lockTokens)
+            val failures = Failures(files, fileSystem)
             removal.delete(current.path, parent.device, lockTokens, failures)
+            failures.all.map { it.requestedAs(path, files.pathOf(current)) }
         }
-        failures.all.map { it.requestedAs(path, files.pathOf(entry)) }
+    }
+
+    /** Something in a collection, which is its [parent]. */
+    private data class Member(val entry: Entry, val parent: Entry) : Coordinator.Affected {
+        override val entries: List<Entry> get() = listOf(entry, parent)
     }
 }

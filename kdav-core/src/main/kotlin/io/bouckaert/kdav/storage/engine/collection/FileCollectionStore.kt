@@ -68,9 +68,8 @@ internal class FileCollectionStore(
         lockTokens: Set<String>,
         orderingType: (Resource) -> String?,
     ): List<ResourceFailure> = session.io {
-        val entry = files.existing(path)
-        if (!entry.isDirectory) throw StoreException(Reason.ParentNotFound)
-        coordinator.changeFound(entry) { current ->
+        coordinator.change(path) { current ->
+            if (!current.isDirectory) throw StoreException(Reason.ParentNotFound)
             val type = orderingType(describer.describe(current))
             locks.requireToken(current, lockTokens)
             reorder(current, path, type, placements)

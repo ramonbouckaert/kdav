@@ -35,11 +35,9 @@ internal class FileResourceReader(
     }
 
     override suspend fun open(path: ResourcePath): Content = session.io {
-        val entry = files.existing(path)
-        if (entry.isDirectory) throw StoreException(Reason.IsCollection)
         // Held so that an overwrite cannot fall between reading the metadata and opening the file.
-        coordinator.hold(entry) {
-            val current = files.existing(entry.path)
+        coordinator.hold(path) { current ->
+            if (current.isDirectory) throw StoreException(Reason.IsCollection)
             Content(describer.describe(current), Channels.newInputStream(contents.openToRead(current.path)))
         }
     }

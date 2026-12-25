@@ -21,11 +21,7 @@ internal class Coordinator(private val files: ResourceFiles, private val mutexes
 
     /** Runs a change to the resource at [path], given its state while others are held off. */
     inline fun <T> change(path: ResourcePath, block: (current: Entry) -> T): T =
-        changeFound(files.existing(path), block)
-
-    /** Runs a change to what was [found] earlier, given its present state. Fails if it has been replaced since. */
-    inline fun <T> changeFound(found: Entry, block: (current: Entry) -> T): T =
-        change(found) { block(files.present(found)) }
+        mutexes.changes.read { hold(path, block) }
 
     /** Runs a change to everything that [look] finds. If that has changed by the time it is held, this looks again. */
     inline fun <A : Affected, T> changeAffected(look: () -> A, block: (A) -> T): T {
@@ -46,6 +42,20 @@ internal class Coordinator(private val files: ResourceFiles, private val mutexes
 
     /** Runs [block] with changes to [entry] held off. It must not change anything. */
     inline fun <T> hold(entry: Entry, block: () -> T): T = hold(listOf(entry), block)
+
+    /**
+     * The same for the resource at [path], given its state. If something else has taken its place by the time it is
+     * held, this looks again.
+     */
+    inline fun <T> hold(path: ResourcePath, block: (current: Entry) -> T): T {
+        while (true) {
+            val found = files.existing(path)
+            hold(found) {
+                val current = files.existing(found.path)
+                if (current.isSameFile(found)) return block(current)
+            }
+        }
+    }
 
     inline fun <T> hold(entries: List<Entry>, block: () -> T): T {
         val held = mutexes.of(entries)
