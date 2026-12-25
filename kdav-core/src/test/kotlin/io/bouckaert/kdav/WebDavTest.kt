@@ -23,6 +23,7 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import org.w3c.dom.Element
 import java.nio.ByteBuffer
 import java.nio.channels.WritableByteChannel
@@ -31,6 +32,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.xml.namespace.QName
 import kotlin.io.path.createDirectory
@@ -43,6 +45,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
 
 /** kdav's own choices, and plain HTTP behaviour. RFC conformance is tested in `standards`. */
 class WebDavTest {
@@ -82,6 +86,22 @@ class WebDavTest {
             assertEquals(status, response.status.value)
             val date = ZonedDateTime.parse(response.headers["Date"]!!, DateTimeFormatter.RFC_1123_DATE_TIME)
             assertTrue(Duration.between(date, ZonedDateTime.now()).abs() < Duration.ofMinutes(1), "$status: $date")
+        }
+    }
+
+    @Test
+    fun `the date is that of the answer, not of the request`() {
+        val delay = 1.seconds
+        val wrap = { store: ResourceStore ->
+            object : ResourceStore by store {
+                override suspend fun find(path: ResourcePath) = store.find(path).also { delay(delay) }
+            }
+        }
+        webDavTest(wrap = wrap) {
+            val start = ZonedDateTime.now()
+            val answer = send("PROPFIND", "/")
+            val date = ZonedDateTime.parse(answer.headers["Date"]!!, DateTimeFormatter.RFC_1123_DATE_TIME)
+            assertTrue(!date.isBefore(start.truncatedTo(ChronoUnit.SECONDS).plus(delay.toJavaDuration())), "$date")
         }
     }
 

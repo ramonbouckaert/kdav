@@ -1,8 +1,6 @@
 package io.bouckaert.kdav.server
 
 import io.bouckaert.kdav.PasswordHash
-import java.net.ConnectException
-import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -29,16 +27,15 @@ internal class LinuxServer(vararg users: String) : AutoCloseable {
     val directory: Path = Files.createTempDirectory(testRoot, "linux-")
     private val work = Files.createTempDirectory("kdav-")
     private val log = work.resolve("log")
-    private val port = ServerSocket(0).use { it.localPort }
-    val url = "http://127.0.0.1:$port/"
     private val client = HttpClient.newHttpClient()
     private val process: Process
+    val url: String
 
     init {
         Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwxrwxrwx"))
         val config = work.resolve("config.json")
         config.writeText(
-            """{ "root": "$directory", "port": $port, "behindHttpsProxy": true, "users": [${users.joinToString()}] }""",
+            """{ "root": "$directory", "port": 0, "behindHttpsProxy": true, "users": [${users.joinToString()}] }""",
         )
         Files.setPosixFilePermissions(config, PosixFilePermissions.fromString("rw-------"))
         process = asRoot(
@@ -47,7 +44,7 @@ internal class LinuxServer(vararg users: String) : AutoCloseable {
             "-cp", System.getProperty("java.class.path"),
             "io.bouckaert.kdav.server.MainKt", config.toString(),
         ).redirectErrorStream(true).redirectOutput(log.toFile()).start()
-        try {
+        url = try {
             awaitStart()
         } catch (e: IllegalStateException) {
             close()
@@ -65,19 +62,19 @@ internal class LinuxServer(vararg users: String) : AutoCloseable {
         check(process.waitFor() == 0) { "chmod $permissions $path failed" }
     }
 
-    private fun awaitStart() {
+    /**
+     * Returns the server's URL. The server picks a free port and logs it, because one that was picked here could be
+     * taken by another test before the server uses it.
+     */
+    private fun awaitStart(): String {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         while (true) {
-            try {
-                client.send(HttpRequest.newBuilder(URI(url)).build(), BodyHandlers.discarding())
-                return
-            } catch (e: ConnectException) {
-                check(process.isAlive && System.nanoTime() < deadline) {
-                    "The server did not start. This test needs user namespaces, and a range of users for the " +
-                        "current one in /etc/subuid and /etc/subgid:\n${log.readText()}"
-                }
-                Thread.sleep(50)
+            address.find(log.readText())?.let { return "${it.value}/" }
+            check(process.isAlive && System.nanoTime() < deadline) {
+                "The server did not start. This test needs user namespaces, and a range of users for the " +
+                    "current one in /etc/subuid and /etc/subgid:\n${log.readText()}"
             }
+            Thread.sleep(50)
         }
     }
 
@@ -106,6 +103,8 @@ internal class LinuxServer(vararg users: String) : AutoCloseable {
     }
 
     companion object {
+        private val address = Regex("""http://127\.0\.0\.1:\d+\b(?=\s)""")
+
         /** An entry for `users` in `config.json`. */
         fun user(name: String, password: String, linuxUser: String, more: String = ""): String {
             val hash = PasswordHash.of(name, password)

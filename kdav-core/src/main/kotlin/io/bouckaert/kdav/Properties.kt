@@ -139,7 +139,10 @@ internal fun Resource.contentTypeAt(path: ResourcePath): ContentType =
 
 internal val Resource.contentLanguage: String? get() = properties[CONTENT_LANGUAGE]?.textContent?.trim()
 
-internal val Resource.lastModified: String get() = GMTDate(modified.toEpochMilli()).toHttpDate()
+/** Never in the future, whatever the file says (RFC 9110 section 8.8.2.1). */
+private val Resource.pastModified: Instant get() = minOf(modified, Instant.now())
+
+internal val Resource.lastModified: String get() = GMTDate(pastModified.toEpochMilli()).toHttpDate()
 
 /** Whether GET can have anything to send. */
 private val Resource.hasContent: Boolean get() = !isCollection && redirect == null
@@ -163,7 +166,7 @@ private class TextProperty(
 private val textProperties: Map<QName, TextProperty> = mapOf(
     dav("creationdate") to TextProperty("dateTime") { it.resource.created.toSeconds() },
     dav("getlastmodified") to
-        TextProperty("dateTime", typedText = { it.resource.modified.toSeconds() }) { it.resource.lastModified },
+        TextProperty("dateTime", typedText = { it.resource.pastModified.toSeconds() }) { it.resource.lastModified },
     dav("getetag") to TextProperty("string") { it.resource.etag },
     dav("getcontentlength") to
         TextProperty("nonNegativeInteger") { if (it.resource.hasContent) it.resource.length.toString() else null },
