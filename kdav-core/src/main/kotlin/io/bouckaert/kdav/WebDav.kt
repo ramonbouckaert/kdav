@@ -1,9 +1,15 @@
 package io.bouckaert.kdav
 
 import io.bouckaert.kdav.storage.ResourceStore
+import io.bouckaert.kdav.storage.StoreException
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.log
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.application
 import io.ktor.server.routing.route
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.hours
 
 /**
  * Serves [store] as a WebDAV tree at [path] and everything beneath it. If the application has its own way to
@@ -39,6 +45,16 @@ private fun Route.serve(
     identify: suspend (ApplicationCall, handle: suspend (User?) -> Unit) -> Unit,
 ) {
     val known = users.map { it.linuxUser }.distinctBy { it.id }
+    application.launch {
+        while (true) {
+            try {
+                store.removeExpired()
+            } catch (e: StoreException) {
+                application.log.warn("Could not remove what is kept for sync tokens", e)
+            }
+            delay(1.hours)
+        }
+    }
     route("${path.trimEnd('/')}/{$RESOURCE_PARAMETER...}") {
         handle {
             identify(call) { user ->

@@ -1,6 +1,7 @@
 package io.bouckaert.kdav
 
 import io.bouckaert.kdav.storage.Resource
+import io.bouckaert.kdav.storage.SYNC_TOKEN_PREFIX
 import io.ktor.http.HttpStatusCode
 import io.ktor.util.AttributeKey
 
@@ -26,22 +27,24 @@ internal class IfHeader(private val lists: List<StateList>) {
         class Other(val resource: Resource?) : Subject
     }
 
-    /** Has either a [lockToken] or an [entityTag]. */
-    class Condition(private val isNegated: Boolean, val lockToken: String?, private val entityTag: String?) {
+    /** Has either a [stateToken] or an [entityTag]. */
+    class Condition(private val isNegated: Boolean, val stateToken: String?, private val entityTag: String?) {
         fun matches(resource: Resource?): Boolean {
-            val hasState = if (lockToken != null) {
-                resource?.locks.orEmpty().any { it.token == lockToken }
-            } else {
-                resource?.etag == entityTag
+            val hasState = when {
+                stateToken == null -> resource?.etag == entityTag
+                isSyncToken(stateToken) -> resource?.sync?.isCurrent(stateToken) == true // RFC 6578 section 5
+                else -> resource?.locks.orEmpty().any { it.token == stateToken }
             }
             return hasState != isNegated
         }
     }
 
-    /** Every lock token in the header counts as submitted, whether or not its condition is true. */
-    val lockTokens: Set<String> = lists.flatMap { it.conditions }.mapNotNull { it.lockToken }.toSet()
+    private val stateTokens = lists.flatMap { it.conditions }.mapNotNull { it.stateToken }.toSet()
 
-    /** Evaluates the header, given the current state of the resource at the request's URL. */
+    /** Every lock token in the header counts as submitted, whether or not its condition is true. */
+    val lockTokens: Set<String> = stateTokens.filterNot { isSyncToken(it) }.toSet()
+
+    /** Evaluates the header, given the current state of the resource at the request's URL. This can use the disk. */
     fun matches(requested: Resource?): Boolean = lists.any { list ->
         when (val subject = list.subject) {
             Subject.RequestUri -> list.matches(requested)
@@ -51,6 +54,8 @@ internal class IfHeader(private val lists: List<StateList>) {
 
     companion object {
         val KEY = AttributeKey<IfHeader>("kdav.If")
+
+        private fun isSyncToken(token: String) = token.startsWith(SYNC_TOKEN_PREFIX)
 
         /** [subject] looks up a resource tag, which is a Simple-ref. */
         inline fun parse(value: String, subject: (String) -> Subject): IfHeader {

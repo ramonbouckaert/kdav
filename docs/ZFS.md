@@ -4,8 +4,8 @@ kdav assumes it serves a directory on a ZFS dataset and keeps state in ZFS itsel
 database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.md).
 
 Implemented so far: collections and files, content type, dead properties, locks, replacing file
-contents, copying and moving, bindings, redirect references, ordered collections, quota, Linux users, and access
-control.
+contents, copying and moving, bindings, redirect references, ordered collections, quota, Linux users, access control,
+and sync.
 
 ## Mapping
 
@@ -20,7 +20,7 @@ control.
 | Bindings (RFC 5842) | Hard links | Files only: directories cannot be hard linked, so collections refuse with `DAV:binding-allowed` |
 | Access control (RFC 3744) | POSIX ACLs, `acltype=posix` | Reported with deny ACEs, as in RFC 3744 §6. [Details](#access-control) |
 | Versions (RFC 3253) | `.zfs/snapshot/<name>/<path>` | Consecutive snapshots with the file unchanged count as one version |
-| Sync token (RFC 6578) | A snapshot, compared with `zfs diff` | Own name prefix, so sync snapshots are not listed as file versions |
+| Sync token (RFC 6578) | A snapshot, `<dataset>@kdav-sync-<time>` | Own name prefix, so sync snapshots are not listed as file versions. [Details](#sync) |
 | Quota (RFC 4331) | `quota`, `refquota` and project quotas, read through `statvfs` | No privileges needed. [Details](#quota) |
 | MOVE | `rename(2)` | Keeps the inode, so properties, creation date and ACLs move too |
 | COPY | Block cloning through `copy_file_range(2)` | Needs the `block_cloning` pool feature, otherwise a normal copy |
@@ -216,6 +216,28 @@ it, so that it goes all at once.
 
 The last two come from `name_to_handle_at`, which is how NFS servers identify files. A UUID stored in an extended
 attribute would not do, because `cp -a` copies it.
+
+### Sync
+
+A sync token names a snapshot and the collection's inode number in it. To say what has changed, kdav compares the
+collection in that snapshot with the collection in a new one, member by member.
+
+- A new snapshot is made only when a client asks, and only if something in the collection is different from the latest
+  one. They are destroyed after 7 days, which kdav checks every hour. Destroying one sooner does no harm: clients that
+  have a token for it start from the beginning.
+- Until then, the space of deleted and overwritten files is not free. Snapshots do not count towards `refquota`, but
+  do towards `quota`.
+- kdav runs the `zfs` command as its own Linux user, who needs the permissions `snapshot`, `destroy` and `mount`. No
+  command says whether somebody has them, so kdav makes a snapshot and destroys it when it first needs to know.
+- The comparison uses the user's own file permissions, in the snapshots too.
+- A file counts as changed if its entity tag or anything that clients can set is different, or if the user can now read
+  it, or no longer can. Locks do not count, nor do other changes of permissions.
+- If a client asked for only so many changes, its token also has the previous snapshot and the last path it was told
+  about. It gets the rest of the same changes first, however much has changed since.
+
+`zfs diff` does the same comparison, and is faster if little has changed in a very large collection. But it reports a
+file with several hard links under only one of its paths, while RFC 6578 §3.2 wants them all, and it takes about 10 ms
+for each changed file. kdav looks at everything in the collection, which takes about half a second for 50,000 files.
 
 ### Quota
 

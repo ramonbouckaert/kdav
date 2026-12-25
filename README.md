@@ -5,9 +5,9 @@ A WebDAV server for the JVM, written in Kotlin and backed by ZFS.
 - `kdav-core`: the protocol, embeddable in any Ktor application with `routing { webDav(store) }`
 - `kdav-server`: a runnable server, configured with a [`config.json`](#configuration) file
 
-An application that embeds `kdav-core` should run with `--enable-native-access=ALL-UNNAMED`. Without it,
-Java prints a warning, and may in future refuse. kdav would then be unable to act as other Linux users, to
-report `DAV:resource-id` or to support access control, and would recognise a full disk or an exceeded quota only if the system's messages are
+An application that embeds `kdav-core` should run with `--enable-native-access=ALL-UNNAMED`. Without it, Java prints a
+warning, and may in future refuse. kdav would then be unable to act as other Linux users, to report `DAV:resource-id`
+or to support access control, and would recognise a full disk or an exceeded quota only if the system's messages are
 in English.
 
 It needs Java 27. The tests also need two small ZFS datasets and the litmus WebDAV test suite (see
@@ -88,6 +88,20 @@ ExecStart=/opt/kdav-server/bin/kdav-server /etc/kdav/config.json
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_DAC_READ_SEARCH
 NoNewPrivileges=true
 ```
+
+### Telling clients what has changed
+
+Some clients can ask for only what has changed since the last time (RFC 6578). kdav uses ZFS snapshots for that, and
+offers it if the Linux user that runs kdav may make and destroy them. Root needs this permission too, if the service
+takes its powers away as above:
+
+```
+sudo zfs allow <user> snapshot,destroy,mount <dataset>
+```
+
+The snapshots are called `kdav-sync-` and the time. kdav makes one only when a client asks and something has changed,
+and destroys it after 7 days. Until then, deleting files does not free their space. If you need it sooner, you can
+destroy these snapshots yourself; clients then look at everything again.
 
 - [PLAN.md](PLAN.md): decisions, deviations from the RFCs, test strategy and order of work
 - [docs/STANDARDS.md](docs/STANDARDS.md): progress against each RFC

@@ -70,6 +70,20 @@ class LinuxUsersTest {
     }
 
     @Test
+    fun `reports of changes are not offered if the server may not make snapshots`() {
+        // ZFS allows none in the user namespace that these tests run the server in.
+        val body = "<propfind xmlns='DAV:'><prop><supported-report-set/><sync-token/></prop></propfind>"
+        val found = send("alice", "PROPFIND", "/", "Depth" to "0", body = body).body()
+        assertContains(found, "expand-property")
+        assertFalse("sync-collection" in found)
+        assertContains(found.substringAfter("200 OK"), "sync-token")
+        val report = "<sync-collection xmlns='DAV:'><sync-token/><sync-level>1</sync-level><prop/></sync-collection>"
+        val response = send("alice", "REPORT", "/", body = report)
+        assertEquals(403, response.statusCode())
+        assertContains(response.body(), "supported-report")
+    }
+
+    @Test
     fun `a user cannot read what their Linux user cannot`() {
         directory("private", "rwx------").resolve("a").writeText("secret")
         val file = server.directory.resolve("file").apply { writeText("secret") }

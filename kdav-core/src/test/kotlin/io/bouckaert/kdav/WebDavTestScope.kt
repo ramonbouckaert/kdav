@@ -1,6 +1,7 @@
 package io.bouckaert.kdav
 
 import io.bouckaert.kdav.storage.ResourceStore
+import io.bouckaert.kdav.storage.zfs.Snapshots
 import io.bouckaert.kdav.storage.zfs.ZfsStore
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder
@@ -14,13 +15,18 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.Dispatchers
 import org.w3c.dom.Element
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.InstantSource
 import javax.xml.namespace.QName
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /** A server over an empty directory on the ZFS test dataset. */
 class WebDavTestScope(val client: HttpClient, val directory: Path) {
@@ -290,12 +296,14 @@ fun webDavTest(
     user: (ApplicationCall) -> User? = { null },
     authentication: Authentication? = null,
     isSecure: Boolean = false,
+    /** What to serve, given the empty directory. */
+    root: (Path) -> Path = { it },
     test: suspend WebDavTestScope.() -> Unit,
 ) {
     val directory = createTestDirectory()
     try {
         testApplication {
-            val store = wrap(ZfsStore(directory))
+            val store = wrap(testStore(directory, root(directory)))
             routing {
                 if (authentication == null) {
                     webDav(store, mount, isSecure, users, user)
@@ -306,7 +314,38 @@ fun webDavTest(
             WebDavTestScope(createClient { followRedirects = false; expectSuccess = false }, directory).test()
         }
     } finally {
-        directory.toFile().walkBottomUp().filter { it.isDirectory }.forEach { it.setWritable(true) }
+        val directories = directory.toFile().walkTopDown().onEnter { it.setReadable(true) && it.setExecutable(true) }
+        directories.filter { it.isDirectory }.forEach { it.setWritable(true) }
         directory.toFile().deleteRecursively()
+        destroySnapshots(directory)
     }
+}
+
+/** A store whose snapshots are its own, so that tests that run at the same time do not destroy each other's. */
+fun testStore(directory: Path, root: Path = directory): ZfsStore =
+    ZfsStore(root, Dispatchers.IO, InstantSource.system(), Snapshots(snapshotPrefix(directory)))
+
+fun snapshotPrefix(directory: Path): String = "kdav-${directory.fileName}-"
+
+/** The names of the snapshots of [dataset] that the [testStore] for [directory] has made, from old to new. */
+fun snapshotsFor(directory: Path, dataset: Path = testRoot): List<String> =
+    dataset.resolve(".zfs/snapshot").listDirectoryEntries("${snapshotPrefix(directory)}*").map { it.name }.sorted()
+
+fun destroySnapshots(directory: Path) {
+    for (dataset in listOf(testRoot, testRoot.resolve("quota"))) {
+        val names = snapshotsFor(directory, dataset)
+        if (names.isNotEmpty()) zfs("destroy", "${Files.getFileStore(dataset).name()}@${names.joinToString(",")}")
+    }
+}
+
+fun zfs(vararg arguments: String) {
+    var output = ""
+    repeat(10) {
+        val process = ProcessBuilder("zfs", *arguments).redirectErrorStream(true).start()
+        output = process.inputReader().use { it.readText() }
+        if (process.waitFor() == 0) return
+        if ("dataset is busy" !in output) fail(output)
+        Thread.sleep(50) // sometimes it is, but not for long
+    }
+    fail(output)
 }

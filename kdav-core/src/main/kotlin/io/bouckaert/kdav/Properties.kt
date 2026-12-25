@@ -91,6 +91,7 @@ private val SUPPORTED_LIVE_PROPERTIES = dav("supported-live-property-set")
 private val SUPPORTED_METHODS = dav("supported-method-set")
 private val SUPPORTED_REPORTS = dav("supported-report-set")
 private val SUPPORTED_PRIVILEGES = dav("supported-privilege-set")
+internal val SYNC_TOKEN = dav("sync-token")
 private val CURRENT_PRIVILEGES = dav("current-user-privilege-set")
 private val ACL = dav("acl")
 private val ACL_RESTRICTIONS = dav("acl-restrictions")
@@ -145,12 +146,13 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     ACL_RESTRICTIONS to { { element(dav("no-invert")) } },
     INHERITED_ACLS to { {} },
     PRINCIPAL_COLLECTIONS to { { principalCollections(it.target) } },
+    SYNC_TOKEN to { it.resource.sync?.let { sync -> { text(sync.token) } } },
 )
 
 /**
  * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1, RFC 5842 section 3, RFC 4437 section 13, RFC
- * 3648 section 4.1, RFC 3253 section 3.11 and RFC 3744 section 5 ask. RFC 5397 does not say, but its property tells a
- * client nothing that depends on the resource.
+ * 3648 section 4.1, RFC 3253 section 3.11, RFC 3744 section 5 and RFC 6578 section 4 ask. RFC 5397 does not say, but
+ * its property tells a client nothing that depends on the resource.
  */
 private val propertiesNotInAll = setOf(
     dav("quota-available-bytes"),
@@ -172,6 +174,7 @@ private val propertiesNotInAll = setOf(
     ACL_RESTRICTIONS,
     INHERITED_ACLS,
     PRINCIPAL_COLLECTIONS,
+    SYNC_TOKEN,
 )
 
 /** Properties that clients cannot change. */

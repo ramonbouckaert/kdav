@@ -1,6 +1,10 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.storage.Change
 import io.bouckaert.kdav.storage.Grantee
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.SyncResult
 import io.ktor.http.HttpStatusCode
 import org.w3c.dom.DOMException
 import org.w3c.dom.Element
@@ -8,16 +12,33 @@ import java.util.IdentityHashMap
 import javax.xml.XMLConstants.XMLNS_ATTRIBUTE_NS_URI
 import javax.xml.namespace.QName
 
+private const val WITHIN_LIMITS = "number-of-matches-within-limits"
 private val EXPAND_PROPERTY = dav("expand-property")
 private val ACL_PRINCIPALS = dav("acl-principal-prop-set")
 private val PRINCIPAL_MATCH = dav("principal-match")
 private val PRINCIPAL_SEARCH = dav("principal-property-search")
 private val SEARCHABLE_PROPERTIES = dav("principal-search-property-set")
+private val SYNC_COLLECTION = dav("sync-collection")
+
+private val allReports = listOf(
+    EXPAND_PROPERTY,
+    ACL_PRINCIPALS,
+    PRINCIPAL_MATCH,
+    PRINCIPAL_SEARCH,
+    SEARCHABLE_PROPERTIES,
+    SYNC_COLLECTION,
+)
 
 /** The reports that work on this. */
-internal val Described.reports: List<QName>
-    get() = listOf(EXPAND_PROPERTY, ACL_PRINCIPALS, PRINCIPAL_SEARCH, SEARCHABLE_PROPERTIES) +
-        if (isCollection) listOf(PRINCIPAL_MATCH) else emptyList()
+internal val Described.reports: List<QName> get() = allReports.filter { supports(it) }
+
+private fun Described.supports(report: QName) = when (report) {
+    PRINCIPAL_MATCH -> isCollection
+    SYNC_COLLECTION -> canSync
+    else -> report in allReports
+}
+
+private val Described.canSync: Boolean get() = (this as? LocatedResource)?.resource?.sync != null
 
 /** What a REPORT asks for. Where [properties] is null, it asks only which resources there are. */
 internal sealed interface Report {
@@ -35,6 +56,9 @@ internal sealed interface Report {
 
     /** RFC 3744 section 9.5. */
     data object SearchableProperties : Report
+
+    /** RFC 6578 section 3. Without a [token], it asks for everything. */
+    class Sync(val token: String?, val recurse: Boolean, val limit: Int, val properties: Set<QName>) : Report
 }
 
 /** A property to report. If it has [properties], those of whatever its URLs lead to replace the URLs. */
@@ -43,7 +67,7 @@ internal class ExpandedProperty(val name: QName, val properties: List<ExpandedPr
 /** The report on [resource] that is in the [body] of a request. */
 internal fun parseReport(body: ByteArray, resource: Described): Report {
     val root = parseXml(body)
-    if (root.qName !in resource.reports) throw DavException(HttpStatusCode.Forbidden, "supported-report")
+    if (!resource.supports(root.qName)) throw DavException(HttpStatusCode.Forbidden, "supported-report")
     val properties = root.child(dav("prop"))?.propertyNames()
     return when (root.qName) {
         EXPAND_PROPERTY -> Report.Expansion(root.expandedProperties())
@@ -58,8 +82,28 @@ internal fun parseReport(body: ByteArray, resource: Described): Report {
             isEverywhere = root.child(dav("apply-to-principal-collection-set")) != null,
             properties,
         )
+        SYNC_COLLECTION -> root.sync()
         else -> Report.SearchableProperties
     }
+}
+
+private fun Element.sync(): Report.Sync {
+    fun only(name: QName) = childElements.singleOrNull { it.qName == name } ?: badRequest()
+    val recurse = when (only(dav("sync-level")).textContent.trim()) {
+        "1" -> false
+        "infinite" -> true
+        else -> badRequest()
+    }
+    val limit = child(dav("limit"))?.run { (child(dav("nresults")) ?: badRequest()).textContent.trim() }
+    if (limit != null && (limit.isEmpty() || limit.any { it !in '0'..'9' })) badRequest()
+    // No token could stand for the state after no progress at all, so that would never end.
+    if (limit != null && limit.all { it == '0' }) throw DavException(HttpStatusCode.InsufficientStorage, WITHIN_LIMITS)
+    return Report.Sync(
+        only(SYNC_TOKEN).textContent.trim().ifEmpty { null },
+        recurse,
+        limit = limit?.toIntOrNull() ?: Int.MAX_VALUE,
+        only(dav("prop")).propertyNames(),
+    )
 }
 
 private fun badRequest(): Nothing = throw DavException(HttpStatusCode.BadRequest)
@@ -166,6 +210,57 @@ internal class ReportWriter(
             val name = principals.name(principal)
             if (texts.all { name.contains(it, ignoreCase = true) }) principal(principal, report.properties)
         }
+    }
+
+    /** The [result] for [collection], with properties as they are now, which can be newer. */
+    suspend fun sync(collection: Described, report: Report.Sync, result: SyncResult) {
+        var removed: ResourcePath? = null
+        for (change in result.changes) {
+            // Clients know that nothing is left in there.
+            if (removed != null && change.path.isWithin(removed)) continue
+            val resource = if (change.kind == Change.Kind.Removed) null else findIfReachable(change.path)
+            when {
+                resource == null -> {
+                    removed = change.path
+                    // Something could have been deleted just now, but the first report must not say so.
+                    if (report.token != null) {
+                        val href = collection.target.href(change.path, change.isCollection)
+                        out.response(href) { status(HttpStatusCode.NotFound) }
+                    }
+                }
+                change.kind == Change.Kind.NotCovered -> out.response(resource.href) {
+                    status(HttpStatusCode.Forbidden)
+                    val hasOwnReport = resource.isReadable && resource.canSync
+                    val condition = if (hasOwnReport) "sync-traversal-supported" else "supported-report"
+                    element(dav("error")) { element(dav(condition)) }
+                }
+                // Section 3.2 wants properties, even for something that only sends clients on or may not be read.
+                resource.isReadable ->
+                    out.response(resource.href) { propertiesOrStatus(resource, report.properties) }
+                else -> out.response(resource.href) { unreadable(resource, report.properties) }
+            }
+        }
+        if (!result.isComplete) {
+            out.response(collection.href) {
+                status(HttpStatusCode.InsufficientStorage)
+                element(dav("error")) { element(dav(WITHIN_LIMITS)) }
+            }
+        }
+        out.element(SYNC_TOKEN, result.token)
+    }
+
+    private fun XmlWriter.unreadable(resource: Described, properties: Set<QName>) = element(dav("propstat")) {
+        element(dav("prop")) { properties.forEach { element(it) } }
+        status(HttpStatusCode.Forbidden)
+        element(dav("error")) { needPrivileges(listOf(MissingPrivilege(resource.href, Privilege.Read.label))) }
+    }
+
+    private suspend fun findIfReachable(path: ResourcePath): Described? = try {
+        resources.find(path)
+    } catch (_: DavException) {
+        null
+    } catch (_: StoreException) {
+        null
     }
 
     private suspend fun principal(principal: Grantee.Named, properties: Set<QName>?) {

@@ -9,6 +9,7 @@ import io.bouckaert.kdav.isContentLanguage
 import io.bouckaert.kdav.parseDocument
 import io.bouckaert.kdav.qName
 import io.bouckaert.kdav.storage.Access
+import io.bouckaert.kdav.storage.Change
 import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.FoundRedirect
 import io.bouckaert.kdav.storage.Grantee
@@ -31,6 +32,8 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.Sync
+import io.bouckaert.kdav.storage.SyncResult
 import io.bouckaert.kdav.storage.SystemUser
 import io.bouckaert.kdav.storage.TransferResult
 import kotlinx.coroutines.CoroutineDispatcher
@@ -90,11 +93,19 @@ public class ZfsStore private constructor(
     private val user: String?,
     /** The Linux user to act as, unless that is the one that runs this process. */
     private val systemUser: SystemUser?,
+    private val snapshots: Snapshots,
 ) : ResourceStore {
     public constructor(
         root: Path,
         dispatcher: CoroutineDispatcher = Dispatchers.IO,
         clock: InstantSource = InstantSource.system(),
+    ) : this(root, dispatcher, clock, Snapshots())
+
+    internal constructor(
+        root: Path,
+        dispatcher: CoroutineDispatcher,
+        clock: InstantSource,
+        snapshots: Snapshots,
     ) : this(
         root.toRealPath(),
         dispatcher,
@@ -104,6 +115,7 @@ public class ZfsStore private constructor(
         recording = ReentrantLock(),
         user = null,
         systemUser = null,
+        snapshots,
     ) {
         require(Files.isDirectory(this.root)) { "$root is not a directory" }
         val type = Files.getFileStore(this.root).type()
@@ -116,7 +128,7 @@ public class ZfsStore private constructor(
             "kdav must be run by root to act as other Linux users"
         }
         val other = systemUser?.takeIf { it.id != SystemUser.process.id }
-        return ZfsStore(root, dispatcher, clock, mutexes, changes, recording, user.name, other)
+        return ZfsStore(root, dispatcher, clock, mutexes, changes, recording, user.name, other, snapshots)
     }
 
     override suspend fun find(path: ResourcePath): Resource? = io { resolve(path)?.let { resource(it) } }
@@ -1132,10 +1144,7 @@ public class ZfsStore private constructor(
 
     /** Whether a dataset is mounted beneath [directory]. A rename would move it only until it is next mounted. */
     private fun containsMount(directory: Path): Boolean =
-        Files.readAllLines(Path.of("/proc/self/mountinfo")).any { line ->
-            val mountPoint = line.split(' ')[4].replace(octalEscape) { it.groupValues[1].toInt(8).toChar().toString() }
-            mountPoint.startsWith("$directory/")
-        }
+        Mount.all().any { it.point != directory && it.point.startsWith(directory) }
 
     /** The current state of everything that a rename affects. */
     private class Rename(val source: Entry, val replaced: Entry?, val parent: Entry) {
@@ -1574,6 +1583,7 @@ public class ZfsStore private constructor(
             properties = lazy { runCatching { properties(attributes) }.getOrDefault(emptyMap()) },
             quota = lazy { if (entry.isDirectory) asUser { quota(entry.path) } else null },
             id = lazy { asUser { id(entry) } },
+            sync = lazy { if (entry.isDirectory) userSyncOf(entry.path) else null },
         )
     }
 
@@ -1789,9 +1799,46 @@ public class ZfsStore private constructor(
         else -> Reason.Forbidden
     }
 
+    private fun syncOf(directory: Path): CollectionSync? {
+        val dataset = snapshots.datasetOf(directory) ?: return null
+        val mounts = Mount.all().filter { it.point != directory && it.point.startsWith(directory) }
+        val comparison = Comparison(
+            mounts.map { mount -> directory.relativize(mount.point).map { it.toString() } }.toSet(),
+            isReadable = { isAllowed(it.path, PosixAcl.bits(Access.Read, it.isDirectory)) },
+            attributes = { readableAttributes(it.path).filterKeys { name -> name !in ATTRIBUTES_NOT_COPIED } },
+        )
+        return CollectionSync(snapshots, dataset, directory, comparison)
+    }
+
+    private fun readableAttributes(path: Path): Map<String, ByteArray> = try {
+        readAttributes(path)
+    } catch (_: FileSystemException) {
+        emptyMap()
+    }
+
+    /** Finds out about the changes in [directory] as the user, whenever it is asked. */
+    private fun userSyncOf(directory: Path): Sync? = asUser { syncOf(directory) }?.let { sync ->
+        object : Sync {
+            override val token: String get() = asUser { sync.token }
+
+            override fun isCurrent(token: String): Boolean = asUser { sync.isCurrent(token) }
+        }
+    }
+
+    override suspend fun changes(path: ResourcePath, token: String?, recurse: Boolean, limit: Int): SyncResult? = io {
+        val directory = resolve(path)?.takeIf { it.isDirectory } ?: throw StoreException(Reason.NotFound)
+        syncOf(directory.path)?.changes(token, recurse, limit)?.let { result ->
+            val changes = result.differences.map {
+                Change(ResourcePath(path.segments + it.path), it.isDirectory, it.kind)
+            }
+            SyncResult(changes, result.token.toString(), result.isComplete)
+        }
+    }
+
+    override suspend fun removeExpired(): Unit = io { snapshots.destroyExpired(root) }
+
     private companion object {
         const val UPLOAD_PREFIX = RESERVED_PREFIX + "upload-"
-        const val SNAPSHOT_DIRECTORY = ".zfs"
 
         /** The bit in a directory's mode that restricts deletion. */
         const val STICKY = 0x200
@@ -1842,9 +1889,11 @@ public class ZfsStore private constructor(
         /** Where uploads go if they cannot be next to the file that they are for. */
         val temporaryDirectory: Path = Path.of(System.getProperty("java.io.tmpdir"))
         val PRIVATE = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
-
-        val octalEscape = Regex("""\\(\d{3})""")
-
-        fun isReserved(name: String) = name == SNAPSHOT_DIRECTORY || name.startsWith(RESERVED_PREFIX)
     }
 }
+
+/** Where ZFS shows the snapshots of a dataset. */
+internal const val SNAPSHOT_DIRECTORY = ".zfs"
+
+/** Whether no resource can have this name. */
+internal fun isReserved(name: String): Boolean = name == SNAPSHOT_DIRECTORY || name.startsWith(RESERVED_PREFIX)

@@ -34,6 +34,8 @@ import io.ktor.server.response.respondOutputStream
 import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.discard
 import io.ktor.utils.io.readBuffer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.io.readByteArray
 import org.w3c.dom.Element
 import java.nio.channels.WritableByteChannel
@@ -220,7 +222,8 @@ internal class WebDavHandler(
             }
         }
         call.attributes.put(IfHeader.KEY, header)
-        if (!header.matches(store.find(target.path, target))) {
+        val current = store.find(target.path, target)
+        if (!withContext(Dispatchers.IO) { header.matches(current) }) {
             // In a LOCK, the token is for the lock to refresh.
             val isRefresh = call.request.httpMethod == LOCK && header.lockTokens.isNotEmpty()
             throw ConditionFailedException(if (isRefresh) NOT_IN_SCOPE else null)
@@ -678,6 +681,10 @@ internal class WebDavHandler(
         val resources = resources(target)
         val needsMembers = report is Report.PrincipalMatch || depth > 0 && resource.isCollection
         val members = if (needsMembers) resources.members(resource) else emptyList()
+        val synced = (report as? Report.Sync)?.let {
+            store.changes(target.path, it.token, it.recurse, it.limit)
+                ?: throw DavException(HttpStatusCode.Forbidden, "valid-sync-token")
+        }
         val style = call.answerStyle()
         call.preferencesApplied(MINIMAL.takeIf { style.omitsMissing })
         call.respondMultiStatus {
@@ -690,6 +697,7 @@ internal class WebDavHandler(
                 is Report.AclPrincipals -> writer.aclPrincipals(resource, report.properties)
                 is Report.PrincipalMatch -> writer.matches(members, report.property, report.properties)
                 is Report.PrincipalSearch -> writer.search(resource, report)
+                is Report.Sync -> writer.sync(resource, report, checkNotNull(synced))
                 Report.SearchableProperties -> Unit // answered above
             }
         }

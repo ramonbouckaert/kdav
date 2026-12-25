@@ -19,7 +19,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 9 | [RFC 4709](#rfc-4709-mounting) Mounting | Informational | ✅ |
 | 10 | [RFC 4316](#rfc-4316-property-datatypes) Property datatypes | Experimental | ✅ |
 | 11 | [RFC 3648](#rfc-3648-ordered-collections) Ordered collections | Standards | ✅ |
-| 12 | [RFC 6578](#rfc-6578-collection-sync) Collection sync | Standards | ⬜ |
+| 12 | [RFC 6578](#rfc-6578-collection-sync) Collection sync | Standards | ✅ |
 | 13 | [RFC 3744](#rfc-3744-access-control) Access control | Standards | ✅ |
 | 14 | [RFC 3253](#rfc-3253-deltav) DeltaV versioning | Standards | 🟡 |
 | 15 | [RFC 5323](#rfc-5323-search) SEARCH | Standards | ⬜ |
@@ -128,11 +128,13 @@ Without bindings to collections there can be no loops, so 208 and 508 (§7) are 
 
 ## RFC 6578: Collection sync
 
-- [ ] `sync-collection` REPORT, with `sync-level` 1 and infinite
-- [ ] `DAV:sync-token` property, and tokens in the `If` header
-- [ ] `valid-sync-token` error for expired tokens
-- [ ] Removed members reported as 404 (except D-6578-1)
-- [ ] Truncated results and `limit`
+- [x] `sync-collection` REPORT, with `sync-level` 1 and infinite
+- [x] `DAV:sync-token` property, and tokens in the `If` header
+- [x] `valid-sync-token` error for expired tokens
+- [x] Removed members reported as 404 (except D-6578-1)
+- [x] Truncated results and `limit`
+
+All of it needs permission to make and destroy snapshots. Without that, nothing is advertised.
 
 ## RFC 3744: Access control
 

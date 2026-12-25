@@ -22,7 +22,7 @@ decisions, the deviations from the RFCs, the test strategy and the order of work
 | Principals | Linux users and groups, at `/.kdav-principals/users/<number>` and `/.kdav-principals/groups/<number>`. POSIX ACLs store the same numbers. No collection lists these URLs, which RFC 4918 §5.1 allows |
 | Bindings (RFC 5842) | Hard links. `DAV:resource-id` comes from ZFS's own numbers for the dataset and the file, so nothing extra is stored |
 | Redirects (RFC 4437) | An empty file with the target in an extended attribute |
-| Sync (RFC 6578) | Snapshots as sync tokens and `zfs diff` for changes, with a 7-day expiry. |
+| Sync (RFC 6578) | Snapshots as sync tokens, with a 7-day expiry. kdav finds the changes by comparing them through `.zfs/snapshot`, not with `zfs diff`, which leaves out all but one path of a file with several. [Why](docs/ZFS.md#sync) |
 
 ## Deviations from the RFCs
 
@@ -42,7 +42,7 @@ these requirements carry `@Ignore` with the ID (see [Testing](#testing)).
 | D-4918-1 | 4918 §9.2 | PROPPATCH makes all of its changes or none | Holds for every failure except a crash or power cut, which can separate a change to `getcontentlanguage` from the others. No test: it cannot be provoked over HTTP | The language has its own attribute, `user.xdg.language` |
 | D-4918-2 | 4918 §14.26 | `xml:lang` in scope is stored with a property | Dropped from `getcontentlanguage`, whose value is a language tag, not text in a language | The attribute is plain text |
 | D-4918-3 | 4918 §8.8 | `Last-Modified` at a URL increases whenever its content changes | Not after a MOVE of a file that is older than one deleted from the destination earlier, or in a replaced collection. The ETag still changes | A moved file keeps its modification time |
-| D-6578-1 | 6578 §3.5.2 | A member added and then removed between two sync requests must be reported as removed | Not reported: it is in neither snapshot, so `zfs diff` cannot see it | Snapshot sync |
+| D-6578-1 | 6578 §3.5.2 | A member added and then removed between two sync requests must be reported as removed | Not reported: it is in neither snapshot | Snapshot sync |
 
 ### Optional features left out
 
@@ -71,6 +71,11 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 
 - **Sync tokens expire after 7 days.** RFC 6578 §3.2 says to invalidate tokens "only when absolutely
   necessary", and gives limited change storage as an acceptable reason.
+- **Other datasets are synchronized on their own.** A dataset mounted in a collection has its own snapshots, so a
+  report on the collection has 403 with `DAV:sync-traversal-supported` for it, as §3.3 describes. If it is mounted
+  over a directory that a client already knows, the client is not told.
+- **`If` with a sync token is not a lock.** Two requests at the same moment can both find that nothing has changed,
+  if they change different members.
 - **A resource's dead properties can total 32K; more is refused with 507.** This is the most that ZFS
   can replace atomically. Above it, a crash or a full disk could lose every property. See
   [docs/ZFS.md](docs/ZFS.md#dead-properties).
@@ -186,6 +191,15 @@ A file created and deleted between the snapshots was absent from the diff, which
 
 The delegation used was `zfs allow <user> snapshot,destroy,mount,diff,hold,release <dataset>`.
 
+Run on 2026-12-25, for RFC 6578:
+
+- `zfs diff` reports a file with several hard links under only one of them, even if all are still there.
+- With 50,500 files and directories, `zfs diff` took 0.02 s if nothing had changed, 0.6 s for 50 changed files and
+  5.6 s for 500. Comparing the snapshot with the directory took 0.4 to 0.8 s each time.
+- `zfs destroy` sometimes fails with "dataset is busy" right after something in the snapshot was first looked at. It
+  works a moment later.
+- In a user namespace, ZFS says that the dataset does not exist.
+
 ## Testing
 
 ### Standards tests
@@ -219,9 +233,9 @@ kdav-core/src/test/kotlin/io/bouckaert/kdav/
 - A requirement kdav has decided to vary from still gets a test, annotated with its deviation ID:
 
   ```kotlin
-  @Ignore("D-6578-1: zfs diff cannot see members added and removed between snapshots")
+  @Ignore("D-6578-1: a member that was added and removed between two snapshots is in neither")
   @Test
-  fun `3_5_2 member added then removed is reported as removed`() = ...
+  fun `3_5_2 a member that was added and then removed`() = ...
   ```
 
 - `@Ignore` in `standards/` is only for deviations listed above. Unfinished work and failing tests

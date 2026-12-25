@@ -46,6 +46,7 @@ public class Resource(
     properties: Lazy<Map<QName, Element>>,
     quota: Lazy<Quota?>,
     id: Lazy<UUID?>,
+    sync: Lazy<Sync?>,
 ) {
     /** What the user may do. It is looked up when it is first read. */
     public val access: Set<Access> by access
@@ -64,6 +65,43 @@ public class Resource(
      * the resource has gone by then.
      */
     public val id: UUID? by id
+
+    /** Looked up when it is first read, and null unless this is a collection whose changes can be found out. */
+    public val sync: Sync? by sync
+}
+
+/** Every sync token starts with this, which tells them from lock tokens. */
+public const val SYNC_TOKEN_PREFIX: String = "tag:bouckaert.io,2026:kdav-sync/"
+
+/** The state of everything in a collection (RFC 6578). */
+public interface Sync {
+    /** Stands for the present state. It is a URI, looked up each time, and one state can have several. */
+    public val token: String
+
+    /** Whether the collection still has the state that [token] stands for. */
+    public fun isCurrent(token: String): Boolean
+}
+
+/** What a client has to do to know the state of a collection that [token] stands for. */
+public class SyncResult(
+    public val changes: List<Change>,
+    public val token: String,
+    /** False if there is more, which can be asked for with the [token]. */
+    public val isComplete: Boolean,
+)
+
+/** What happened to a member of a collection, or to something further down. */
+public class Change(public val path: ResourcePath, public val isCollection: Boolean, public val kind: Kind) {
+    public enum class Kind {
+        /** It is new, or has changed. */
+        Changed,
+
+        /** There is nothing there any more. If it was a collection, that goes for everything in it too. */
+        Removed,
+
+        /** It is a collection, and new or no longer readable, but what happens in it is not reported. */
+        NotCovered,
+    }
 }
 
 /** Storage in bytes, shared by everything under the same limit. */
@@ -331,4 +369,19 @@ public interface ResourceStore {
 
     /** Removes a lock. Returns false if [token] is not for a lock that covers [path]. */
     public suspend fun unlock(path: ResourcePath, token: String): Boolean
+
+    /**
+     * What has changed in the collection at [path] since it had the state that [token] stands for, or without one,
+     * everything in it. This covers its members, and with [recurse] also what is in those. It is at most the first
+     * [limit] changes. Null if the token is not for this collection, or too old.
+     */
+    public suspend fun changes(
+        path: ResourcePath,
+        token: String?,
+        recurse: Boolean,
+        limit: Int = Int.MAX_VALUE,
+    ): SyncResult?
+
+    /** Deletes what was kept for sync tokens that are now too old. This has to be called from time to time. */
+    public suspend fun removeExpired()
 }
