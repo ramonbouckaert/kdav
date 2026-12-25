@@ -9,6 +9,7 @@ import io.bouckaert.kdav.protocol.property.StructuredProperty
 import io.bouckaert.kdav.protocol.property.TextProperty
 import io.bouckaert.kdav.storage.Grantee
 import io.bouckaert.kdav.xml.dav
+import io.bouckaert.kdav.xml.href
 
 /** RFC 5397 section 3. */
 internal val currentUserPrincipal = StructuredProperty<Described>(dav("current-user-principal")) {
@@ -22,7 +23,7 @@ internal val currentUserPrincipal = StructuredProperty<Described>(dav("current-u
 internal val principalCollections = StructuredProperty<Described>(dav("principal-collection-set")) {
     {
         for (path in listOf(Principals.USERS, Principals.GROUPS)) {
-            element(dav("href"), it.urls.href(path, isCollection = true))
+            href(it.urls.href(path, isCollection = true))
         }
     }
 }

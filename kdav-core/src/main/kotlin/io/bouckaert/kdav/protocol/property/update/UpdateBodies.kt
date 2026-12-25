@@ -7,6 +7,7 @@ import io.bouckaert.kdav.protocol.http.detachFromRequest
 import io.bouckaert.kdav.protocol.http.parseXml
 import io.bouckaert.kdav.xml.Detacher
 import io.bouckaert.kdav.xml.childElements
+import io.bouckaert.kdav.xml.children
 import io.bouckaert.kdav.xml.dav
 import io.bouckaert.kdav.xml.qName
 import io.ktor.http.HttpStatusCode
@@ -32,10 +33,10 @@ internal fun parseMkcol(body: ByteArray): List<PropertyChange> {
     // Section 3 reserves other root elements for the future.
     if (root.qName != dav("mkcol")) throw DavException(HttpStatusCode.UnsupportedMediaType)
     val detacher = Detacher(MAX_XML_BODY)
-    return root.childElements.filter { it.qName == dav("set") }
+    return root.children(dav("set"))
         .flatMap { it.properties() }
         .map { PropertyChange(it.qName, detacher.detachFromRequest(it)) }
 }
 
 private fun Element.properties(): List<Element> =
-    childElements.filter { it.qName == dav("prop") }.flatMap { it.childElements }
+    children(dav("prop")).flatMap { it.childElements }

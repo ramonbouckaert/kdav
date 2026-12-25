@@ -81,7 +81,7 @@ internal class PosixPermissions(private val user: SystemUser?) : FilePermissions
     override fun setExecutable(file: Entry, isExecutable: Boolean) {
         if (file.isExecutable == isExecutable) return
         // Taking it away needs no more than the mode, because in an ACL that sets the mask.
-        if (!isExecutable) return setMode(file.path, file.mode and EXECUTE_BITS.inv())
+        if (!isExecutable) return setMode(file.path, file.mode and Entry.EXECUTE.inv())
         val acl = try {
             storedAcl(file)
         } catch (_: IllegalCallerException) {
@@ -103,9 +103,6 @@ internal class PosixPermissions(private val user: SystemUser?) : FilePermissions
 
         /** The bits in a mode that are not permissions: that one, and those that set the user and group. */
         const val SPECIAL_BITS = 0xE00
-
-        /** The bits in a mode that let the owner, the group and everybody else execute a file. */
-        const val EXECUTE_BITS = 0x49
 
         /** The attributes that hold a file's ACL, and the one that new files in a directory get. */
         const val ACL = "system.posix_acl_access"

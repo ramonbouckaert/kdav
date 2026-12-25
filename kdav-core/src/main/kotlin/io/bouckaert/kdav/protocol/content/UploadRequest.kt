@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.protocol.content
 
 import io.bouckaert.kdav.protocol.failure.badRequest
+import io.bouckaert.kdav.protocol.http.parseContentType
 import io.bouckaert.kdav.protocol.property.file.OC_MTIME
 import io.bouckaert.kdav.protocol.property.file.fileTime
 import io.bouckaert.kdav.protocol.property.file.isKeptBy
@@ -26,7 +27,7 @@ internal class UploadRequest(private val call: ApplicationCall) {
         // Storing a fragment as if it were the whole would corrupt the resource (RFC 9110 section 14.5).
         if (HttpHeaders.ContentRange in call.request.headers) badRequest()
         val contentType = call.request.headers[HttpHeaders.ContentType]
-        if (contentType?.let { runCatching { ContentType.parse(it) } }?.isFailure == true) badRequest()
+        if (contentType != null && parseContentType(contentType) == null) badRequest()
         val language = call.request.headers[HttpHeaders.ContentLanguage]
         if (language != null && !isContentLanguage(language)) badRequest()
         val properties = listOfNotNull(language).associate { CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, it) }

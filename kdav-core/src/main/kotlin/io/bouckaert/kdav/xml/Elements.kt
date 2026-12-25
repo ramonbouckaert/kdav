@@ -11,5 +11,7 @@ internal val Element.childElements: List<Element>
 
 internal fun Element.child(name: QName): Element? = childElements.firstOrNull { it.qName == name }
 
+internal fun Element.children(name: QName): List<Element> = childElements.filter { it.qName == name }
+
 internal val Element.attributeList: List<Attr>
     get() = (0 until attributes.length).map { attributes.item(it) as Attr }

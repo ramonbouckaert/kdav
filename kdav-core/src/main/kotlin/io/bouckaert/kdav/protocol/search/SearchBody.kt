@@ -12,6 +12,7 @@ import io.bouckaert.kdav.protocol.property.propertyNames
 import io.bouckaert.kdav.protocol.search.condition.condition
 import io.bouckaert.kdav.xml.child
 import io.bouckaert.kdav.xml.childElements
+import io.bouckaert.kdav.xml.children
 import io.bouckaert.kdav.xml.dav
 import io.bouckaert.kdav.xml.qName
 import org.w3c.dom.Element
@@ -25,7 +26,7 @@ internal fun parseSearch(body: ByteArray): SearchRequest {
     if (!isDiscovery && root.qName != dav("searchrequest")) badRequest()
     val query = root.childElements.singleOrNull() ?: badRequest()
     if (query.qName != BASIC_SEARCH) forbidden("search-grammar-supported")
-    val scopes = query.child(dav("from"))?.childElements.orEmpty().filter { it.qName == dav("scope") }
+    val scopes = query.child(dav("from"))?.children(dav("scope")).orEmpty()
         .ifEmpty { badRequest() }.map { it.searchScope() }
     if (scopes.size > MAX_SCOPES) unprocessable()
     if (isDiscovery) return SearchRequest.Discovery(scopes)

@@ -13,6 +13,7 @@ import io.bouckaert.kdav.protocol.response.response
 import io.bouckaert.kdav.protocol.response.status
 import io.bouckaert.kdav.xml.XmlWriter
 import io.bouckaert.kdav.xml.dav
+import io.bouckaert.kdav.xml.href
 import io.ktor.http.HttpStatusCode
 import javax.xml.namespace.QName
 
@@ -24,7 +25,7 @@ internal inline fun XmlWriter.answer(resource: Described, style: AnswerStyle, pr
             unreadable(resource)
         } else if (redirect != null) {
             status(redirect.status)
-            element(dav("location")) { element(dav("href"), redirect.location(style.server + resource.href)) }
+            element(dav("location")) { href(redirect.location(style.server + resource.href)) }
         } else {
             properties()
         }

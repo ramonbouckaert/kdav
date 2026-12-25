@@ -7,6 +7,7 @@ import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.property.Described
 import io.bouckaert.kdav.protocol.property.propertyNames
+import io.bouckaert.kdav.protocol.property.requestedProperties
 import io.bouckaert.kdav.protocol.report.Report
 import io.bouckaert.kdav.protocol.report.ReportType
 import io.bouckaert.kdav.protocol.report.hrefs
@@ -51,7 +52,7 @@ internal class PrincipalMatchReport(private val property: QName?, private val pr
             if ((property == null) == (request.child(dav("self")) == null)) badRequest()
             return PrincipalMatchReport(
                 property?.run { propertyNames().singleOrNull() ?: badRequest() },
-                request.child(dav("prop"))?.propertyNames(),
+                request.requestedProperties(),
             )
         }
     }

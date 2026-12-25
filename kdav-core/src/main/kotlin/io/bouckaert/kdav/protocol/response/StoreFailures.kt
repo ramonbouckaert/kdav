@@ -9,6 +9,7 @@ import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.xml.XmlWriter
 import io.bouckaert.kdav.xml.dav
+import io.bouckaert.kdav.xml.href
 import io.ktor.http.HttpStatusCode
 
 internal val Reason.status: HttpStatusCode
@@ -55,7 +56,7 @@ internal fun XmlWriter.failure(urls: Urls, failure: ResourceFailure) =
         status(cause.reason.status)
         cause.condition?.let { condition ->
             element(dav("error")) {
-                element(dav(condition)) { cause.href(urls)?.let { element(dav("href"), it) } }
+                element(dav(condition)) { cause.href(urls)?.let { href(it) } }
             }
         }
     }

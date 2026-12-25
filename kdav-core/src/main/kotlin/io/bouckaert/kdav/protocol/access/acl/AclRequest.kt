@@ -13,6 +13,7 @@ import io.bouckaert.kdav.storage.Permissions
 import io.bouckaert.kdav.xml.DAV_NAMESPACE
 import io.bouckaert.kdav.xml.child
 import io.bouckaert.kdav.xml.childElements
+import io.bouckaert.kdav.xml.children
 import io.bouckaert.kdav.xml.dav
 import io.bouckaert.kdav.xml.qName
 import org.w3c.dom.Element
@@ -21,7 +22,7 @@ import javax.xml.namespace.QName
 /** The body of an ACL request (RFC 3744 section 8.1). */
 internal class AclRequest(body: ByteArray, private val urls: Urls) {
     private val aces =
-        parseXml(body, "acl").childElements.filter { it.qName == dav("ace") }.map { RequestedAce(it) }
+        parseXml(body, "acl").children(dav("ace")).map { RequestedAce(it) }
 
     /** What to change the [current] permissions to, if this server can do what the request asks for. */
     fun permissions(current: Permissions, principals: Principals): Map<Grantee, Set<Access>> {
@@ -49,8 +50,7 @@ internal class AclRequest(body: ByteArray, private val urls: Urls) {
     }
 
     private fun refuse(privilege: String): Nothing {
-        val isAbstract = SupportedPrivileges.isAbstract(privilege) == true
-        forbidden(if (isAbstract) "no-abstract" else "not-supported-privilege")
+        forbidden(if (SupportedPrivileges.isAbstract(privilege)) "no-abstract" else "not-supported-privilege")
     }
 
     private fun grantee(requested: RequestedAce, current: Permissions, principals: Principals): Grantee {
@@ -93,7 +93,7 @@ internal class AclRequest(body: ByteArray, private val urls: Urls) {
         /** The property that identifies the principal, if that is how it is identified. */
         val property: Element? = principal?.takeIf { it.qName == dav("property") }
             ?.let { it.childElements.singleOrNull() ?: badRequest() }
-        val privileges: List<QName> = what.childElements.filter { it.qName == dav("privilege") }
+        val privileges: List<QName> = what.children(dav("privilege"))
             .flatMap { it.childElements.ifEmpty { badRequest() } }
             .map { it.qName }
             .ifEmpty { badRequest() }

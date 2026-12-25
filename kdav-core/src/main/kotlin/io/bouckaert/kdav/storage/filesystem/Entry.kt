@@ -32,7 +32,7 @@ internal class Entry(
 
     fun isSameFile(other: Entry) = file == other.file
 
-    private companion object {
+    companion object {
         /** The permissions of the owner, the group and everybody else to execute a file, in one. */
         const val EXECUTE = 0x49
     }

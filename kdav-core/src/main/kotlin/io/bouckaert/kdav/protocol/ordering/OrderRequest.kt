@@ -8,6 +8,7 @@ import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.xml.child
 import io.bouckaert.kdav.xml.childElements
+import io.bouckaert.kdav.xml.children
 import io.bouckaert.kdav.xml.dav
 import io.bouckaert.kdav.xml.qName
 import org.w3c.dom.Element
@@ -18,7 +19,7 @@ internal class OrderRequest(body: ByteArray) {
     private val requestedType = root.child(ORDERING_TYPE)?.let { it.required("href").textContent.trim() }
 
     /** The changes to make, in this order. */
-    val placements: List<Placement> = root.childElements.filter { it.qName == dav("order-member") }.map { member ->
+    val placements: List<Placement> = root.children(dav("order-member")).map { member ->
         val name = member.segment().takeIf { ResourcePath.isLegal(it) } ?: badRequest()
         Placement(name, position(member.required("position")))
     }

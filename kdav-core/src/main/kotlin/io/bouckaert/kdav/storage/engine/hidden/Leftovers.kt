@@ -58,7 +58,7 @@ internal class Leftovers(
 
     /** Returns the directories that are in [directory], because those have to be searched too. */
     private fun searchIn(directory: Path, time: Instant): List<Path> {
-        val (reserved, others) = list(directory).partition { it.fileName.toString() in ReservedNames }
+        val (reserved, others) = list(directory).partition { it in ReservedNames }
         for (path in reserved) {
             val name = path.fileName.toString()
             val isLeftover =

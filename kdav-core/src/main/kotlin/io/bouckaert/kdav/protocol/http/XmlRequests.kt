@@ -28,7 +28,7 @@ private val externalEntity = Regex("""<!(DOCTYPE|ENTITY)\s[^>\[]*\s(SYSTEM|PUBLI
 internal val ApplicationCall.hasXmlBody: Boolean
     get() {
         val header = request.headers[HttpHeaders.ContentType] ?: return true
-        val type = runCatching { ContentType.parse(header) }.getOrNull() ?: return false
+        val type = parseContentType(header) ?: return false
         return type.match(ContentType.Application.Xml) || type.match(ContentType.Text.Xml) ||
             type.contentSubtype.endsWith("+xml", ignoreCase = true)
     }

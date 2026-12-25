@@ -2,6 +2,7 @@ package io.bouckaert.kdav.protocol.access.privilege
 
 import io.bouckaert.kdav.xml.XmlWriter
 import io.bouckaert.kdav.xml.dav
+import io.bouckaert.kdav.xml.href
 
 /** The condition for everything that a user may not do. */
 internal const val NEED_PRIVILEGES = "need-privileges"
@@ -16,7 +17,7 @@ internal fun XmlWriter.needPrivileges(vararg missing: MissingPrivilege) =
 internal fun XmlWriter.missingPrivileges(missing: List<MissingPrivilege>) {
     for ((href, privilege) in missing) {
         element(dav("resource")) {
-            element(dav("href"), href)
+            href(href)
             privilege(privilege)
         }
     }

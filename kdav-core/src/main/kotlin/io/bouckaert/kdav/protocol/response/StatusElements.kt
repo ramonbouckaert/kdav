@@ -2,13 +2,14 @@ package io.bouckaert.kdav.protocol.response
 
 import io.bouckaert.kdav.xml.XmlWriter
 import io.bouckaert.kdav.xml.dav
+import io.bouckaert.kdav.xml.href
 import io.ktor.http.HttpStatusCode
 
 internal fun XmlWriter.status(status: HttpStatusCode) =
     element(dav("status"), "HTTP/1.1 ${status.value} ${status.description}")
 
 internal inline fun XmlWriter.response(href: String, content: XmlWriter.() -> Unit) = element(dav("response")) {
-    element(dav("href"), href)
+    href(href)
     content()
 }
 

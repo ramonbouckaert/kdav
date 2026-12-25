@@ -5,6 +5,7 @@ import io.bouckaert.kdav.protocol.url.Urls
 import io.bouckaert.kdav.storage.Lock
 import io.bouckaert.kdav.xml.XmlWriter
 import io.bouckaert.kdav.xml.dav
+import io.bouckaert.kdav.xml.href
 
 /** Writes the content of `DAV:lockdiscovery`. */
 internal fun XmlWriter.activeLocks(locks: List<Lock>, urls: Urls) {
@@ -14,8 +15,8 @@ internal fun XmlWriter.activeLocks(locks: List<Lock>, urls: Urls) {
             element(dav("depth"), if (lock.isInfinite) "infinity" else "0")
             lock.owner?.let { copy(it) }
             element(dav("timeout"), "Second-${lock.remaining.plusMillis(999).toSeconds()}")
-            element(dav("locktoken")) { element(dav("href"), lock.token) }
-            element(dav("lockroot")) { element(dav("href"), urls.href(lock)) }
+            element(dav("locktoken")) { href(lock.token) }
+            element(dav("lockroot")) { href(urls.href(lock)) }
         }
     }
 }

@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.protocol.resource
 
+import io.bouckaert.kdav.protocol.http.parseContentType
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.xml.CONTENT_LANGUAGE
@@ -21,7 +22,7 @@ internal fun Resource.contentTypeAt(path: ResourcePath): ContentType =
     if (isCollection) {
         pageContentType
     } else {
-        contentType?.let { runCatching { ContentType.parse(it) }.getOrNull() }
+        contentType?.let { parseContentType(it) }
             ?: ContentType.defaultForFilePath(path.segments.lastOrNull().orEmpty())
     }
 

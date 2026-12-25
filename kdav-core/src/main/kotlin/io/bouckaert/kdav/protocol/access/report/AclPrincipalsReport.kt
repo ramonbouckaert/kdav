@@ -3,12 +3,11 @@ package io.bouckaert.kdav.protocol.access.report
 import io.bouckaert.kdav.protocol.access.acl.aces
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.property.Described
-import io.bouckaert.kdav.protocol.property.propertyNames
+import io.bouckaert.kdav.protocol.property.requestedProperties
 import io.bouckaert.kdav.protocol.report.Report
 import io.bouckaert.kdav.protocol.report.ReportType
 import io.bouckaert.kdav.protocol.resource.LocatedResource
 import io.bouckaert.kdav.storage.Grantee
-import io.bouckaert.kdav.xml.child
 import io.bouckaert.kdav.xml.dav
 import org.w3c.dom.Element
 import javax.xml.namespace.QName
@@ -34,6 +33,6 @@ internal class AclPrincipalsReport(private val properties: Set<QName>?) : Report
     companion object : ReportType {
         override val name = dav("acl-principal-prop-set")
 
-        override fun parse(request: Element) = AclPrincipalsReport(request.child(dav("prop"))?.propertyNames())
+        override fun parse(request: Element) = AclPrincipalsReport(request.requestedProperties())
     }
 }

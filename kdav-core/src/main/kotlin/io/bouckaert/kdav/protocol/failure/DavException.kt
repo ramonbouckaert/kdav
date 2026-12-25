@@ -1,7 +1,7 @@
 package io.bouckaert.kdav.protocol.failure
 
 import io.bouckaert.kdav.xml.Write
-import io.bouckaert.kdav.xml.dav
+import io.bouckaert.kdav.xml.href
 import io.ktor.http.HttpStatusCode
 
 /**
@@ -16,5 +16,5 @@ internal open class DavException(
     val methodCondition: String? = null,
 ) : Exception(condition ?: status.toString()) {
     /** What there is to say about the [condition], inside its element. */
-    open val details: Write get() = { if (href != null) element(dav("href"), href) }
+    open val details: Write get() = { if (href != null) href(href) }
 }

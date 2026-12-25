@@ -14,10 +14,9 @@ import io.bouckaert.kdav.protocol.response.status
 import io.bouckaert.kdav.xml.DAV_NAMESPACE
 import io.bouckaert.kdav.xml.Write
 import io.bouckaert.kdav.xml.XmlWriter
-import io.bouckaert.kdav.xml.childElements
+import io.bouckaert.kdav.xml.children
 import io.bouckaert.kdav.xml.dav
 import io.bouckaert.kdav.xml.davElement
-import io.bouckaert.kdav.xml.qName
 import io.bouckaert.kdav.xml.toElement
 import io.ktor.http.HttpStatusCode
 import org.w3c.dom.DOMException
@@ -44,7 +43,7 @@ internal class ExpandPropertyReport private constructor(private val properties: 
         companion object {
             /** The ones that are asked for directly in the [parent]. */
             fun allIn(parent: Element): List<ExpandedProperty> =
-                parent.childElements.filter { it.qName == dav("property") }.map {
+                parent.children(dav("property")).map {
                     val name = it.getAttribute("name").ifEmpty { badRequest() }
                     val namespace = if (it.hasAttribute("namespace")) it.getAttribute("namespace") else DAV_NAMESPACE
                     // The response repeats these. No element can be in that namespace.

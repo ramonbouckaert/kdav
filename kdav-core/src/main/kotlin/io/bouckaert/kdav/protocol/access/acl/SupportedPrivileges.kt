@@ -27,17 +27,16 @@ internal object SupportedPrivileges {
     /** What can be done with a principal. */
     val onlyRead = SupportedPrivilege("all", "Everything", true, read)
 
-    /** Every privilege here, and whether it is abstract. */
-    private val byName: Map<String, Boolean> = buildMap {
-        fun add(privilege: SupportedPrivilege) {
-            put(privilege.name, privilege.isAbstract)
-            privilege.parts.forEach { add(it) }
+    private val abstractNames: Set<String> = buildSet {
+        fun addFrom(privilege: SupportedPrivilege) {
+            if (privilege.isAbstract) add(privilege.name)
+            privilege.parts.forEach { addFrom(it) }
         }
-        add(everything)
+        addFrom(everything)
     }
 
-    /** Null if there is no privilege called [name]. */
-    fun isAbstract(name: String): Boolean? = byName[name]
+    /** Whether there is a privilege called [name] that is abstract. */
+    fun isAbstract(name: String): Boolean = name in abstractNames
 }
 
 /** The privilege that stands for this. */

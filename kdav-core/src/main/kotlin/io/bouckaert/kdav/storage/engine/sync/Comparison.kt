@@ -81,7 +81,7 @@ internal class Comparison(
     /** Null if the user may not look in there. */
     private fun members(directory: Path): Map<String, Entry>? = try {
         tree.list(directory)
-            .filterNot { it.fileName.toString() in ReservedNames }
+            .filterNot { it in ReservedNames }
             .mapNotNull { tree.entry(it) }
             .associateBy { it.name }
     } catch (_: AccessDeniedException) {

@@ -7,9 +7,8 @@ import io.bouckaert.kdav.protocol.property.value.Scalar
 import io.bouckaert.kdav.protocol.search.condition.isCaseless
 import io.bouckaert.kdav.protocol.search.condition.property
 import io.bouckaert.kdav.xml.child
-import io.bouckaert.kdav.xml.childElements
+import io.bouckaert.kdav.xml.children
 import io.bouckaert.kdav.xml.dav
-import io.bouckaert.kdav.xml.qName
 import org.w3c.dom.Element
 import javax.xml.namespace.QName
 
@@ -17,7 +16,7 @@ import javax.xml.namespace.QName
 internal class SortOrder(orderBy: Element) {
     private class Criterion(val property: QName, val isDescending: Boolean, val isCaseless: Boolean)
 
-    private val criteria = orderBy.childElements.filter { it.qName == dav("order") }.ifEmpty { badRequest() }.map {
+    private val criteria = orderBy.children(dav("order")).ifEmpty { badRequest() }.map {
         if (it.child(dav("score")) != null) unprocessable()
         val isDescending = it.child(dav("descending")) != null
         if (isDescending && it.child(dav("ascending")) != null) badRequest()

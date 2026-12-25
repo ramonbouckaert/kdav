@@ -24,5 +24,8 @@ internal fun parsePropfind(body: ByteArray): PropertyRequest {
     return requests.singleOrNull() ?: badRequest()
 }
 
+/** The names of the properties that the `DAV:prop` in this element asks for, or null if it has none. */
+internal fun Element.requestedProperties(): Set<QName>? = child(dav("prop"))?.propertyNames()
+
 /** The names of the properties in a `DAV:prop` element. */
 internal fun Element.propertyNames(): Set<QName> = childElements.mapTo(LinkedHashSet()) { it.qName }

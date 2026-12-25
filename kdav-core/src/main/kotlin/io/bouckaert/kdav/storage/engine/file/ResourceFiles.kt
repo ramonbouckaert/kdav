@@ -90,7 +90,7 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
 
     fun membersOf(directory: Entry): List<Entry> =
         files.list(directory.path)
-            .filterNot { it.fileName.toString() in ReservedNames }
+            .filterNot { it in ReservedNames }
             .sorted()
             .mapNotNull { files.entry(it) }
 

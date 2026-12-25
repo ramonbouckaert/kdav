@@ -162,7 +162,7 @@ internal class CopyPlacement(
 
         /** The files in [directory], or null if the user may not list them. */
         private fun listOrNull(directory: Entry): List<Path>? = try {
-            tree.list(directory.path).filterNot { it.fileName.toString() in ReservedNames }
+            tree.list(directory.path).filterNot { it in ReservedNames }
         } catch (_: AccessDeniedException) {
             null
         }
