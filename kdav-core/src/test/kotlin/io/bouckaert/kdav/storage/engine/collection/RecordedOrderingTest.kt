@@ -1,4 +1,4 @@
-package io.bouckaert.kdav.storage.zfs
+package io.bouckaert.kdav.storage.engine.collection
 
 import io.bouckaert.kdav.createTestDirectory
 import io.bouckaert.kdav.storage.Placement
@@ -7,6 +7,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.Upload
+import io.bouckaert.kdav.testStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,9 +29,9 @@ import kotlin.test.assertTrue
 private const val CUSTOM = "DAV:custom"
 
 /** How the order of a collection's members (RFC 3648) is kept on ZFS. */
-class ZfsOrderTest {
+class RecordedOrderingTest {
     private val root = createTestDirectory()
-    private val store = ZfsStore(root)
+    private val store = testStore(root)
     private val collection = path("c")
     private val directory = root.resolve("c")
 

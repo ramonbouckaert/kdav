@@ -1,4 +1,4 @@
-package io.bouckaert.kdav.storage.zfs
+package io.bouckaert.kdav.storage.linux
 
 import io.bouckaert.kdav.BOB
 import io.bouckaert.kdav.STAFF
@@ -9,8 +9,6 @@ import io.bouckaert.kdav.changeableAces
 import io.bouckaert.kdav.deny
 import io.bouckaert.kdav.grant
 import io.bouckaert.kdav.setAcl
-import io.bouckaert.kdav.storage.linux.NativeCalls
-import io.bouckaert.kdav.storage.linux.PosixAcl
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectory
@@ -22,7 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
 /** How the ACLs that clients see relate to the permissions and POSIX ACLs of the files. */
-class ZfsPermissionsTest {
+class PosixPermissionsTest {
     private fun WebDavTestScope.chmod(path: String, permissions: String) =
         Files.setPosixFilePermissions(directory.resolve(path), PosixFilePermissions.fromString(permissions))
 
