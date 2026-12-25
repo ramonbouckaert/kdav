@@ -2,15 +2,14 @@ package io.bouckaert.kdav.storage.engine.tree
 
 import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
-import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
+import io.bouckaert.kdav.storage.engine.operation.failureOf
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.metadata.MetadataStore
-import java.io.IOException
 import java.nio.file.Path
 
 /** Makes hidden copies of files, and of directories with everything in them. */
@@ -57,17 +56,12 @@ internal class TreeCopier(
         metadata.copy(source.path, target)
         for (member in members) {
             val copy = target.resolve(member.name)
-            val reason = try {
+            val failure = fileSystem.failureOf {
                 copyTree(member, from / member.name, copy, to / member.name, true, progress)
-                continue
-            } catch (e: StoreException) {
-                e.reason
-            } catch (e: IOException) {
-                fileSystem.reasonFor(e)
-            }
+            } ?: continue
             removal.discard(copy)
-            val path = (if (reason in destinationFaults) to else from) / member.name
-            progress.failures += ResourceFailure(path, member.isDirectory, StoreException(reason))
+            val path = (if (failure.reason in destinationFaults) to else from) / member.name
+            progress.failures += ResourceFailure(path, member.isDirectory, failure)
         }
     }
 
