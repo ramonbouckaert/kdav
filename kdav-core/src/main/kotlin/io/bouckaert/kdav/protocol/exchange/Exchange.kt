@@ -36,9 +36,16 @@ internal class Exchange(
     fun withoutTrailingSlash(): Exchange =
         Exchange(call, target.withoutTrailingSlash(), urls, user, store, rights, resources, principals)
 
-    /** The target, which must exist. A trailing slash is allowed only on collections. */
-    suspend fun find(): Resource =
-        store.find(target.path, urls)?.takeIf { target.canName(it.isCollection) } ?: notFound()
+    /**
+     * The target, which must exist, and for which the user must have all of [privileges]. A trailing slash is allowed
+     * only on collections.
+     */
+    suspend fun find(vararg privileges: Privilege): Resource {
+        rights.requireNotDenied(target, *privileges) // whether or not there is anything there
+        val resource = store.find(target.path, urls)
+        rights.require(target, resource, *privileges)
+        return resource?.takeIf { target.canName(it.isCollection) } ?: notFound()
+    }
 
     /** What is at the [target], which the user must be allowed to read. */
     suspend fun findReadable(target: Target = this.target): Described {

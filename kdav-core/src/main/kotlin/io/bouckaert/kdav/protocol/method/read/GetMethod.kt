@@ -14,8 +14,7 @@ import io.ktor.http.HttpMethod
 /** GET, or HEAD, which gets the same answer without a body. */
 internal class GetMethod(override val name: HttpMethod) : DavMethod {
     override suspend fun Exchange.answer() {
-        rights.require(target, Privilege.Read)
-        val resource = find()
+        val resource = find(Privilege.Read)
         if (resource.isCollection) {
             when (call.request.queryParameters["action"]) {
                 "davmount" -> return sendMountDocument()

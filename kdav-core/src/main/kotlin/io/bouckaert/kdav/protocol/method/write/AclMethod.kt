@@ -17,8 +17,7 @@ internal object AclMethod : DavMethod {
     override val name = ACL
 
     override suspend fun Exchange.answer() {
-        rights.require(target, Privilege.WriteAcl)
-        val resource = find()
+        val resource = find(Privilege.WriteAcl)
         val request = AclRequest(call.receiveXml(), urls)
         call.checkPreconditions(resource)
         store.updatePermissions(target.path, call.lockTokens) { current ->
