@@ -397,8 +397,7 @@ class BindingLockTest {
      * Two names for the same rule. The binding that would be replaced is a locked file, or a collection with a locked
      * file further down. With the token the file can be replaced. The RFC does not say what becomes of the lock then.
      * In kdav it stays on the URL and covers what is there now, as RFC 4918 demands for MOVE
-     * ([RFC 4918 section 7.6](https://www.rfc-editor.org/rfc/rfc4918.html#section-7.6)). This choice is recorded in
-     * PLAN.md.
+     * ([RFC 4918 section 7.6](https://www.rfc-editor.org/rfc/rfc4918.html#section-7.6)).
      */
     @Test
     fun `4 and 6 locked-overwrite-allowed and protected-url-modification-allowed`() = webDavTest {

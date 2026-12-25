@@ -37,11 +37,14 @@ class VersionPropertyTest {
      * > This property is used to track a brief comment about a resource that is suitable for presentation to a user.
      * > The DAV:comment of a version can be used to indicate why that version was created.
      *
-     * The property is required on every resource, and so on versions, which are in snapshots and cannot get anything
-     * added. This is deviation D-3253-1 in PLAN.md, and the reason why the test is ignored. kdav refuses to set it, so
-     * that a client does not believe that its comment has been kept.
+     * The property is required on every resource, and so on versions. The test would set it on a file and read it back.
      */
-    @Ignore("D-3253-1: kdav has nowhere to keep a comment on a version")
+    @Ignore(
+        "The property is required on versions too, and a client would mostly want to comment on those. But a version " +
+            "is a file in a ZFS snapshot, to which nothing can be added, and kdav deliberately keeps no metadata " +
+            "besides the snapshots. So a comment on a version cannot be stored. kdav refuses to set the property at " +
+            "all, so that no client believes that its comment has been kept.",
+    )
     @Test
     fun `3_1_1 a comment can be set`() = webDavTest {
         send("PUT", "/a", "one")
@@ -54,10 +57,12 @@ class VersionPropertyTest {
      * > This property contains a description of the creator of the resource that is suitable for presentation to a
      * > user. The DAV:creator-displayname of a version can be used to indicate who created that version.
      *
-     * ZFS records when a snapshot was made, but not for whom. This is deviation D-3253-2 in PLAN.md, and the reason why
-     * the test is ignored.
+     * The property is required on every resource. The test would look for it on a version.
      */
-    @Ignore("D-3253-2: kdav does not record who creates files or versions")
+    @Ignore(
+        "ZFS records when a snapshot was made, but not for whom, and kdav deliberately keeps no metadata besides the " +
+            "snapshots. So it does not know who created a version, and does not have the property.",
+    )
     @Test
     fun `3_1_2 a version says who created it`() = webDavTest {
         val version = versionedFile("/a")

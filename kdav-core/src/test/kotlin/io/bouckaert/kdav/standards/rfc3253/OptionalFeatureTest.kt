@@ -33,9 +33,9 @@ import kotlin.test.assertNull
  *
  * > A server MAY support any combination of versioning features.
  *
- * Each is recorded in PLAN.md as a deviation. If kdav should get one of the features some day, its test here is a
- * start, but far from complete. Nearly all of them are left out because the history of a file comes from ZFS snapshots.
- * Snapshots follow each other in time, belong to the whole dataset, and have no place for further information.
+ * Each test says why kdav does not have the feature. Nearly always it is because the history of a file comes from ZFS
+ * snapshots. They follow each other in time, belong to the whole dataset, and have no place for further information. If
+ * kdav should get one of the features some day, its test here is a start, but far from complete.
  */
 class OptionalFeatureTest {
     /**
@@ -51,13 +51,13 @@ class OptionalFeatureTest {
      * > (DAV:update-predecessor-set): If a version was deleted, the server MUST have replaced any reference to that
      * > version in a DAV:predecessor-set by a copy of the DAV:predecessor-set of the deleted version.
      *
-     * A version is a file in a snapshot. Nothing can be removed from a snapshot, and destroying it would delete the
-     * versions of other files as well. This is deviation D-3253-11 in PLAN.md, and the reason why the test is ignored.
-     * kdav refuses the request with `no-version-delete`.
-     *
      * The test would delete the second of three versions. The third must then have the first as its predecessor.
      */
-    @Ignore("D-3253-11: a snapshot has versions of many files")
+    @Ignore(
+        "A version is a file in a ZFS snapshot. Nothing can be removed from a snapshot, so the only way to delete " +
+            "one version would be to destroy the whole snapshot, and with it the versions that all other files have " +
+            "in it. kdav refuses the request with the condition no-version-delete, which the RFC allows.",
+    )
     @Test
     fun `3_13 a version can be deleted`() = webDavTest {
         val first = versionedFile("/a")
@@ -79,14 +79,15 @@ class OptionalFeatureTest {
      * > An UNCHECKOUT request can be applied to a checked-out version-controlled resource to cancel the CHECKOUT and
      * > restore the pre-CHECKOUT state of the version-controlled resource.
      *
-     * kdav sees that a file is checked out by its difference from the latest version. After CHECKOUT there is no
-     * difference yet, so the state would have to be stored. This is deviation D-3253-5 in PLAN.md, and the reason why
-     * the test is ignored.
-     *
      * The test would check a file out, change it, and undo everything. The file must then be checked in again as the
      * same version, with its old content.
      */
-    @Ignore("D-3253-5: there is nowhere to store that a file is checked out")
+    @Ignore(
+        "This feature is optional. kdav recognises a checked-out file only by its difference from the latest " +
+            "version. Right after CHECKOUT there is no difference yet, so kdav would have to store somewhere that " +
+            "the file is checked out, but kdav deliberately keeps no metadata besides the snapshots. Instead, a file " +
+            "is checked out by changing it, and CHECKIN then makes the next version.",
+    )
     @Test
     fun `4_3 and 4_5 a file can be checked out, and that can be undone`() = webDavTest {
         assertAdvertised("checkout-in-place")
@@ -107,11 +108,15 @@ class OptionalFeatureTest {
      * > (DAV:keep-checked-out): If DAV:keep-checked-out is specified in the request body, the DAV:checked-out property
      * > of the checked-out resource MUST have been updated to identify the new version.
      *
-     * This is part of the same deviation, D-3253-5 in PLAN.md, and the test is ignored for the same reason: right after
-     * CHECKIN the file is the same as the new version, and nothing would show that it is still checked out.
-     * [CheckinTest] shows how kdav refuses it.
+     * The test would change a file and check it in like that. The file must then be checked out from the new version.
+     * [CheckinTest] shows how kdav refuses the request.
      */
-    @Ignore("D-3253-5: there is nowhere to store that a file is checked out")
+    @Ignore(
+        "This feature is optional. kdav recognises a checked-out file only by its difference from the latest " +
+            "version, and deliberately keeps no metadata besides the snapshots. Right after CHECKIN the file is the " +
+            "same as the new version, so nothing would show that it is still checked out. kdav refuses such a " +
+            "request, so that the client does not believe that the file is in another state than it is.",
+    )
     @Test
     fun `4_4 a file can stay checked out after CHECKIN`() = webDavTest {
         versionedFile("/a")
@@ -128,13 +133,14 @@ class OptionalFeatureTest {
      * > A version history resource is a resource that exists in a server defined namespace and therefore is unaffected
      * > by any deletion or movement of version-controlled resources.
      *
-     * This is deviation D-3253-14 in PLAN.md: the feature is not wanted, which is why the test is ignored. A client can
-     * find the versions with the report `version-tree`, also when the file is gone, if it knows the URL of one of them.
-     *
      * The test would look for the history of a file with two versions, delete the file, and expect both versions still
      * to be in there.
      */
-    @Ignore("D-3253-14: version histories are not wanted")
+    @Ignore(
+        "This feature is optional, and was left out on purpose. kdav has only what is needed to make, list, read and " +
+            "restore versions. A client can find the versions of a file with the report version-tree, even after the " +
+            "file has been deleted, if it knows the URL of one of them.",
+    )
     @Test
     fun `5 a version history has every version, and stays when the file is deleted`() = webDavTest {
         assertAdvertised("version-history")
@@ -153,10 +159,14 @@ class OptionalFeatureTest {
      * > MUST be DAV:collection. The DAV:workspace of the workspace MUST identify the workspace.
      *
      * A workspace is a collection in which somebody can work on other versions of the same files than everybody else.
-     * This needs a history with branches that are changed at the same time, and that of kdav is one line of snapshots.
-     * This is deviation D-3253-7 in PLAN.md, and the reason why the test is ignored.
+     * The test would create one, which must be a collection and name itself as its workspace.
      */
-    @Ignore("D-3253-7: the history from snapshots has no branches, which are what workspaces are for")
+    @Ignore(
+        "This feature is optional. A workspace needs a history with branches that are changed at the same time. The " +
+            "versions in kdav come from ZFS snapshots, which follow each other in time and always contain the " +
+            "whole dataset, so the history of a file is a single line. It has no place for a second state of the " +
+            "same file that somebody else is working on.",
+    )
     @Test
     fun `6_3 MKWORKSPACE creates a workspace`() = webDavTest {
         assertAdvertised("workspace")
@@ -177,14 +187,16 @@ class OptionalFeatureTest {
      * > request header is included, the response MUST contain the content of the specified version rather than that of
      * > the version-controlled resource.
      *
-     * A label is a name that a client gives to a version, like `release`. A file in a snapshot cannot be given one
-     * later, and kdav keeps no data elsewhere. This is deviation D-3253-6 in PLAN.md, and the reason why the test is
-     * ignored.
+     * A label is a name that a client gives to a version, like `release`.
      *
      * The test would label the first version, make a second one, and read the first by its label from the URL of the
      * file.
      */
-    @Ignore("D-3253-6: there is nowhere to store a label")
+    @Ignore(
+        "This feature is optional. A label is given to a version that exists already. But a version is a file in a " +
+            "ZFS snapshot, which cannot be changed any more, and kdav deliberately keeps no metadata besides the " +
+            "snapshots. So there is no place where a label could be stored.",
+    )
     @Test
     fun `8_2 and 8_5 a version can be found by its label`() = webDavTest {
         assertAdvertised("label")
@@ -210,11 +222,14 @@ class OptionalFeatureTest {
      * > A CHECKIN request can be applied to a working resource to produce a new version whose content and dead
      * > properties are a copy of those of the working resource.
      *
-     * A working resource is a private copy, from which a new version is made without changing the file. In kdav a new
-     * version can only come from the file itself, because that is what the next snapshot has at its path. This is
-     * deviation D-3253-8 in PLAN.md, and the reason why the test is ignored.
+     * A working resource is a private copy, from which a new version is made without changing the file. The test would
+     * make one from a version, change it, and check it in. The file itself must keep its content.
      */
-    @Ignore("D-3253-8: the history from snapshots has no branches, which are what working resources are for")
+    @Ignore(
+        "This feature is optional. In kdav a new version can only come from the file itself, because a version is " +
+            "what a ZFS snapshot has at the path of the file. A version that is made from a private copy, while the " +
+            "file stays as it is, would need a history with branches. That of kdav is a single line of snapshots.",
+    )
     @Test
     fun `9_3 and 9_4 CHECKOUT of a version creates a working resource`() = webDavTest {
         assertAdvertised("working-resource")
@@ -238,13 +253,17 @@ class OptionalFeatureTest {
      * > the merge target, the MERGE checks out the merge target (if it is not already checked out) and adds the URL of
      * > the merge source to the DAV:merge-set of the merge target.
      *
-     * A merged version has two predecessors, and kdav can work out only one from the snapshots. This is deviation
-     * D-3253-9 in PLAN.md, and the reason why the test is ignored.
+     * A merged version has two predecessors: the latest version of the file, and the one that was merged into it.
      *
      * The test would make two versions that both come from the first, and merge one into the other. The RFC lets the
      * server do the work itself or leave it to the client, so either of the two properties may have the source.
      */
-    @Ignore("D-3253-9: the history from snapshots has no branches that could be merged")
+    @Ignore(
+        "This feature is optional. A merge needs two versions that were both made from the same earlier one. The " +
+            "versions in kdav come from ZFS snapshots, which follow each other in time, so there are no such " +
+            "branches. kdav works out the predecessor of a version from the order of the snapshots, which can only " +
+            "give one, and it has no place to record a second.",
+    )
     @Test
     fun `11_2 MERGE of a version from another branch`() = webDavTest {
         assertAdvertised("merge")
@@ -265,10 +284,14 @@ class OptionalFeatureTest {
      * > (DAV:create-new-baseline): If no baseline is specified in the request body, the request MUST have created a new
      * > baseline history at a server-defined URL, and MUST have created a new baseline in that baseline history.
      *
-     * A baseline is a version of a whole collection with everything in it. A ZFS snapshot is something similar, but the
-     * feature is not wanted. This is deviation D-3253-15 in PLAN.md, and the reason why the test is ignored.
+     * A baseline is a version of a whole collection with everything in it. The test would ask for one of a collection
+     * with one file. The collection must then have a configuration, which leads back to it and is checked in.
      */
-    @Ignore("D-3253-15: baselines are not wanted")
+    @Ignore(
+        "This feature is optional, and was left out on purpose: only single files have versions in kdav. A ZFS " +
+            "snapshot is something similar to a baseline, but it always contains the whole dataset, not one " +
+            "collection.",
+    )
     @Test
     fun `12_6 BASELINE-CONTROL creates a baseline of a collection`() = webDavTest {
         assertAdvertised("baseline")
@@ -286,11 +309,13 @@ class OptionalFeatureTest {
      * > (DAV:initialize-activity): A new activity exists at the request-URL. The DAV:resourcetype of the activity MUST
      * > be DAV:activity.
      *
-     * An activity is a set of versions of different files that belong to one change, each on a branch of its own. The
-     * history from snapshots has no such branches. This is deviation D-3253-10 in PLAN.md, and the reason why the test
-     * is ignored.
+     * An activity is a set of versions of different files that belong to one change, each on a branch of its own.
      */
-    @Ignore("D-3253-10: the history from snapshots has no branches, which are what activities are for")
+    @Ignore(
+        "This feature is optional. The versions in kdav come from ZFS snapshots, which follow each other in time, so " +
+            "no file has a branch that an activity could use. There is also no place to record which versions belong " +
+            "to the same change, because kdav deliberately keeps no metadata besides the snapshots.",
+    )
     @Test
     fun `13_5 MKACTIVITY creates an activity`() = webDavTest {
         assertAdvertised("activity")
@@ -304,13 +329,14 @@ class OptionalFeatureTest {
      * > As with any versionable resource, when a collection is put under version control, a version history resource is
      * > created to contain versions for that version-controlled collection.
      *
-     * This is deviation D-3253-16 in PLAN.md: versions of collections are not wanted, which is why the test is ignored.
-     * Only files have versions in kdav.
-     *
      * The test would put a collection with one file under version control. The version must have the name of that file,
      * and the history to which it leads.
      */
-    @Ignore("D-3253-16: versions of collections are not wanted")
+    @Ignore(
+        "This feature is optional, and was left out on purpose: only files have versions in kdav. A version of a " +
+            "collection would also have to lead to the version histories of its members, which is another optional " +
+            "feature that kdav does not have.",
+    )
     @Test
     fun `14_10 a version of a collection has the names of its members`() = webDavTest {
         assertAdvertised("version-controlled-collection")

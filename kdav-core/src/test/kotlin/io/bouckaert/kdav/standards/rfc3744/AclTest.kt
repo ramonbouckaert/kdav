@@ -28,8 +28,8 @@ import kotlin.test.assertEquals
  *
  * kdav stores the result as the permissions and POSIX ACL of the file. That can express less than an ACL of this RFC.
  * So a large part of these tests is about requests that must be refused with the right condition code, because they ask
- * for something that Linux could not enforce. The deviations D-3744-2 to D-3744-6 in PLAN.md say what is missing, and
- * each has an ignored test here.
+ * for something that Linux could not enforce. The ignored tests are about the rest: what the RFC describes, but
+ * kdav cannot do.
  */
 class AclTest {
     /** The ACE that the owner of a new file usually has. */
@@ -43,8 +43,8 @@ class AclTest {
      * > body.
      *
      * Five requests follow each other for one file. After each, only its own ACEs may be there, so nothing is left of
-     * the one before. Deny ACEs that kdav adds are left out of the comparison (D-3744-6). The content of the file must
-     * not have been touched.
+     * the one before. Deny ACEs that kdav adds are left out of the comparison. The content of the file must not have
+     * been touched.
      */
     @Test
     fun `8_1 an ACL request replaces the ACEs`() = aclTest {
@@ -121,13 +121,16 @@ class AclTest {
      * > Unless the non-inherited and non-protected ACEs of the DAV:acl property of the resource can be updated to be
      * > exactly the value specified in the ACL request, the ACL request MUST fail.
      *
-     * A POSIX ACL has one entry for each principal and no order. So kdav accepts an ACL if everybody gets the access
-     * that it asks for, and reports it in its own form: in a fixed order, and with ACEs for one principal merged. This
-     * is deviation D-3744-6 in PLAN.md, and the reason why the test is ignored.
-     *
      * The test would send an ACE for everybody before one for the owner, and expect them in this order.
      */
-    @Ignore("D-3744-6: an ACL is accepted if POSIX can give everyone that access, and is then reported in POSIX form")
+    @Ignore(
+        "kdav stores an ACL only as the POSIX ACL of the file, which has one entry for each principal, no order, and " +
+            "nothing that denies. So it cannot give an ACL back exactly as it was sent. It accepts one if POSIX can " +
+            "give everybody that access, and then reports it in POSIX form: in a fixed order, with ACEs for the same " +
+            "principal merged, and with deny ACEs only where they make a difference. Those can be new: the entry of " +
+            "a user replaces those of their groups, so a user can have less than a group that they are in, and that " +
+            "is reported as a deny ACE.",
+    )
     @Test
     fun `8_1 the ACEs are exactly those in the request`() = aclTest {
         send("PUT", "/a", "x")
@@ -201,7 +204,7 @@ class AclTest {
      *
      * By the rules of the RFC, the first ACE that matches decides. If a group is denied something, a later grant to one
      * of its members has no effect. A POSIX ACL has no order, and would give that member access. So kdav must refuse
-     * such an ACL (D-3744-2) and not store something that is less strict.
+     * such an ACL and not store something that is less strict.
      *
      * In the last request the deny comes after everything that could conflict with it. That can be stored, and must
      * come back in the same order.
@@ -229,13 +232,17 @@ class AclTest {
      * > ACEs are maintained in a particular order, and are evaluated until all of the permissions required by the
      * > current request have been granted
      *
-     * A POSIX ACL only grants, and has no order. This is deviation D-3744-2 in PLAN.md, and the reason why the test is
-     * ignored. kdav refuses the request, as the test above shows.
+     * The test above shows how kdav refuses such a request.
      *
      * The test would deny a group permission to read, and then grant it to a user who is in the group. The three ACEs
      * must come back as they were sent.
      */
-    @Ignore("D-3744-2: a POSIX ACL cannot deny anything, and its order has no meaning")
+    @Ignore(
+        "kdav stores an ACL only as the POSIX ACL of the file, whose entries can only grant and have no order. By " +
+            "the rules of the RFC, the ACE that denies the group comes first and decides, so its member gets no " +
+            "access. On Linux the member would get it. kdav refuses an ACL that would be less strict in reality than " +
+            "it says, with the condition no-ace-conflict.",
+    )
     @Test
     fun `5_5 an ACE can deny a group what a later one grants to a member`() = aclTest {
         send("PUT", "/a", "x")
@@ -249,7 +256,7 @@ class AclTest {
      * > This is a catchall error code indicating that an implementation-specific ACL restriction has been violated.
      *
      * On Linux only the owner can change permissions, always and nobody else. So this privilege can neither be granted
-     * to others nor denied to them (D-3744-5).
+     * to others nor denied to them.
      */
     @Test
     fun `8_1_1 no-ace-conflict for the privilege to change the ACL`() = aclTest {
@@ -365,12 +372,16 @@ class AclTest {
      * > The DAV:bind privilege allows a method to add a new member URL to the specified collection
      *
      * The RFC divides `write` into four privileges, for instance to let somebody add files without letting them delete
-     * any. POSIX has one permission for all of it. This is deviation D-3744-4 in PLAN.md, and the reason why the test
-     * is ignored. The four are marked as abstract, which
-     * [section 3](https://www.rfc-editor.org/rfc/rfc3744.html#section-3) allows, and can be denied to a user in the
-     * configuration.
+     * any. In kdav they are marked as abstract, which
+     * [section 3](https://www.rfc-editor.org/rfc/rfc3744.html#section-3) allows. The test would expect that each can be
+     * granted alone.
      */
-    @Ignore("D-3744-4: POSIX has one permission for everything that changes a file or collection")
+    @Ignore(
+        "kdav stores an ACL only as the POSIX ACL of the file, and POSIX has one permission for everything that " +
+            "changes a file or directory. Whoever may add names to a directory can also remove them, for example. So " +
+            "these four privileges can only be granted together, as write. What an ACL cannot do, the configuration " +
+            "can: it can deny each of them to a user.",
+    )
     @Test
     fun `3_3 3_4 3_9 and 3_10 the parts of write can be granted separately`() = aclTest {
         send("MKCOL", "/c")
@@ -387,11 +398,15 @@ class AclTest {
      *
      * > The DAV:write-acl privilege controls use of the ACL method to modify the DAV:acl property of the resource.
      *
-     * POSIX has no permission for removing the locks of others, for seeing the ACL, or for letting somebody else change
-     * it. This is deviation D-3744-5 in PLAN.md, and the reason why the test is ignored. Whoever can read a file in
-     * kdav can see its ACL, and only the owner can change it.
+     * The test would expect that each of these privileges can be granted alone, and also the two for reading an ACL and
+     * for reading the user's own privileges.
      */
-    @Ignore("D-3744-5: POSIX has no permission for these")
+    @Ignore(
+        "kdav stores an ACL only as the POSIX ACL of the file, and POSIX has no permission for removing the locks of " +
+            "others, for seeing the ACL, or for letting somebody else change it. In kdav, whoever can read a file " +
+            "can also see its ACL and their own privileges. Only the owner of the file can change its ACL, as Linux " +
+            "demands, and nobody can remove the lock of somebody else.",
+    )
     @Test
     fun `3_5 to 3_8 unlocking and the use of the ACL can be granted`() = aclTest {
         send("PUT", "/a", "x")
@@ -450,8 +465,8 @@ class AclTest {
      * > principals for the resource.
      *
      * The first four exist in the RFC, or are properties that could name somebody, but Linux has no permissions for
-     * them (D-3744-3). The others are the numbers of a user and a group that kdav does not know. A client cannot have
-     * found them anywhere, so they are probably a mistake.
+     * them. The others are the numbers of a user and a group that kdav does not know. A client cannot have found them
+     * anywhere, so they are probably a mistake.
      */
     @Test
     fun `8_1_1 allowed-principal`() = aclTest {
@@ -471,11 +486,15 @@ class AclTest {
      *
      * > `<!ELEMENT principal (href | all | authenticated | unauthenticated | property | self)>`
      *
-     * A POSIX ACL has no entries for "everybody who is logged in", for "everybody who is not", or for "this principal".
-     * This is deviation D-3744-3 in PLAN.md, and the reason why the test is ignored. kdav refuses these principals, as
-     * the test above shows.
+     * The test above shows how kdav refuses these principals. This one would grant each of them permission to read, and
+     * expect the same ACE back.
      */
-    @Ignore("D-3744-3: a POSIX ACL has no entries for these")
+    @Ignore(
+        "kdav stores an ACL only as the POSIX ACL of the file. That has entries for users, for groups and for " +
+            "everybody, but none for everybody who is logged in, for everybody who is not, or for the principal that " +
+            "the resource itself stands for. Linux could not enforce such an ACE, so kdav refuses it with the " +
+            "condition allowed-principal.",
+    )
     @Test
     fun `5_5_1 an ACE can be for everybody who is logged in, or not, or for the principal itself`() = aclTest {
         send("PUT", "/a", "x")

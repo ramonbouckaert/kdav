@@ -276,7 +276,8 @@ class BasicSearchTest {
      *
      * The section also says that NULL is less than all other values. Appendix A and the example in
      * [section 5.11.1](https://www.rfc-editor.org/rfc/rfc5323.html#section-5.11.1) say that such a comparison is
-     * unknown. kdav follows those for conditions, and this section for the order of results. PLAN.md explains it.
+     * unknown. kdav follows those for conditions. For the order of results it follows this section, because
+     * [section 5.6](https://www.rfc-editor.org/rfc/rfc5323.html#section-5.6) says the same.
      */
     @Test
     fun `5_5_3 an empty string is not NULL, and less than any other`() = webDavTest {
@@ -562,7 +563,8 @@ class BasicSearchTest {
      * > specified, it defaults to "xs:string".
      *
      * The type decides which spellings are equal: 1.50 and 1.5 as decimals, `true` and 1 as booleans, 1e3 and 1000 as
-     * floating-point numbers. The types here are only a selection. PLAN.md says which ones kdav has.
+     * floating-point numbers. The types here are only a selection. kdav has the types of XML Schema for
+     * numbers, booleans, dates, times, strings and URIs. The others, such as `duration`, are refused with 422.
      */
     @Test
     fun `5_11 types`() = webDavTest {
@@ -720,14 +722,14 @@ class BasicSearchTest {
      * > Servers SHOULD indicate scores for the DAV:contains condition by adding a DAV:score XML element to the
      * > DAV:response element. ... The value is a string representing the score, an integer from zero to 10000 inclusive
      *
-     * ZFS has no index of contents, so kdav would have to read every file for each search. This is deviation D-5323-1
-     * in PLAN.md, and the reason why the test is ignored. kdav refuses the operator with 422, as for any operator that
-     * it does not know.
-     *
      * The test would search for a word that one of two files contains. That file must be the only result, and must have
      * a score.
      */
-    @Ignore("D-5323-1: ZFS has no index of contents, so each search would read every file")
+    @Ignore(
+        "This operator is optional. ZFS has no index of what is in files, so kdav would have to read every file in " +
+            "the scope for each search. An index of its own would be a database next to the files, which kdav " +
+            "deliberately does not have. It refuses the operator with 422, as any operator that it does not know.",
+    )
     @Test
     fun `5_16 contains searches the contents of files, and gives each result a score`() = webDavTest {
         send("PUT", "/a", "Peter Forsberg")

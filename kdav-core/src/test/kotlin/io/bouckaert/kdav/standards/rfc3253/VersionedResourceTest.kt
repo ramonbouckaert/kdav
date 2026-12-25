@@ -125,8 +125,7 @@ class VersionedResourceTest {
      * > (DAV:no-version-delete): A server MAY fail an attempt to DELETE a version.
      *
      * Each method has its own condition code. The version must have its content at the end, and nothing may be at the
-     * destination of the MOVE. That versions cannot be deleted is deviation D-3253-11 in PLAN.md, with an ignored test
-     * in [OptionalFeatureTest].
+     * destination of the MOVE. An ignored test in [OptionalFeatureTest] says why a version cannot be deleted.
      */
     @Test
     fun `3_10 3_12 3_13 3_15 a version cannot be changed, moved or deleted`() = webDavTest {
@@ -163,14 +162,16 @@ class VersionedResourceTest {
      * > This property is removed when the resource is checked out, and then added back (identifying a new version) when
      * > the resource is checked back in.
      *
-     * kdav stores no state. It compares the file with its latest version, and a file whose properties are the same
-     * again looks as if it had never been changed. This is deviation D-3253-13 in PLAN.md, and the reason why the test
-     * is ignored.
-     *
      * The test would change a property and change it back. The file must still be checked out, since nobody has sent
      * CHECKIN.
      */
-    @Ignore("D-3253-13: kdav knows only that the file is the same as its version again")
+    @Ignore(
+        "kdav does not store whether a file is checked out. It compares the file with its latest version in the " +
+            "snapshots. If somebody changes a property and changes it back, the file is the same as that version " +
+            "again, so it looks as if it had never been changed, and counts as checked in. To know better, kdav " +
+            "would have to record every change, but it deliberately keeps no metadata besides the snapshots. This " +
+            "only concerns properties and the content type: writing the content always counts as a change.",
+    )
     @Test
     fun `3_12 a file stays checked out when a property is changed back`() = webDavTest {
         send("PUT", "/a", "one")
@@ -294,11 +295,15 @@ class VersionedResourceTest {
      * > (DAV:preserve-versioning-properties): When a resource is moved from a source URL to a destination URL, a
      * > property defined by this document MUST have the same value at the destination URL as it had at the source URL.
      *
-     * A snapshot has the file only at the path that it had then. So kdav does not find the versions of a file that has
-     * been moved. This is deviation D-3253-3 in PLAN.md, and the reason why the test is ignored. The versions can still
-     * be read at their own URLs.
+     * The test would move a file that has a version. The file must have the same version at its new URL.
      */
-    @Ignore("D-3253-3: snapshots have the file only at its old path")
+    @Ignore(
+        "kdav finds the versions of a file by looking for its path in the ZFS snapshots, and a snapshot has the file " +
+            "only at the path that it had at that time. After a MOVE nothing leads from the new path to the old one, " +
+            "so the file has no earlier versions. kdav would have to record every move to follow the file, but it " +
+            "deliberately keeps no metadata besides the snapshots. Nothing is lost: the earlier versions can still " +
+            "be read at their own URLs.",
+    )
     @Test
     fun `3_15 MOVE keeps the versions`() = webDavTest {
         val version = versionedFile("/a")
@@ -331,14 +336,15 @@ class VersionedResourceTest {
      * > automatically checked out because of its DAV:auto-version property, the request MUST have created a new version
      * > in the version history of the DAV:checked-out version.
      *
-     * In kdav a version is only made when a client asks for one. This is deviation D-3253-12 in PLAN.md, and the reason
-     * why the test is ignored. Programs like Office lock every file that they open, so each session would otherwise
-     * leave a snapshot of the whole dataset behind.
-     *
      * The test would change a file under a lock and then remove the lock. The file must be checked in, as a new
      * version.
      */
-    @Ignore("D-3253-12: a version is made only when a client asks")
+    @Ignore(
+        "kdav makes a version only when a client asks for one, because each needs a snapshot of the whole dataset. " +
+            "Programs like Office lock every file that they open, so if UNLOCK made versions, every session would " +
+            "leave a snapshot behind that keeps deleted data on the disk. The file stays checked out until a client " +
+            "sends CHECKIN, or until something else makes a snapshot.",
+    )
     @Test
     fun `3_16 UNLOCK checks in a file that was changed while it was locked`() = webDavTest {
         val version = versionedFile("/a")

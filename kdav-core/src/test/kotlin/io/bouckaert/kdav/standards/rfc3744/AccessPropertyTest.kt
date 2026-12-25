@@ -382,7 +382,7 @@ class AccessPropertyTest {
      *
      * > `<!ELEMENT inherited-acl-set (href*)>`
      *
-     * The property has to exist, and is always empty in kdav. This goes with the deviation in the next test.
+     * The property has to exist, and is always empty in kdav. The next test says why.
      */
     @Test
     fun `5_7 no other resources are said to control access`() = aclTest {
@@ -398,14 +398,15 @@ class AccessPropertyTest {
      * > that resource) grant the privilege, but so must the ACL of each resource identified in the
      * > DAV:inherited-acl-set property of that resource.
      *
-     * On Linux a file can only be reached with permission to search all directories above it, so they do control
-     * access. But the property would say that every privilege is needed on them, such as permission to write to the
-     * directory for changing the file, and that is not true. This is deviation D-3744-1 in PLAN.md, and the reason why
-     * the test is ignored.
-     *
      * The test would expect the collection that a file is in.
      */
-    @Ignore("D-3744-1: search permission on the collections above is needed, but this property does not say so")
+    @Ignore(
+        "On Linux a file can only be reached by somebody who may search all directories above it, so these do " +
+            "control access. But the property would say more than that: that every privilege is needed on them as " +
+            "well, such as permission to write to the directory in order to change the file. That is not true, and " +
+            "the RFC has no way to name only the permission to search. So clients would draw wrong conclusions from " +
+            "it, and kdav always sends it empty.",
+    )
     @Test
     fun `5_7 inherited-acl-set lists the other resources that control access`() = aclTest {
         send("MKCOL", "/c")

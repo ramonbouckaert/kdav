@@ -556,7 +556,7 @@ public class ZfsStore private constructor(
                     writeAttributes(current.path, upload)
                     open(upload, READ).use { replaceContent(it, current) }
                     try {
-                        // The client's time counts, even if it makes the file older (D-4918-4 in PLAN.md).
+                        // The client's time counts, even if it makes the file older.
                         upload.modified?.let { setModified(current.path, it) }
                     } catch (_: FileSystemException) {
                         // Only the file's owner may do this. The content is already written, so carry on.

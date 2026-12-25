@@ -105,8 +105,8 @@ class VersionControlTest {
      *
      * > It can be applied to a versionable resource or to a version-controlled resource.
      *
-     * Where nothing exists, the answer is 404. A collection cannot have versions in kdav (D-3253-16 in PLAN.md), so the
-     * method is not allowed there, and must not be in `Allow` either.
+     * Where nothing exists, the answer is 404. A collection cannot have versions in kdav, so the method is not
+     * allowed there, and must not be in `Allow` either.
      */
     @Test
     fun `3_5 there has to be something that can have versions`() = webDavTest {

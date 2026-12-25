@@ -30,11 +30,14 @@ class PutTest {
      * has other content but an earlier time, as when somebody replaces a photo with an older one. According to the RFC,
      * `Last-Modified` would have to be later after it.
      *
-     * kdav keeps the time that the client gives, so it goes back. This is deviation D-4918-4 in PLAN.md, and the reason
-     * why the test is ignored. A cache that goes by `ETag` still notices the change, because that is never the same for
-     * different content: `ModificationTimeTest` checks this.
+     * A cache that goes by `ETag` still notices the change: `ModificationTimeTest` checks this.
      */
-    @Ignore("D-4918-4: a file gets the modification time that the client gives it")
+    @Ignore(
+        "Files keep the modification time that a client gives them, so that it is the same on the server as on the " +
+            "user's computer. If a file is replaced by an older one, its time goes back, and Last-Modified with it. " +
+            "A cache that only compares dates can miss such a change. One that compares the ETag cannot, because " +
+            "that is never the same for different content.",
+    )
     @Test
     fun `8_8 Last-Modified increases whenever the content changes`() = webDavTest {
         val (old, new) = listOf("1700000000", "1600000000").map { time ->
@@ -115,8 +118,8 @@ class PutTest {
      * > overwritten.
      *
      * The name `/a` has no extension, and the content is not an image. So a server that worked the type out for itself
-     * could not arrive at `image/svg+xml`: it has to have stored what the client said. How it is stored is described in
-     * docs/ZFS.md.
+     * could not arrive at `image/svg+xml`: it has to have stored what the client said. kdav does this in the extended
+     * attribute `user.mime_type` of the file, where other programs look for it too.
      */
     @Test
     fun `9_7_1 the media type sent by the client is kept`() = webDavTest {

@@ -387,8 +387,7 @@ class BindingTest {
      *
      * > A DAV:allprop PROPFIND request SHOULD NOT return any of the properties defined by this document.
      *
-     * `propname` must list `resource-id`, which shows that it is there. kdav does not have `parent-set`; see D-5842-3
-     * in PLAN.md.
+     * `propname` must list `resource-id`, which shows that it is there. kdav does not have `parent-set`.
      */
     @Test
     fun `3 allprop leaves these properties out`() = webDavTest {
@@ -421,13 +420,14 @@ class BindingTest {
      *
      * > It contains an href/segment pair for each collection that has a binding to the resource.
      *
-     * The property is optional, and kdav does not have it. This is deviation D-5842-3 in PLAN.md, and the reason why
-     * the test is ignored: ZFS counts the names of a file, but does not tell where they are.
-     *
      * The test would give a file a name in a second collection. The property must then have both collections, each with
      * the name that the file has there.
      */
-    @Ignore("D-5842-3: ZFS does not say where the hard links of a file are")
+    @Ignore(
+        "This property is optional. ZFS counts the names of a file, but does not say where they are. To find them, " +
+            "kdav would have to look through the whole dataset for every request, or keep a list of its own, which " +
+            "would be wrong as soon as another program adds or removes a hard link.",
+    )
     @Test
     fun `3_2 parent-set has every collection with a binding to the resource`() = webDavTest {
         create("/a", "/c/")

@@ -348,9 +348,9 @@ class BindMethodsTest {
      *
      * > (DAV:binding-allowed): The resource identified by the DAV:href supports multiple bindings to it.
      *
-     * The RFC has this condition for servers that support bindings only for some resources. kdav is one of them, which
-     * is recorded as D-5842-1 in PLAN.md. The refusal must be a clean one, also for a collection without the slash at
-     * the end and for the root.
+     * The RFC has this condition for servers that support bindings only for some resources. kdav is one of them: it
+     * supports them for files. The refusal must be a clean one, also for a collection without the slash at the end and
+     * for the root.
      */
     @Test
     fun `4 binding-allowed, because collections cannot have several bindings`() = webDavTest {
@@ -366,13 +366,16 @@ class BindMethodsTest {
      * > Creating a new binding to a collection makes each resource associated with a binding in that collection
      * > accessible via a new URI
      *
-     * ZFS has no hard links to directories, and neither has any other common file system on Linux. This is deviation
-     * D-5842-1 in PLAN.md, and the reason why the test is ignored. kdav refuses the request, as the test above shows.
+     * The test above shows how kdav refuses such a request.
      *
      * The test would bind a second name to a collection. Both names must have the same `resource-id`, and a file that
      * is created through one of them must be there through the other.
      */
-    @Ignore("D-5842-1: ZFS cannot make hard links to directories")
+    @Ignore(
+        "A binding in kdav is a hard link, and ZFS has no hard links to directories, like all common file systems on " +
+            "Linux. The RFC lets a server support bindings only for some resources. kdav supports them for files, " +
+            "and refuses them for collections with the condition binding-allowed.",
+    )
     @Test
     fun `4 a collection can have several bindings`() = webDavTest {
         create("/c/")
@@ -388,14 +391,16 @@ class BindMethodsTest {
      * > The BIND method modifies the collection identified by the Request-URI, by adding a new binding from the segment
      * > specified in the BIND body to the resource identified in the BIND body.
      *
-     * To a client a dataset looks like any other collection. But a hard link cannot lead from one dataset to another.
-     * This is deviation D-5842-2 in PLAN.md, and the reason why the test is ignored. kdav refuses such requests with
-     * `cross-server-binding`, which is meant for a similar case.
+     * To a client a dataset looks like any other collection.
      *
      * The test would bind files into the dataset `quota` that is mounted in the test directory, with BIND and REBIND.
      * The new name must lead to the same resource.
      */
-    @Ignore("D-5842-2: a hard link cannot lead to another dataset")
+    @Ignore(
+        "A binding in kdav is a hard link. Every ZFS dataset is a file system of its own, and a hard link cannot " +
+            "lead from one file system to another. kdav refuses such requests with the condition " +
+            "cross-server-binding, which the RFC has for a similar case, a resource on another server.",
+    )
     @Test
     fun `4 and 6 a binding can be in another dataset than the file`() = webDavTest(root = { testRoot }) {
         val other = Files.createTempDirectory(testRoot.resolve("quota"), "test-")

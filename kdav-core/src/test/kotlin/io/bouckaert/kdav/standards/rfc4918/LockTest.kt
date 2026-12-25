@@ -237,7 +237,7 @@ class LockTest {
      * lock with a depth of 0 does not include the file, so it must be possible afterwards.
      *
      * [section 7.4](https://www.rfc-editor.org/rfc/rfc4918.html#section-7.4) asks for a plain 423 in this case, which
-     * contradicts this section. Why kdav follows this one is in PLAN.md.
+     * contradicts this section. kdav follows this one, because it is more specific and has an example.
      */
     @Test
     fun `9_10_3 a locked member prevents a Depth infinity lock and nothing is locked`() = webDavTest {

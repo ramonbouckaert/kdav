@@ -32,11 +32,14 @@ class MoveTest {
      * `/b` is deleted, and later an older file is moved there. For the URL, `Last-Modified` would have to be later than
      * it was for the deleted file. But that file is gone, and with it the only record of its time.
      *
-     * kdav keeps the modification time of a moved file, so it goes back in this case. This is deviation D-4918-3 in
-     * PLAN.md, and the reason why the test is ignored. When the MOVE itself replaces the old file, kdav can compare the
-     * two: [CopyMoveTest] has that case. The `ETag` is new in both.
+     * When the MOVE itself replaces the old file, kdav can compare the two: [CopyMoveTest] has that case.
      */
-    @Ignore("D-4918-3: a moved file keeps its modification time")
+    @Ignore(
+        "A moved file keeps its modification time, so Last-Modified goes back if the file is older than the one that " +
+            "was at this URL before. To prevent that, kdav would have to remember the times of deleted files, but it " +
+            "keeps no record of them. Giving the file a new time instead would lose the time when it was really last " +
+            "changed. The ETag is new in any case, so a cache that compares it still notices the other file.",
+    )
     @Test
     fun `8_8 Last-Modified increases when an older file takes over a URL`() = webDavTest {
         val now = Instant.now()

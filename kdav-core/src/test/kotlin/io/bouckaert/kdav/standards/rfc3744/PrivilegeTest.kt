@@ -246,7 +246,7 @@ class PrivilegeTest {
      * > UNLOCK with the correct lock token.
      *
      * bob knows the token of alice's lock, which anybody can find with PROPFIND. The answer must name the privilege
-     * `unlock`. Nobody can get it in kdav (D-3744-5 in PLAN.md). alice can remove the lock without it.
+     * `unlock`. Nobody can get it in kdav. alice can remove the lock without it.
      */
     @Test
     fun `3_5 another user cannot remove a lock without the unlock privilege`() = webDavTest(

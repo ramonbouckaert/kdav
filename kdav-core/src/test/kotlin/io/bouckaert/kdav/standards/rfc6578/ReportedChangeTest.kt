@@ -199,14 +199,16 @@ class ReportedChangeTest {
      * > the removal of the member, if the removal occurs before the client has had a chance to execute a
      * > synchronization report.
      *
-     * kdav compares the snapshot of the last report with one of the present state. This file is in neither of them, so
-     * kdav cannot know about it. This is deviation D-6578-1 in PLAN.md, and the reason why the test is ignored.
-     *
-     * The effect is small: a client that has uploaded a file, which somebody else deletes before the client's next
-     * report, is not told. It finds out when it asks for the file or lists the collection.
+     * The test would add a file and delete it again between two reports. The second report must have it as removed.
      */
     @Test
-    @Ignore("D-6578-1: a member that was added and removed between two snapshots is in neither")
+    @Ignore(
+        "kdav finds out what has changed by comparing the ZFS snapshot of the last report with one of the present " +
+            "state. A file that was added and removed in between is in neither of them, so kdav does not know that " +
+            "it ever existed. The effect is small: a client that has uploaded a file, which somebody else deletes " +
+            "before the client's next report, is not told. It finds out when it asks for the file or lists the " +
+            "collection.",
+    )
     fun `3_5_2 a member that was added and then removed`() = changeTest {
         val reported = changes {
             send("PUT", "/c/new", "x")

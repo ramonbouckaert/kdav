@@ -18,9 +18,8 @@ import kotlin.test.assertNull
  * CHECKIN (RFC 3253 [section 4.4](https://www.rfc-editor.org/rfc/rfc3253.html#section-4.4)), which creates a new
  * version from a file that has been changed.
  *
- * In the RFC it belongs to the feature `checkout-in-place`, and it is the one part of that which kdav has (D-3253-5 in
- * PLAN.md). A file is checked out by changing it, not by CHECKOUT. [OptionalFeatureTest] has the ignored tests for the
- * rest.
+ * In the RFC it belongs to the feature `checkout-in-place`, and it is the one part of that which kdav has. A file is
+ * checked out by changing it, not by CHECKOUT. [OptionalFeatureTest] has the ignored tests for the rest.
  */
 class CheckinTest {
     /** A PROPPATCH body that sets a dead property to `1`. */
@@ -93,9 +92,8 @@ class CheckinTest {
      * > (DAV:keep-checked-out): If DAV:keep-checked-out is specified in the request body, the DAV:checked-out property
      * > of the checked-out resource MUST have been updated to identify the new version.
      *
-     * kdav cannot do this, because it has no place to store that an unchanged file is checked out (D-3253-5). It must
-     * say so and not create a version, because the client would otherwise believe that the file is in another state
-     * than it is.
+     * kdav cannot do this, because it has no place to store that an unchanged file is checked out. It must say so and
+     * not create a version, because the client would otherwise believe that the file is in another state than it is.
      */
     @Test
     fun `4_4 a file cannot be kept checked out`() = webDavTest {

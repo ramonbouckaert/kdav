@@ -28,7 +28,7 @@ class ZfsQuotaTest {
 
     init {
         val isUsable = Files.isWritable(dataset) && Files.getFileStore(dataset) != Files.getFileStore(testRoot)
-        check(isUsable) { "Quota tests need a dataset at $dataset with a small refquota. See CLAUDE.md" }
+        check(isUsable) { "Quota tests need a dataset at $dataset with a small refquota. See README.md" }
         limit = Files.getFileStore(dataset).totalSpace
         check(limit <= 256 * 1024 * 1024) { "The quota on $dataset is too big to test with. Set refquota to 64M" }
         directory = Files.createTempDirectory(dataset, "test-")

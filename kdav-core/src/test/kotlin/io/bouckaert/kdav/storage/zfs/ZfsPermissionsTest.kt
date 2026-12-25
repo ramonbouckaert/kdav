@@ -19,7 +19,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
-/** How ACLs relate to the files. See `docs/ZFS.md`. */
+/** How the ACLs that clients see relate to the permissions and POSIX ACLs of the files. */
 class ZfsPermissionsTest {
     private fun WebDavTestScope.chmod(path: String, permissions: String) =
         Files.setPosixFilePermissions(directory.resolve(path), PosixFilePermissions.fromString(permissions))

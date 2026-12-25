@@ -21,7 +21,7 @@ class NameSpellingTest {
     private val ignoresCase: Boolean
 
     init {
-        check(Files.isWritable(namesRoot)) { "Name tests need a dataset at $namesRoot. See CLAUDE.md" }
+        check(Files.isWritable(namesRoot)) { "Name tests need a dataset at $namesRoot. See README.md" }
         val directory = createTestDirectory(namesRoot)
         try {
             directory.resolve("\u00FC").writeText("")

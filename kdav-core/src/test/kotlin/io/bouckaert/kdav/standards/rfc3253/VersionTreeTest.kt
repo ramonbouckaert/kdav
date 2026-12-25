@@ -27,8 +27,8 @@ class VersionTreeTest {
      * > identified by the request-URL.
      *
      * The two versions have content of different length, so a server that reported the file itself twice would be
-     * noticed. The successor of the first must be the second. The last property does not exist in kdav (D-3253-2 in
-     * PLAN.md) and is reported with 404.
+     * noticed. The successor of the first must be the second. The last property does not exist in kdav and is
+     * reported with 404.
      */
     @Test
     fun `3_7 the report has every version with the properties that were asked for`() = webDavTest {

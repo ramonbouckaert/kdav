@@ -130,7 +130,7 @@ class SchemaDiscoveryTest {
      *
      * The test checks this in both directions. For each operator in the list it builds a query from the described
      * operands, which must work. Each optional operator of the RFC that is not in the list must be refused with 422.
-     * That is only `contains` (D-5323-1 in PLAN.md).
+     * That is only `contains`.
      */
     @Test
     fun `5_19_8 every optional operator is listed, and works`() = webDavTest {

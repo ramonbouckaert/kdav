@@ -90,8 +90,8 @@ private fun Element.preserved(isRoot: Boolean = true): String = buildString {
  * ([section 4.3](https://www.rfc-editor.org/rfc/rfc4918.html#section-4.3)).
  *
  * The tests are in the order of the sections. Those on section 4.3 are the strictest, since a dead property belongs to
- * the client that made it, and the server must not lose any part of it. kdav keeps dead properties in an extended
- * attribute of the file: see docs/ZFS.md.
+ * the client that made it, and the server must not lose any part of it. kdav keeps dead properties in the extended
+ * attribute `user.kdav.properties` of the file.
  */
 class ProppatchTest {
     /**
@@ -306,12 +306,13 @@ class ProppatchTest {
      * The property `DAV:lastmodified` is not in any RFC. It comes from ownCloud, and lets a client say when a file was
      * last changed. rclone uses it. Setting it changes the modification time of the file, and kdav makes the entity tag
      * from this time. So the tag changes although the content does not.
-     *
-     * This is deviation D-4918-4 in PLAN.md, and the reason why the test is ignored. The cost is one unnecessary
-     * download for clients that already have the file. The opposite, a tag that stays the same for new content, cannot
-     * happen.
      */
-    @Ignore("D-4918-4: a file gets the modification time that the client gives it")
+    @Ignore(
+        "Files keep the modification time that a client gives them, so that it is the same on the server as on the " +
+            "user's computer. The ETag is made from that time, so it changes with it, even if the content stays the " +
+            "same. The cost is one unnecessary download for clients that already have the file. The opposite, an " +
+            "ETag that stays the same for new content, would be worse, and cannot happen.",
+    )
     @Test
     fun `8_6 the entity tag stays the same as long as the body does`() = webDavTest {
         send("PUT", "/a", "x")
@@ -351,13 +352,13 @@ class ProppatchTest {
      * A snapshot has what could be left on the disk if the power went off. So one request after another changes the
      * same two properties to a new value, while the test makes snapshots, up to 200 of them. In every snapshot, both
      * properties must have the same value.
-     *
-     * They do not, because kdav stores the language in `user.xdg.language`, where other programs look for it, and
-     * everything else in `user.kdav.properties`. ZFS replaces each attribute atomically but not both together. This is
-     * deviation D-4918-1 in PLAN.md, and the reason why the test is ignored. If a change fails for any other reason,
-     * the first one is undone.
      */
-    @Ignore("D-4918-1: the language has an attribute of its own, so a power cut can separate it from the others")
+    @Ignore(
+        "kdav stores the language of a file in the attribute user.xdg.language, where other programs look for it, " +
+            "and dead properties in user.kdav.properties. ZFS replaces each attribute atomically, but not both " +
+            "together. So a crash or a power cut at the wrong moment can leave one of the changes without the other. " +
+            "If a change fails for any other reason, kdav undoes the ones before it, and the rule holds.",
+    )
     @Test
     fun `9_2 a power cut leaves all of the changes or none`() = webDavTest {
         send("PUT", "/a", "x")
@@ -621,11 +622,13 @@ class ProppatchTest {
      *
      * The value of `getcontentlanguage` is a language tag, and here that tag is said to be in English. It is an odd
      * thing to say about a tag, but the RFC makes no exception.
-     *
-     * kdav drops it, because the attribute `user.xdg.language` holds nothing but the plain value. This is deviation
-     * D-4918-2 in PLAN.md, and the reason why the test is ignored.
      */
-    @Ignore("D-4918-2: the language is stored as plain text, which has nowhere to keep xml:lang")
+    @Ignore(
+        "kdav stores the language of a file in the attribute user.xdg.language, where other programs look for it. " +
+            "They expect nothing but the plain value there, so there is no place for an xml:lang, and kdav drops it. " +
+            "This only concerns getcontentlanguage, whose value is a language tag and not a text in some language. " +
+            "Dead properties keep their xml:lang.",
+    )
     @Test
     fun `14_26 xml_lang on getcontentlanguage is kept`() = webDavTest {
         send("PUT", "/a", "x")

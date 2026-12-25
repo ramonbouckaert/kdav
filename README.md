@@ -11,8 +11,8 @@ warning, and may in future refuse. kdav would then be unable to act as other Lin
 or to support access control, and would recognise a full disk or an exceeded quota only if the system's messages are
 in English.
 
-It needs Java 27. The tests also need two small ZFS datasets and the litmus WebDAV test suite (see
-[CLAUDE.md](CLAUDE.md)). For `kdav-web`, the first build downloads Node.js and Vite into the folder of that module.
+It needs Java 27, and `./gradlew build` also runs the tests, which need [some preparation](#tests). For `kdav-web`, the
+first build downloads Node.js and Vite into the folder of that module.
 
 ```
 ./gradlew build
@@ -123,7 +123,27 @@ zfs list -t snapshot -o name,used <dataset>
 sudo zfs destroy <dataset>@<snapshot>
 ```
 
-- [PLAN.md](PLAN.md): decisions, deviations from the RFCs, test strategy and order of work
-- [docs/STANDARDS.md](docs/STANDARDS.md): progress against each RFC
-- [docs/ZFS.md](docs/ZFS.md): how WebDAV concepts map to ZFS
-- [docs/CLIENTS.md](docs/CLIENTS.md): which clients kdav is tested for
+## Tests
+
+The tests in `standards` check what each RFC says, section by section. Those in `client` repeat what real clients send.
+Where kdav does not do what an RFC says, there is a test with `@Ignore` that explains why.
+
+The tests need a ZFS dataset at `/kdavtest` that you can write to, or at another path in `KDAV_TEST_ROOT`. It needs
+`acltype=posix` and `xattr=sa`, and two datasets in it: one with a small limit, and one on which a file can be found by
+several names. Some tests make snapshots, for which you need permission:
+
+```
+sudo zfs create -o refquota=64M -o recordsize=4K kdavtest/quota
+sudo zfs create -o normalization=formD -o casesensitivity=insensitive kdavtest/names
+sudo chown $USER /kdavtest /kdavtest/quota /kdavtest/names
+sudo zfs allow $USER snapshot,destroy,mount,hold,release kdavtest
+```
+
+The tests of `kdav-server` run the WebDAV test suite litmus. They also run the server as several Linux users, for which
+you need a range of numbers in `/etc/subuid` and `/etc/subgid`:
+
+```
+sudo apt install litmus uidmap
+```
+
+No test runs the script of `kdav-web`. The build only checks its types.
