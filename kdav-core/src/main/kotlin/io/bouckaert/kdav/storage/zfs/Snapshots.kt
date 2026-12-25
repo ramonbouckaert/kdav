@@ -14,7 +14,7 @@ import java.time.Duration
 import java.time.Instant
 
 /** Makes, finds and removes ZFS snapshots. The names of those that this makes start with [prefix]. */
-internal class Snapshots(prefix: String = "kdav-sync-") : SnapshotStore {
+internal class Snapshots(prefix: String = SnapshotNames.PREFIX) : SnapshotStore {
     private val names = SnapshotNames(prefix)
     private val trials = Trials(::problemWith)
 
@@ -48,20 +48,20 @@ internal class Snapshots(prefix: String = "kdav-sync-") : SnapshotStore {
     }
 
     override fun create(dataset: Dataset): Snapshot =
-        Snapshot(dataset, names.at()).also { zfs("snapshot", it.fullName) }
+        Snapshot(dataset, names.at(Instant.now())).also { zfs("snapshot", it.fullName) }
 
     /** What ZFS calls it. */
     private val Snapshot.fullName: String get() = "${dataset.name}@${name.label}"
 
     override fun find(dataset: Dataset, time: String): Snapshot? =
-        Snapshot(dataset, names.at(time)).takeIf { exists(it) }
+        names.at(time)?.let { Snapshot(dataset, it) }?.takeIf { exists(it) }
 
     override fun latest(dataset: Dataset): Snapshot? = all(dataset).maxByOrNull { it.name.time }
 
     /** All that kdav made. */
     private fun all(dataset: Dataset): List<Snapshot> =
         Files.newDirectoryStream(dataset.snapshots, names.pattern).use { found ->
-            found.map { Snapshot(dataset, names.parse(it.fileName.toString())) }.filter { it.name.made != null }
+            found.mapNotNull { path -> names.parse(path.fileName.toString())?.let { Snapshot(dataset, it) } }
         }
 
     override fun destroyExpired(directory: Path) {
@@ -70,7 +70,7 @@ internal class Snapshots(prefix: String = "kdav-sync-") : SnapshotStore {
         val end = Instant.now() - LIFETIME
         val datasets = mounts.mapNotNull { datasetAt(it) }.distinctBy { it.name }
         for (dataset in datasets.filter { Files.isDirectory(it.snapshots) }) {
-            for (snapshot in all(dataset).filter { checkNotNull(it.name.made) < end }) {
+            for (snapshot in all(dataset).filter { it.name.made < end }) {
                 try {
                     destroy(snapshot)
                 } catch (e: IOException) {
