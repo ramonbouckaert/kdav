@@ -1,10 +1,8 @@
 package io.bouckaert.kdav.storage.zfs
 
-import io.bouckaert.kdav.CONTENT_LANGUAGE
-import io.bouckaert.kdav.contentLanguage
 import io.bouckaert.kdav.createTestDirectory
 import io.bouckaert.kdav.dav
-import io.bouckaert.kdav.davElement
+import io.bouckaert.kdav.protocol.resource.contentLanguage
 import io.bouckaert.kdav.storage.LockRequest
 import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.MemberException
@@ -12,6 +10,8 @@ import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.xml.CONTENT_LANGUAGE
+import io.bouckaert.kdav.xml.davElement
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll

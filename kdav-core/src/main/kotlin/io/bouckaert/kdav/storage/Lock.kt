@@ -23,18 +23,4 @@ public class Lock(
     public val expires: Instant,
     /** How long the lock had left. */
     public val remaining: Duration,
-) {
-    internal fun until(expires: Instant, remaining: Duration): Lock =
-        Lock(token, root, isRootCollection, isExclusive, isInfinite, owner, creator, expires, remaining)
-}
-
-/** What a client asks for in a new lock. The properties are those of [Lock]. */
-public class LockRequest(
-    public val isExclusive: Boolean,
-    public val isInfinite: Boolean,
-    public val owner: Element?,
-    public val timeout: Duration,
 )
-
-/** A new lock. [created] is true if there was nothing at the URL, so an empty file was created there. */
-public class LockResult(public val created: Boolean, public val lock: Lock, public val resource: Resource)

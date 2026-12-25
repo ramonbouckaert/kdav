@@ -1,0 +1,26 @@
+package io.bouckaert.kdav.protocol.method.read
+
+import io.bouckaert.kdav.Privilege
+import io.bouckaert.kdav.protocol.condition.checkPreconditions
+import io.bouckaert.kdav.protocol.content.sendContent
+import io.bouckaert.kdav.protocol.exchange.Exchange
+import io.bouckaert.kdav.protocol.failure.forbidden
+import io.bouckaert.kdav.protocol.listing.sendListing
+import io.bouckaert.kdav.protocol.listing.sendMountDocument
+import io.bouckaert.kdav.protocol.method.DavMethod
+import io.ktor.http.HttpMethod
+
+/** GET, or HEAD, which gets the same answer without a body. */
+internal class GetMethod(override val name: HttpMethod) : DavMethod {
+    override suspend fun Exchange.answer() {
+        rights.require(target, Privilege.Read)
+        val resource = find()
+        if (resource.isCollection) {
+            if (call.request.queryParameters["action"] == "davmount") return sendMountDocument()
+            call.checkPreconditions(resource, isRead = true)
+            return sendListing(resource)
+        }
+        if (resource.redirect != null) forbidden() // RFC 4437 section 5
+        sendContent()
+    }
+}

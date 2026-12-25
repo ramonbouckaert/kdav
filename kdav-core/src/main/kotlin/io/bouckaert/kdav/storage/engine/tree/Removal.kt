@@ -1,0 +1,76 @@
+package io.bouckaert.kdav.storage.engine.tree
+
+import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.engine.file.ResourceFiles
+import io.bouckaert.kdav.storage.engine.operation.Failures
+import io.bouckaert.kdav.storage.engine.part.LockTransfer
+import io.bouckaert.kdav.storage.engine.part.ResourceLocks
+import io.bouckaert.kdav.storage.filesystem.Entry
+import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.filesystem.SNAPSHOT_DIRECTORY
+import java.nio.file.Path
+
+/** Deletes files, and directories with everything in them. */
+internal class Removal(
+    private val files: ResourceFiles,
+    private val fileSystem: FileSystem,
+    private val locks: ResourceLocks,
+    private val transfer: LockTransfer,
+) {
+    /**
+     * Finds what would stop [path] and everything in it being deleted. The [device] is the dataset that it should be
+     * on: a mount point cannot be removed.
+     */
+    fun findObstacles(path: Path, device: Long, lockTokens: Set<String>, failures: Failures) {
+        val entry = fileSystem.entry(path) ?: return // a symlink or special file
+        failures.collect(entry) {
+            if (entry.device != device) throw StoreException(Reason.Forbidden)
+            val permissions = fileSystem.permissions
+            if (permissions.isStuck(entry) || !permissions.canChange(path.parent)) {
+                throw StoreException(Reason.NotPermitted)
+            }
+            locks.requireToken(locks.at(entry), files.pathOf(entry), lockTokens)
+            if (entry.isDirectory) for (child in childrenOf(path)) findObstacles(child, device, lockTokens, failures)
+        }
+    }
+
+    /** Everything but `.zfs`: removing entries in there would destroy snapshots. */
+    private fun childrenOf(directory: Path) =
+        fileSystem.list(directory).filterNot { it.fileName.toString() == SNAPSHOT_DIRECTORY }
+
+    /** Fails if [path], which is in [parent], or anything in it cannot be deleted. */
+    fun requirePossible(path: Path, parent: Entry, lockTokens: Set<String>) {
+        val obstacles = Failures(files, fileSystem)
+        findObstacles(path, parent.device, lockTokens, obstacles)
+        obstacles.requireNone()
+    }
+
+    /** Returns whether [path] is gone. A directory is kept if anything in it could not be deleted. */
+    fun delete(path: Path, device: Long, lockTokens: Set<String>, failures: Failures): Boolean {
+        val entry = fileSystem.entry(path)
+        if (entry == null) {
+            fileSystem.deleteIfExists(path) // a symlink or special file
+            return true
+        }
+        var isGone = false
+        failures.collect(entry) {
+            // Never empty a dataset that is mounted inside this one: its mount point cannot be removed.
+            if (entry.device != device) throw StoreException(Reason.Forbidden)
+            locks.requireToken(locks.at(entry), files.pathOf(entry), lockTokens)
+            // A failure does not stop the rest being deleted.
+            val isEmpty = !entry.isDirectory ||
+                childrenOf(path).map { delete(it, device, lockTokens, failures) }.all { it }
+            if (isEmpty) {
+                transfer.unlinking(entry) { fileSystem.deleteIfExists(path) }
+                isGone = true
+            }
+        }
+        return isGone
+    }
+
+    /** Deletes something that is hidden, as far as possible. */
+    fun discard(temporary: Path) {
+        fileSystem.entry(temporary)?.let { delete(temporary, it.device, emptySet(), Failures(files, fileSystem)) }
+    }
+}

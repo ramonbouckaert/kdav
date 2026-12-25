@@ -1,0 +1,52 @@
+package io.bouckaert.kdav.storage.engine.resource
+
+import io.bouckaert.kdav.storage.PropertyStore
+import io.bouckaert.kdav.storage.Resource
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.engine.operation.Coordinator
+import io.bouckaert.kdav.storage.engine.operation.Session
+import io.bouckaert.kdav.storage.engine.part.FileUpdates
+import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
+import io.bouckaert.kdav.storage.engine.part.ResourceLocks
+import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.metadata.MetadataStore
+import org.w3c.dom.Element
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+import javax.xml.namespace.QName
+
+internal class FilePropertyStore(
+    private val session: Session,
+    private val fileSystem: FileSystem,
+    private val coordinator: Coordinator,
+    private val describer: ResourceDescriber,
+    private val metadata: MetadataStore,
+    private val locks: ResourceLocks,
+    private val updates: FileUpdates,
+) : PropertyStore {
+    override suspend fun updateProperties(
+        path: ResourcePath,
+        lockTokens: Set<String>,
+        modified: Instant?,
+        isExecutable: Boolean?,
+        update: (Resource) -> Map<QName, Element>,
+    ): Unit = session.io {
+        coordinator.change(path) { current ->
+            val recorded = metadata.readAnyway(current.path)
+            recorded.properties() // fails if they are damaged, rather than overwriting them
+            val updated = update(describer.describe(current, recorded))
+            locks.requireToken(current, lockTokens)
+            // The content stays the same, and so does the entity tag if this is the time that the file has already.
+            val time = modified?.takeIf { it.epochSecond != current.modified.to(TimeUnit.SECONDS) }
+            time?.let { updates.setModified(current.path, it) }
+            isExecutable?.let { fileSystem.permissions.setExecutable(current, it) }
+            try {
+                metadata.writeProperties(current.path, updated)
+            } catch (e: Exception) {
+                if (time != null) fileSystem.setModified(current.path, current.modified)
+                if (isExecutable != null) fileSystem.permissions.restoreExecutable(current)
+                throw e
+            }
+        }
+    }
+}

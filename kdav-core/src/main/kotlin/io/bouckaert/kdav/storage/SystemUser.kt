@@ -39,5 +39,3 @@ public class SystemUser(
         }
     }
 }
-
-public class SystemGroup(public val id: Int, public val name: String)

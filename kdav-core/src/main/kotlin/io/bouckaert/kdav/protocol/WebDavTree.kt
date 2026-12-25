@@ -1,0 +1,109 @@
+package io.bouckaert.kdav.protocol
+
+import io.bouckaert.kdav.User
+import io.bouckaert.kdav.linuxUser
+import io.bouckaert.kdav.protocol.access.principal.PrincipalFinder
+import io.bouckaert.kdav.protocol.access.principal.Principals
+import io.bouckaert.kdav.protocol.access.privilege.MissingPrivilegesException
+import io.bouckaert.kdav.protocol.access.privilege.UserRights
+import io.bouckaert.kdav.protocol.condition.checkIfHeader
+import io.bouckaert.kdav.protocol.content.respondRepresentation
+import io.bouckaert.kdav.protocol.exchange.Exchange
+import io.bouckaert.kdav.protocol.failure.ConditionFailedException
+import io.bouckaert.kdav.protocol.failure.DavException
+import io.bouckaert.kdav.protocol.failure.badRequest
+import io.bouckaert.kdav.protocol.http.host
+import io.bouckaert.kdav.protocol.http.readMethods
+import io.bouckaert.kdav.protocol.method.DavMethod
+import io.bouckaert.kdav.protocol.method.answerWith
+import io.bouckaert.kdav.protocol.redirect.appliesToReferences
+import io.bouckaert.kdav.protocol.redirect.redirect
+import io.bouckaert.kdav.protocol.resource.RequestResources
+import io.bouckaert.kdav.protocol.response.condition
+import io.bouckaert.kdav.protocol.response.href
+import io.bouckaert.kdav.protocol.response.respondError
+import io.bouckaert.kdav.protocol.response.status
+import io.bouckaert.kdav.protocol.url.Target
+import io.bouckaert.kdav.protocol.url.Urls
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.ResourceStore
+import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.SystemUser
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.plugins.origin
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
+import io.ktor.server.response.respond
+
+/**
+ * Answers requests for everything in the [store], and for what else has a URL beneath the same root. With [isSecure],
+ * every client uses HTTPS. Whoever is logged in can find out about the Linux users that are [known].
+ */
+internal class WebDavTree(
+    private val store: ResourceStore,
+    private val isSecure: Boolean,
+    private val known: Collection<SystemUser>,
+) {
+    /**
+     * Answers a [call] from [user], if it is known who they are. Its path has these [segments] beneath the root of this
+     * tree.
+     */
+    suspend fun answer(call: ApplicationCall, user: User?, segments: List<String>) {
+        val store = if (user == null) store else store.actingAs(user)
+        val method = Protocol.methods[call.request.httpMethod] ?: return call.respond(HttpStatusCode.NotImplemented)
+        try {
+            val legal = segments.takeWhile { ResourcePath.isLegal(it) }
+            val exchange = exchange(call, user, store, legal, segments.size)
+            try {
+                exchange.answer(method, excess = segments.size - legal.size)
+            } catch (e: StoreException) {
+                val missing = if (e.reason == Reason.NotPermitted) exchange.rights.missing(e) else emptyList()
+                if (missing.isNotEmpty()) throw MissingPrivilegesException(missing)
+                throw DavException(e.reason.status, e.condition, e.href(exchange.urls))
+            } catch (e: ConditionFailedException) {
+                val hasOtherBody = e.condition != null || call.request.httpMethod in readMethods
+                if (hasOtherBody || !exchange.respondRepresentation(exchange.target, e.status)) throw e
+            }
+        } catch (e: DavException) {
+            call.respondError(e)
+        }
+    }
+
+    /** A [call] whose path has [count] segments beneath the root, starting with [segments]. */
+    private fun exchange(
+        call: ApplicationCall,
+        user: User?,
+        store: ResourceStore,
+        segments: List<String>,
+        count: Int,
+    ): Exchange {
+        val raw = call.request.path()
+        val prefix = raw.split('/').filter { it.isNotEmpty() }.dropLast(count).joinToString("") { "/$it" }
+        val urls = Urls(if (isSecure) "https" else call.request.origin.scheme, call.host, prefix)
+        val target = Target(ResourcePath(segments), raw.endsWith('/'))
+        val principals = lazy { Principals(known, user?.linuxUser) }
+        val finder = PrincipalFinder(store, principals, urls, user, Protocol.propertiesOfPrincipals)
+        val resources = RequestResources(store, finder, urls, user, Protocol.propertiesOfResources)
+        return Exchange(call, target, urls, user, store, UserRights(store, user, urls), resources, principals)
+    }
+
+    /** Answers a request for the target, or for a path that goes on after it with an [excess] of segments. */
+    private suspend fun Exchange.answer(method: DavMethod, excess: Int) {
+        val found = store.findRedirect(target.path)
+        val below = target.path.segments.size + excess - (found?.path?.segments?.size ?: 0)
+        val isForReference = found != null && below == 0 && call.appliesToReferences
+        // Before looking at any conditions, which are for whatever is at the other URL (RFC 9110 section 13.2.1).
+        if (found != null && !isForReference) return redirect(found, below)
+        if (excess > 0) badRequest()
+        checkIfHeader()
+        val reserved = Protocol.reserved.find { target.path.isWithin(it.root) }
+        when {
+            reserved != null -> with(reserved) { answer(method) }
+            // The target of a reference can be a collection, so clients may well add a slash.
+            isForReference -> withoutTrailingSlash().answerWith(method)
+            else -> answerWith(method)
+        }
+    }
+}

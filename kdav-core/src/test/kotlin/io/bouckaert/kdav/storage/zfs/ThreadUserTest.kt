@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.storage.zfs
 
 import io.bouckaert.kdav.storage.SystemUser
+import io.bouckaert.kdav.storage.linux.ThreadUser
 import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertContains

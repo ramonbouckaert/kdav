@@ -1,5 +1,6 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.uri.UriReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

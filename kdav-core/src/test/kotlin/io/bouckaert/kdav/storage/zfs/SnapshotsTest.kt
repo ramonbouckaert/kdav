@@ -6,6 +6,7 @@ import io.bouckaert.kdav.snapshotPrefix
 import io.bouckaert.kdav.snapshotsFor
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.SYNC_TOKEN_PREFIX
+import io.bouckaert.kdav.storage.engine.sync.SyncToken
 import io.bouckaert.kdav.testRoot
 import io.bouckaert.kdav.testStore
 import io.bouckaert.kdav.zfs

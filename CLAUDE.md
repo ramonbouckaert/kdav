@@ -29,53 +29,73 @@ cd kdav-web && npm install && npm run dev                           # work on th
 `kdav-web` (TypeScript, Vite) → resources of `kdav-core` (protocol and storage) → `kdav-server` (config file, Netty,
 `main`). Protocol logic belongs in `kdav-core`, which has Kotlin's explicit API mode on.
 
+### The packages of kdav-core
+
+Groups of packages know each other by interfaces, and each class, interface or object has a file of its own.
+
+- The root package is the public API. `authentication` is behind it, and anything can use `xml` and `uri`.
+- `protocol` is HTTP and WebDAV. `protocol.method` has a `DavMethod` for each HTTP method, and most other packages have
+  one feature each. Of storage, they know only the public interfaces and values in `storage` itself.
+- `storage` is that contract. `ResourceStore` consists of an interface for each role (`LockStore`, `SyncStore`, ...).
+- `storage.engine` keeps resources in files and directories. It uses only the next two.
+- `storage.metadata` is everything that kdav itself records in the file system. `Schema` has all extended attributes,
+  `ReservedNames` the names of hidden files, and `SnapshotNames` those of snapshots.
+- `storage.filesystem` has interfaces for all that kdav needs from the file system. `storage.zfs` and `storage.linux`
+  implement them, and nothing else accesses files.
+
+Parts are put together only in `Protocol`, `UserParts` (for the engine) and `ZfsStore`.
+
 ### A request
 
-1. `Route.webDav` (`WebDav.kt`) authenticates, then makes one `WebDavHandler` per request, with `store.actingAs(user)`.
-2. `WebDavHandler.handle` looks up the HTTP method in the `methods` map. Before that method runs, `answer` handles
-   redirect references, checks the `If` header, and sends paths under reserved roots elsewhere: principals, versions of
-   files and the files of the browser page. These have URLs, but are not resources in the store.
-3. The method checks privileges with `require(...)` and calls the `ResourceStore`. The other files in the package parse
-   and write what it needs, mostly one per feature (`Locks`, `Ordering`, `Search`, `Reports`, ...).
-4. Failures are exceptions. The store throws `StoreException` with a `Reason`, which knows nothing about HTTP; the end of
-   `WebDavHandler.kt` maps each reason to a status and a precondition code. Protocol code throws `DavException`.
+1. `Route.webDav` (`WebDav.kt`) authenticates. `WebDavTree` then makes an `Exchange`: the call and its target, what the
+   user may do, and the store, with `store.actingAs(user)`.
+2. `WebDavTree` looks up the `DavMethod`. Before that answers, it handles redirect references, checks the `If` header,
+   and sends paths under reserved roots to their `ReservedUrls`: principals, versions of files and the files of the
+   browser page. These have URLs, but are not resources in the store.
+3. The method checks privileges with `rights.require(...)` and calls the `store`. The packages of the features parse and
+   write what it needs.
+4. Failures are exceptions. The store throws `StoreException` with a `Reason`, which knows nothing about HTTP;
+   `StoreFailures.kt` maps each reason to a status and a precondition code. Protocol code throws `DavException`.
 
-What a resource supports is stated in several places that have to agree: the `methods` map, `Resource?.methods` (for
-`Allow`), and the compliance classes in the `DAV` header. Live properties are in `computedProperties` in `Properties.kt`,
-and those that `allprop` leaves out are also in `propertiesNotInAll`. `Described` is what PROPFIND, REPORT and SEARCH work
-on, whether it is a resource, a version or a principal.
+A new `DavMethod`, `LiveProperty` or `Report` has to be listed in `Protocol`, in the order that clients get. What a
+resource supports is stated in more places that have to agree: `SupportedMethods` (for `Allow`) and `ComplianceClasses`
+(for the `DAV` header). `Described` is what PROPFIND, REPORT and SEARCH work on, whether it is a resource, a version or
+a principal.
 
 ### Storage
 
-`ResourceStore` is the interface, and its doc comments are the contract. `ZfsStore` is the only implementation. There is
-no database: all state is in the file system.
+The doc comments of `ResourceStore` and its roles are the contract. `ZfsStore` is the only implementation: a
+`StorageEngine` on a `ZfsFileSystem`. There is no database: all state is in the file system.
 
 - Collections are directories and everything else is a regular file. Symlinks and special files are not served.
-- Dead properties, locks, bindings, redirects and member order are extended attributes (constants at the end of
-  `ZfsStore.kt`), with size limits that keep ZFS's writes of them atomic.
+- Dead properties, locks, bindings, redirects and member order are extended attributes, with size limits that keep ZFS's
+  writes of them atomic. People have files with these, so their names and formats must stay as they are.
 - Bindings (RFC 5842) are hard links, so a file can have several paths. Access control (RFC 3744) is POSIX ACLs.
 - Sync tokens (RFC 6578) and versions (RFC 3253) come from ZFS snapshots. Sync snapshots expire; version snapshots are
   never destroyed by kdav.
-- Names that start with `.kdav-`, and `.zfs`, are reserved and hidden (`isReserved`).
+- Names that start with `.kdav-`, and `.zfs`, are reserved and hidden.
 
-Rules inside `ZfsStore` that are easy to break:
+The engine has a class for each role of the store. Those are in packages that do not use each other: what they need from
+one another are the interfaces in `storage.engine.part`. Rules inside the engine that are easy to break:
 
-- Files are accessed in `io { }`, which switches to the dispatcher and to the user's Linux identity, and translates
-  exceptions. That identity belongs to the thread (`ThreadUser`, by `setfsuid`), so a block must not suspend or move to
-  another thread, and virtual threads cannot be used. `asServer { }` goes back to the identity of the process.
-- Uploads are the exception (`receive`), because writing the body suspends. It goes to a temporary file that was opened
-  as the user, and only the commit runs in `asUser { }`. Checks before the upload are repeated in the commit.
-- Changes go through `change(entries) { }`. It holds `changes` for reading and the mutexes, striped by inode, of all
-  entries. Take all of them in one call: nesting can deadlock. Changes to WebDAV locks hold `changes` for writing.
+- Files are accessed in `session.io { }`, which switches to the dispatcher and to the user's Linux identity, and
+  translates exceptions. That identity belongs to the thread (`ThreadUser`, by `setfsuid`), so a block must not suspend
+  or move to another thread, and virtual threads cannot be used. `asServer { }` goes back to the identity of the
+  process.
+- Uploads are the exception (`session.receive`), because writing the body suspends. It goes to a temporary file that was
+  opened as the user, and only the commit runs in `asUser { }`. Checks before the upload are repeated in the commit.
+- Changes go through `coordinator.change(entries) { }`. It holds `changes` for reading and the mutexes, striped by
+  inode, of all entries. Take all of them in one call: nesting can deadlock. Changes to WebDAV locks go through
+  `changeLocks`, which holds `changes` for writing.
 - The `check` and `update` callbacks run while those are held, so preconditions are evaluated right before the change.
-- On datasets with `normalization` or `casesensitivity=insensitive`, a file is found by several names. Compare paths only
-  after `StoredNames` has given the stored spelling.
-- What Java cannot do with files is in `NativeCalls`, `ThreadUser` and `SystemError`, through the foreign function API.
-  That is why everything runs with `--enable-native-access=ALL-UNNAMED`.
+- On datasets with `normalization` or `casesensitivity=insensitive`, a file is found by several names. Compare paths
+  only after `ResourceFiles` has given the stored spelling.
+- What Java cannot do with files is in `storage.linux`, through the foreign function API. That is why everything runs
+  with `--enable-native-access=ALL-UNNAMED`.
 
 ### The browser page
 
-GET on a collection returns a page. `Listing.kt` fills `{path}`, `{rows}` and `{can}` in the built `index.html` of
+GET on a collection returns a page. `Listing` fills `{path}`, `{rows}` and `{can}` in the built `index.html` of
 `kdav-web`, and has to work without JavaScript. The script only adds changes, which it makes with ordinary WebDAV
 requests. No test runs it, so try changes in a browser. After a change to `index.html`, rebuild and restart kdav.
 

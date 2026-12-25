@@ -1,5 +1,6 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.protocol.access.principal.Principals
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.SystemGroup
 import io.bouckaert.kdav.storage.SystemUser

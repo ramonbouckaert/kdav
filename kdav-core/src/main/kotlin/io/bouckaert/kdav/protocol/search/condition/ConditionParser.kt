@@ -1,0 +1,102 @@
+package io.bouckaert.kdav.protocol.search.condition
+
+import io.bouckaert.kdav.protocol.failure.badRequest
+import io.bouckaert.kdav.protocol.failure.unprocessable
+import io.bouckaert.kdav.protocol.http.required
+import io.bouckaert.kdav.protocol.property.Described
+import io.bouckaert.kdav.protocol.property.datatype.datatype
+import io.bouckaert.kdav.protocol.property.value.comparableDatatypes
+import io.bouckaert.kdav.protocol.property.value.scalar
+import io.bouckaert.kdav.xml.DAV_NAMESPACE
+import io.bouckaert.kdav.xml.childElements
+import io.bouckaert.kdav.xml.dav
+import io.bouckaert.kdav.xml.qName
+import org.w3c.dom.Element
+import javax.xml.XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI
+
+/** The condition in a `DAV:where` (RFC 5323 section 5.5). */
+internal fun Element.condition(): Condition = ConditionParser().only(this)
+
+private class ConditionParser {
+    /** How many more there can be. Each has to be looked at for every resource. */
+    private var room = MAX_OPERATORS
+
+    /** The only condition in [parent]. */
+    fun only(parent: Element): Condition = parent.childElements.singleOrNull()?.let { condition(it) } ?: badRequest()
+
+    private fun all(parent: Element): List<Condition> =
+        parent.childElements.ifEmpty { badRequest() }.map { condition(it) }
+
+    private fun condition(operator: Element): Condition {
+        if (--room < 0) unprocessable()
+        if (operator.namespaceURI != DAV_NAMESPACE) unprocessable()
+        return when (operator.localName) {
+            "and" -> all(operator).let { parts -> Condition { firstOf(false, parts, it) } }
+            "or" -> all(operator).let { parts -> Condition { firstOf(true, parts, it) } }
+            "not" -> only(operator).let { part -> Condition { part.test(it)?.not() } }
+            "eq" -> comparison(operator) { it == 0 }
+            "lt" -> comparison(operator) { it < 0 }
+            "lte" -> comparison(operator) { it <= 0 }
+            "gt" -> comparison(operator) { it > 0 }
+            "gte" -> comparison(operator) { it >= 0 }
+            "like" -> like(operator)
+            "is-collection" -> Condition { it.isCollection }
+            "is-defined" -> operator.property().let { name -> Condition { it.value(name) != null } }
+            "language-defined" ->
+                operator.property().let { name -> Condition { it.value(name)?.run { language != null } } }
+            "language-matches" -> languageMatches(operator)
+            else -> unprocessable()
+        }
+    }
+
+    /** The answer [decisive], if one of the [parts] has it. Otherwise the opposite, unless one is unknown. */
+    private fun firstOf(decisive: Boolean, parts: List<Condition>, resource: Described): Boolean? {
+        var isKnown = true
+        for (part in parts) when (part.test(resource)) {
+            decisive -> return decisive
+            null -> isKnown = false
+            else -> {}
+        }
+        return if (isKnown) !decisive else null
+    }
+
+    private fun comparison(operator: Element, accepts: (Int) -> Boolean): Condition {
+        val name = operator.property()
+        val isCaseless = operator.isCaseless
+        val operand = operator.childElements.singleOrNull { it.qName == LITERAL || it.qName == TYPED_LITERAL }
+            ?: badRequest()
+        if (operand.qName == LITERAL) return UntypedComparison(name, operand.textContent, isCaseless, accepts)
+
+        val hasType = operand.hasAttributeNS(W3C_XML_SCHEMA_INSTANCE_NS_URI, "type")
+        val type = if (hasType) operand.datatype else "string"
+        if (type !in comparableDatatypes) unprocessable()
+        val wanted = scalar(checkNotNull(type), operand.textContent, isCaseless) ?: unprocessable()
+        return Condition { resource ->
+            resource.value(name)?.scalar(type, isCaseless)?.let { accepts(it.compareTo(wanted)) }
+        }
+    }
+
+    /** RFC 5323 section 5.15. */
+    private fun like(operator: Element): Condition {
+        val name = operator.property()
+        val pattern = Pattern(operator.literal(), operator.isCaseless)
+        return Condition { resource -> resource.value(name)?.text?.let { pattern.matches(it) } }
+    }
+
+    /** RFC 5323 section 5.12.2. */
+    private fun languageMatches(operator: Element): Condition {
+        val name = operator.property()
+        val wanted = operator.literal().trim().lowercase()
+        return Condition { resource ->
+            resource.value(name)?.run { language != null && "${language.lowercase()}-".startsWith("$wanted-") }
+        }
+    }
+
+    private fun Element.literal(): String = required(LITERAL.localPart).textContent
+
+    private companion object {
+        const val MAX_OPERATORS = 1000
+        val LITERAL = dav("literal")
+        val TYPED_LITERAL = dav("typed-literal")
+    }
+}

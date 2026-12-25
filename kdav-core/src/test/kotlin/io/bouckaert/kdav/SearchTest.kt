@@ -1,5 +1,7 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.protocol.property.value.scalar
+import io.bouckaert.kdav.protocol.search.condition.Pattern
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.ktor.client.statement.bodyAsText

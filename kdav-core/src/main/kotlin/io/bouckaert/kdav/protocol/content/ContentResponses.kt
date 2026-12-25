@@ -1,0 +1,130 @@
+package io.bouckaert.kdav.protocol.content
+
+import io.bouckaert.kdav.Privilege
+import io.bouckaert.kdav.protocol.access.privilege.isDenied
+import io.bouckaert.kdav.protocol.condition.checkPreconditions
+import io.bouckaert.kdav.protocol.exchange.Exchange
+import io.bouckaert.kdav.protocol.http.REPRESENTATION
+import io.bouckaert.kdav.protocol.http.parseRange
+import io.bouckaert.kdav.protocol.http.preferences
+import io.bouckaert.kdav.protocol.http.preferencesApplied
+import io.bouckaert.kdav.protocol.http.respondHead
+import io.bouckaert.kdav.protocol.resource.contentLanguage
+import io.bouckaert.kdav.protocol.resource.contentTypeAt
+import io.bouckaert.kdav.protocol.resource.lastModified
+import io.bouckaert.kdav.protocol.url.Target
+import io.bouckaert.kdav.protocol.url.VersionPath
+import io.bouckaert.kdav.storage.Content
+import io.bouckaert.kdav.storage.Resource
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.StoreException
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.httpMethod
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondOutputStream
+import io.ktor.utils.io.discard
+
+private const val MAX_DISCARDED_BODY = 1024 * 1024L
+
+/** Answers a GET or HEAD for the target, which is a file or a version of one. */
+internal suspend fun Exchange.sendContent() {
+    val version = VersionPath.parse(target.path)
+    val content = store.open(version?.file ?: target.path, version?.id)
+    content.stream.use {
+        val range = call.range(content.resource)
+        val isResumed = range != null && HttpHeaders.IfRange in call.request.headers
+        call.validators(content.resource, isResumed)
+        call.checkPreconditions(content.resource, isRead = true)
+        call.response.header(HttpHeaders.AcceptRanges, "bytes")
+        if (range == null) call.respondContent(HttpStatusCode.OK, target.path, content)
+        else call.respondPart(range, target.path, content, isResumed)
+    }
+}
+
+/**
+ * Answers a request that was not a GET as if it were one for [target], if the client prefers that (RFC
+ * 8144 section 3). Returns false if there is nothing to send, or if another client has already replaced
+ * the [expected] resource, because the client would take that for the result of its own request.
+ */
+internal suspend fun Exchange.respondRepresentation(
+    target: Target,
+    status: HttpStatusCode,
+    expected: Resource? = null,
+): Boolean {
+    if (!call.preferences.wantsRepresentation || user.isDenied(Privilege.Read)) return false
+    // Many clients read nothing until they have sent everything. Sending them a large file before then would
+    // leave both sides waiting, so a long upload that has been refused gets only the status.
+    if (call.request.receiveChannel().discard(MAX_DISCARDED_BODY + 1) > MAX_DISCARDED_BODY) return false
+    val content = try {
+        store.open(target.path)
+    } catch (_: StoreException) {
+        return false // a collection, or there is nothing there
+    }
+    content.stream.use {
+        if (content.resource.redirect != null) return false
+        if (expected != null && expected.etag != content.resource.etag) return false
+        call.preferencesApplied(REPRESENTATION)
+        call.response.header(HttpHeaders.ContentLocation, urls.href(target.path, false))
+        call.validators(content.resource)
+        call.respondContent(status, target.path, content)
+    }
+    return true
+}
+
+/** Reports that the request has stored this [resource] at [target], where there was nothing if it [isNew]. */
+internal suspend fun Exchange.respondStored(target: Target, resource: Resource, isNew: Boolean) {
+    if (respondRepresentation(target, if (isNew) HttpStatusCode.Created else HttpStatusCode.OK, resource)) return
+    resource.etag?.let { call.response.header(HttpHeaders.ETag, it) }
+    call.respond(if (isNew) HttpStatusCode.Created else HttpStatusCode.NoContent)
+}
+
+/** With [isResumed], the client has the rest of the file and its headers, and needs only the entity tag. */
+private fun ApplicationCall.validators(resource: Resource, isResumed: Boolean = false) {
+    resource.etag?.let { response.header(HttpHeaders.ETag, it) }
+    if (!isResumed) response.header(HttpHeaders.LastModified, resource.lastModified)
+}
+
+/** Sends [content], or for a HEAD request only what describes it. */
+private suspend fun ApplicationCall.respondContent(status: HttpStatusCode, path: ResourcePath, content: Content) {
+    val resource = content.resource
+    resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
+    val type = resource.contentTypeAt(path)
+    if (request.httpMethod == HttpMethod.Head) {
+        respondHead(status, type, resource.length)
+    } else {
+        respondOutputStream(type, status, resource.length) { content.stream.copyTo(this) }
+    }
+}
+
+/** The part of the file that a GET asks for. Null for all of it. */
+private fun ApplicationCall.range(resource: Resource): LongRange? {
+    if (request.httpMethod != HttpMethod.Get) return null
+    val header = request.headers.getAll(HttpHeaders.Range)?.singleOrNull() ?: return null
+    // This can also be a date. But a file can change twice in one second, so that would not be reliable enough
+    // (RFC 9110 section 13.1.5).
+    val validator = request.headers[HttpHeaders.IfRange]
+    if (validator != null && (validator != resource.etag || validator.startsWith("W/"))) return null
+    return parseRange(header, resource.length)
+}
+
+/** Sends only this [range] of the [content], or 416 if that is empty (RFC 9110 sections 15.3.7 and 15.5.17). */
+private suspend fun ApplicationCall.respondPart(
+    range: LongRange,
+    path: ResourcePath,
+    content: Content,
+    isResumed: Boolean,
+) {
+    val resource = content.resource
+    if (range.isEmpty()) {
+        response.header(HttpHeaders.ContentRange, "bytes */${resource.length}")
+        return respond(HttpStatusCode.RequestedRangeNotSatisfiable)
+    }
+    response.header(HttpHeaders.ContentRange, "bytes ${range.first}-${range.last}/${resource.length}")
+    if (!isResumed) resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
+    // Not respondOutputStream, which makes up a type if there is none.
+    respond(PartialContent(content, range, if (isResumed) null else resource.contentTypeAt(path)))
+}

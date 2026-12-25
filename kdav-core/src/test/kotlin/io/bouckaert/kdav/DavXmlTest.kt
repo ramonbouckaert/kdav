@@ -1,5 +1,7 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.xml.XmlWriter
+import io.bouckaert.kdav.xml.parseDocument
 import org.xml.sax.SAXException
 import kotlin.test.Test
 import kotlin.test.assertEquals

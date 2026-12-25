@@ -8,6 +8,7 @@ import io.bouckaert.kdav.storage.Grantee.Others
 import io.bouckaert.kdav.storage.Grantee.Owner
 import io.bouckaert.kdav.storage.Grantee.OwningGroup
 import io.bouckaert.kdav.storage.Grantee.User
+import io.bouckaert.kdav.storage.linux.PosixAcl
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

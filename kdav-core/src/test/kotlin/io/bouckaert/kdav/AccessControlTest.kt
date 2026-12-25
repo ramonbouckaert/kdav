@@ -1,5 +1,9 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.protocol.access.acl.Ace
+import io.bouckaert.kdav.protocol.access.acl.aces
+import io.bouckaert.kdav.protocol.access.acl.permissionsFor
+import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.storage.Access
 import io.bouckaert.kdav.storage.Grantee
 import io.bouckaert.kdav.storage.Permissions

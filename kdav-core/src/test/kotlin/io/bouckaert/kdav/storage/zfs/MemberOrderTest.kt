@@ -1,6 +1,9 @@
 package io.bouckaert.kdav.storage.zfs
 
 import io.bouckaert.kdav.storage.Position
+import io.bouckaert.kdav.storage.engine.collection.MemberOrder
+import io.bouckaert.kdav.storage.metadata.format.OrderFormat
+import io.bouckaert.kdav.storage.metadata.record.RecordedOrder
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,18 +50,19 @@ class MemberOrderTest {
     @Test
     fun `any name can be recorded`() {
         val names = listOf("a", "%", "100%25", "two\nlines", "é 漢字 🎄", " ", "\r")
-        val order = parseOrderAttribute(orderAttribute("DAV:custom", names))!!
+        val order = OrderFormat.read(OrderFormat.write(RecordedOrder("DAV:custom", names)))!!
         assertEquals("DAV:custom", order.type)
-        assertEquals(names, order.names())
-        assertEquals(emptyList(), parseOrderAttribute(orderAttribute("DAV:custom", emptyList()))!!.names())
+        assertEquals(names, order.names)
+        val empty = RecordedOrder("DAV:custom", emptyList())
+        assertEquals(emptyList(), OrderFormat.read(OrderFormat.write(empty))!!.names)
     }
 
     @Test
     fun `an attribute can be written by hand, but nonsense is ignored`() {
-        assertEquals(listOf("b", "a"), parseOrderAttribute("urn:x\nb\n\na\n".toByteArray())!!.names())
-        assertEquals(listOf("a"), parseOrderAttribute("urn:x\n%zz\na".toByteArray())!!.names())
+        assertEquals(listOf("b", "a"), OrderFormat.read("urn:x\nb\n\na\n".toByteArray())!!.names)
+        assertEquals(listOf("a"), OrderFormat.read("urn:x\n%zz\na".toByteArray())!!.names)
         for (content in listOf("", "\n", "a\nb", "DAV:unordered\na")) {
-            assertNull(parseOrderAttribute(content.toByteArray()), content)
+            assertNull(OrderFormat.read(content.toByteArray()), content)
         }
     }
 

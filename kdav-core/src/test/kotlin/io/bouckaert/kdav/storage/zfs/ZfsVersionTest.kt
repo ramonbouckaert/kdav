@@ -7,6 +7,8 @@ import io.bouckaert.kdav.snapshotsFor
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.metadata.snapshot.SnapshotNames
+import io.bouckaert.kdav.storage.metadata.snapshot.VersionId
 import io.bouckaert.kdav.testRoot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -89,9 +91,7 @@ class ZfsVersionTest {
 
     @Test
     fun `the names of snapshots say what they are for`() {
-        val dataset = Snapshots.Dataset("pool", testRoot)
-        val snapshots = Snapshots()
-        fun snapshot(label: String) = snapshots.Snapshot(dataset, label)
+        fun snapshot(label: String) = SnapshotNames().parse(label)
         val hash = "0123456789abcdef0123456789abcdef"
         val time = "20261225T103107.123456Z"
         val version = snapshot("kdav-version-$time-12a4e")

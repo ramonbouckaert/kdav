@@ -1,0 +1,67 @@
+package io.bouckaert.kdav.protocol.http
+
+import io.bouckaert.kdav.protocol.failure.DavException
+import io.bouckaert.kdav.protocol.failure.badRequest
+import io.bouckaert.kdav.protocol.failure.forbidden
+import io.bouckaert.kdav.xml.Detacher
+import io.bouckaert.kdav.xml.child
+import io.bouckaert.kdav.xml.dav
+import io.bouckaert.kdav.xml.parseDocument
+import io.bouckaert.kdav.xml.qName
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.receiveChannel
+import io.ktor.utils.io.readBuffer
+import kotlinx.io.readByteArray
+import org.w3c.dom.Element
+import org.xml.sax.SAXException
+import java.io.IOException
+
+internal const val MAX_XML_BODY = 1024 * 1024L
+
+private val externalEntity = Regex("""<!(DOCTYPE|ENTITY)\s[^>\[]*\s(SYSTEM|PUBLIC)\s""")
+
+/** Whether the body is declared to be XML. One that is not declared to be anything gets the benefit of the doubt. */
+internal val ApplicationCall.hasXmlBody: Boolean
+    get() {
+        val header = request.headers[HttpHeaders.ContentType] ?: return true
+        val type = runCatching { ContentType.parse(header) }.getOrNull() ?: return false
+        return type.match(ContentType.Application.Xml) || type.match(ContentType.Text.Xml) ||
+            type.contentSubtype.endsWith("+xml", ignoreCase = true)
+    }
+
+internal suspend fun ApplicationCall.receiveXml(): ByteArray {
+    val body = receiveChannel().readBuffer(MAX_XML_BODY + 1).readByteArray()
+    if (body.size > MAX_XML_BODY) throw DavException(HttpStatusCode.PayloadTooLarge)
+    return body
+}
+
+/** Parses a request body. */
+internal fun parseXml(body: ByteArray): Element = try {
+    parseDocument(body)
+} catch (_: SAXException) {
+    if (externalEntity.containsMatchIn(body.decodeToString())) forbidden("no-external-entities")
+    badRequest()
+} catch (_: IOException) { // invalid character encoding
+    badRequest()
+}
+
+/** Parses a request body that must be the `DAV:` element called [name]. */
+internal fun parseXml(body: ByteArray, name: String): Element =
+    parseXml(body).also { if (it.qName != dav(name)) badRequest() }
+
+/** Reads a [body] that must be the `DAV:` element called [name] if there is one. */
+internal fun optionalElement(body: ByteArray, name: String): Element? =
+    if (body.isEmpty()) null else parseXml(body, name)
+
+/** The first `DAV:` element called [name] in this one. A request without it makes no sense. */
+internal fun Element.required(name: String): Element = child(dav(name)) ?: badRequest()
+
+/**
+ * A copy of [element], which is in the body of a request, that means the same outside it. Fails if all the copies from
+ * one request together would have more added to them than a request can hold.
+ */
+internal fun Detacher.detachFromRequest(element: Element): Element =
+    detach(element) ?: throw DavException(HttpStatusCode.InsufficientStorage)
