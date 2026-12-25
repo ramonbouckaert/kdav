@@ -33,15 +33,13 @@ internal class LocatedResource(
     override val liveNames: Set<QName>
         get() = live.definedOn(this).let { if (resource.hasContent) it + CONTENT_LANGUAGE else it }
 
-    override fun property(name: QName): Write? {
-        val known = live[name]
-        if (known != null) return known.content(this)?.let { content -> { element(name) { content() } } }
-        return resource.properties[name]?.let { { copy(it.withoutObviousDatatype()) } }
-    }
+    override fun property(name: QName): Write? =
+        if (name in live.names) live.property(name, this)
+        else resource.properties[name]?.let { { copy(it.withoutObviousDatatype()) } }
 
-    override fun value(name: QName): PropertyValue? {
-        if (!isReadable) return null
-        val known = live[name]
-        return if (known != null) known.value(this) else resource.properties[name]?.let { PropertyValue(it) }
+    override fun value(name: QName): PropertyValue? = when {
+        !isReadable -> null
+        name in live.names -> live.value(name, this)
+        else -> resource.properties[name]?.let { PropertyValue(it) }
     }
 }

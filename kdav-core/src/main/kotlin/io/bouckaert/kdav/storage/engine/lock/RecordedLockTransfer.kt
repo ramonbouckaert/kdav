@@ -1,7 +1,6 @@
 package io.bouckaert.kdav.storage.engine.lock
 
 import io.bouckaert.kdav.storage.Lock
-import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.part.LockTransfer
@@ -51,10 +50,7 @@ internal class RecordedLockTransfer(
 
     /** Fails if something that has the locks [existing] cannot also have the locks [added]. */
     private fun requireCompatible(existing: List<Lock>, added: List<Lock>, path: ResourcePath) {
-        for (lock in added) {
-            val conflict = existing.find { it.token != lock.token && (it.isExclusive || lock.isExclusive) } ?: continue
-            throw LockedException(conflict, path, isConflict = true)
-        }
+        for (lock in added) requireCompatible(existing.filter { it.token != lock.token }, lock.isExclusive, path)
     }
 
     override fun prepareBinding(source: Entry, target: Path, collection: Entry, replaced: Entry?) {

@@ -51,7 +51,10 @@ internal class PosixPermissions(private val user: SystemUser?) : FilePermissions
     }
 
     private fun aclOf(entry: Entry): PosixAcl =
-        NativeCalls.attribute(entry.path, ACL)?.let { PosixAcl.parse(it) } ?: PosixAcl.ofMode(entry.mode)
+        storedAcl(entry) ?: PosixAcl.ofMode(entry.mode)
+
+    private fun storedAcl(entry: Entry): PosixAcl? =
+        NativeCalls.attribute(entry.path, ACL)?.let { PosixAcl.parse(it) }
 
     override fun replace(entry: Entry, permissions: Map<Grantee, Set<Access>>) =
         replace(entry, aclOf(entry).with(permissions, entry.isDirectory))
@@ -77,14 +80,15 @@ internal class PosixPermissions(private val user: SystemUser?) : FilePermissions
 
     override fun setExecutable(file: Entry, isExecutable: Boolean) {
         if (file.isExecutable == isExecutable) return
+        // Taking it away needs no more than the mode, because in an ACL that sets the mask.
+        if (!isExecutable) return setMode(file.path, file.mode and EXECUTE_BITS.inv())
         val acl = try {
-            NativeCalls.attribute(file.path, ACL)?.let { PosixAcl.parse(it) }
+            storedAcl(file)
         } catch (_: IllegalCallerException) {
             null // the application does not allow native calls
         }
-        // Taking it away needs no more than the mode, because in an ACL that sets the mask.
-        if (acl != null && isExecutable) replace(file, acl.executable())
-        else setMode(file.path, file.modeIf(isExecutable))
+        if (acl != null) replace(file, acl.executable())
+        else setMode(file.path, file.mode and SPECIAL_BITS or PosixAcl.ofMode(file.mode).executable().mode)
     }
 
     override fun restoreExecutable(file: Entry) = setMode(file.path, file.mode)
@@ -99,6 +103,9 @@ internal class PosixPermissions(private val user: SystemUser?) : FilePermissions
 
         /** The bits in a mode that are not permissions: that one, and those that set the user and group. */
         const val SPECIAL_BITS = 0xE00
+
+        /** The bits in a mode that let the owner, the group and everybody else execute a file. */
+        const val EXECUTE_BITS = 0x49
 
         /** The attributes that hold a file's ACL, and the one that new files in a directory get. */
         const val ACL = "system.posix_acl_access"

@@ -33,7 +33,7 @@ internal suspend fun Exchange.source(request: BindingRequest, condition: String)
     val source = urls.resolve(request.href) ?: forbidden("cross-server-binding")
     if (source.path.isFixed) return source
     val resource = store.find(source.path, urls)
-    val isFound = resource != null && (resource.isCollection || !source.hasTrailingSlash)
+    val isFound = resource != null && source.canName(resource.isCollection)
     return if (isFound) source else conflict(condition)
 }
 

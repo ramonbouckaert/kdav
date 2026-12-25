@@ -32,19 +32,18 @@ internal inline fun XmlWriter.answer(resource: Described, style: AnswerStyle, pr
 }
 
 /** The same with the properties called [names]. If that is null, this only says that there is such a resource. */
-internal fun XmlWriter.answer(resource: Described, style: AnswerStyle, names: Set<QName>?) =
-    answer(resource, style) { propertiesOrStatus(resource, style, names) }
-
-/** Writes what is in a `DAV:response` with the properties of [resource] called [names], or only its status. */
-internal fun XmlWriter.propertiesOrStatus(resource: Described, style: AnswerStyle, names: Set<QName>?) {
+internal fun XmlWriter.answer(resource: Described, style: AnswerStyle, names: Set<QName>?) = answer(resource, style) {
     if (names == null) status(HttpStatusCode.OK)
     else properties(PropertyRequest.Only(names), resource, style.omitsMissing)
 }
 
-/** Writes a `DAV:propstat` for properties called [names] of a [resource] that the user may not read. */
-internal fun XmlWriter.unreadable(resource: Described, names: Set<QName>) = element(dav("propstat")) {
-    element(dav("prop")) { names.forEach { element(it) } }
-    unreadable(resource)
+/** Writes the `DAV:propstat` elements that answer [request] for [resource], even if the user may not read it. */
+internal fun XmlWriter.propertiesOrUnreadable(request: PropertyRequest, resource: Described, style: AnswerStyle) {
+    if (resource.isReadable) return properties(request, resource, style.omitsMissing)
+    element(dav("propstat")) {
+        element(dav("prop")) { request.named.forEach { element(it) } }
+        unreadable(resource)
+    }
 }
 
 /** Says that the user may not read [resource]. */

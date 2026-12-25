@@ -21,14 +21,23 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
     fun pathOf(file: Path): ResourcePath =
         ResourcePath(if (file == root) emptyList() else root.relativize(file).map { it.toString() })
 
-    /** Resolves one segment at a time, because the kernel would follow symlinks in parent directories. */
-    fun find(path: ResourcePath): Entry? {
-        var entry = files.entry(root) ?: return null
+    fun find(path: ResourcePath): Entry? = entriesTo(path).elementAtOrNull(path.segments.size)
+
+    /** The first thing on the way to [path] that is not a directory. */
+    fun firstFile(path: ResourcePath): Entry? = entriesTo(path).firstOrNull { !it.isDirectory }
+
+    /**
+     * What there is on the way to [path], from [root] on. This resolves one segment at a time, because the kernel would
+     * follow symlinks in parent directories.
+     */
+    private fun entriesTo(path: ResourcePath): Sequence<Entry> = sequence {
+        var entry = files.entry(root) ?: return@sequence
+        yield(entry)
         for (name in path.segments) {
-            if (!entry.isDirectory) return null
-            entry = files.entry(placeOf(entry, name) ?: return null) ?: return null
+            if (!entry.isDirectory) return@sequence
+            entry = placeOf(entry, name)?.let { files.entry(it) } ?: return@sequence
+            yield(entry)
         }
-        return entry
     }
 
     /** Fails if there is no resource at [path]. */
@@ -44,16 +53,6 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
     /** Whether [path] leads to the same file as [entry], even if the user cannot see that. */
     fun leadsTo(path: ResourcePath, entry: Entry): Boolean =
         files.asServer { find(path)?.isSameFile(entry) == true }
-
-    /** The first thing on the way to [path] that is not a directory. */
-    fun firstFile(path: ResourcePath): Entry? {
-        var entry = files.entry(root) ?: return null
-        for (name in path.segments) {
-            entry = files.entry(placeOf(entry, name) ?: return null) ?: return null
-            if (!entry.isDirectory) return entry
-        }
-        return null
-    }
 
     /** Where the member of [directory] called [name] is, or would be. Null if no resource can have that name. */
     fun placeOf(directory: Entry, name: String): Path? =

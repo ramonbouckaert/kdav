@@ -1,6 +1,5 @@
 package io.bouckaert.kdav.storage.zfs
 
-import io.bouckaert.kdav.User
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.engine.SharedParts
 import io.bouckaert.kdav.storage.engine.StorageEngine
@@ -16,26 +15,20 @@ import java.time.InstantSource
  * files. Symlinks and special files are not served, so nothing outside that directory is reachable. To act as other
  * Linux users, the dispatcher must not use virtual threads.
  */
-public class ZfsStore private constructor(private val engine: StorageEngine) : ResourceStore by engine {
+public class ZfsStore internal constructor(
+    root: Path,
+    dispatcher: CoroutineDispatcher,
+    clock: InstantSource,
+    snapshots: SnapshotStore,
+) : ResourceStore by StorageEngine(
+    SharedParts(realDirectory(root), snapshots, dispatcher, clock),
+    ZfsFileSystem(user = null, StoredNames()),
+) {
     public constructor(
         root: Path,
         dispatcher: CoroutineDispatcher = Dispatchers.IO,
         clock: InstantSource = InstantSource.system(),
     ) : this(root, dispatcher, clock, Snapshots())
-
-    internal constructor(
-        root: Path,
-        dispatcher: CoroutineDispatcher,
-        clock: InstantSource,
-        snapshots: SnapshotStore,
-    ) : this(
-        StorageEngine(
-            SharedParts(realDirectory(root), snapshots, dispatcher, clock),
-            ZfsFileSystem(user = null, StoredNames()),
-        ),
-    )
-
-    override fun actingAs(user: User): ZfsStore = ZfsStore(engine.actingAs(user))
 
     private companion object {
         /** The real path of the directory at [path]. Fails if there is none, or if it is not on ZFS. */

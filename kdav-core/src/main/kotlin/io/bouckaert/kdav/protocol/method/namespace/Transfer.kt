@@ -1,7 +1,7 @@
 package io.bouckaert.kdav.protocol.method.namespace
 
 import io.bouckaert.kdav.protocol.condition.checkPreconditions
-import io.bouckaert.kdav.protocol.content.respondRepresentation
+import io.bouckaert.kdav.protocol.content.respondStored
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.exchange.respondFailures
 import io.bouckaert.kdav.protocol.failure.DavException
@@ -14,7 +14,6 @@ import io.bouckaert.kdav.storage.TransferResult
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.header
-import io.ktor.server.response.respond
 
 /**
  * Does what COPY and MOVE have in common. [transfer] makes the change, and calls `check` right before it with what is
@@ -35,7 +34,5 @@ internal suspend fun Exchange.transfer(
     }
     if (result.failures.isNotEmpty()) return respondFailures(destination, result.failures)
     if (result.created) call.response.header(HttpHeaders.Location, urls.href(destination.path, isCollection))
-    val status = if (result.created) HttpStatusCode.Created else HttpStatusCode.OK
-    if (respondRepresentation(destination, status, result.resource)) return
-    call.respond(if (result.created) HttpStatusCode.Created else HttpStatusCode.NoContent)
+    respondStored(destination, result.resource, result.created)
 }

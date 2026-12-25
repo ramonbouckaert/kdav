@@ -2,6 +2,7 @@ package io.bouckaert.kdav.protocol.search.condition
 
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.failure.unprocessable
+import io.bouckaert.kdav.protocol.http.only
 import io.bouckaert.kdav.protocol.http.required
 import io.bouckaert.kdav.protocol.property.Described
 import io.bouckaert.kdav.protocol.property.datatype.datatype
@@ -11,8 +12,6 @@ import io.bouckaert.kdav.protocol.property.value.comparableDatatypes
 import io.bouckaert.kdav.protocol.property.value.scalar
 import io.bouckaert.kdav.xml.DAV_NAMESPACE
 import io.bouckaert.kdav.xml.childElements
-import io.bouckaert.kdav.xml.dav
-import io.bouckaert.kdav.xml.qName
 import org.w3c.dom.Element
 import javax.xml.XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI
 import javax.xml.namespace.QName
@@ -66,9 +65,8 @@ private class ConditionParser {
     private fun comparison(operator: Element, accepts: (Int) -> Boolean): Condition {
         val name = operator.property()
         val isCaseless = operator.isCaseless
-        val operand = operator.childElements.singleOrNull { it.qName == LITERAL || it.qName == TYPED_LITERAL }
-            ?: badRequest()
-        if (operand.qName == LITERAL) return UntypedComparison(name, operand.textContent, isCaseless, accepts)
+        val operand = operator.only(LITERAL, TYPED_LITERAL)
+        if (operand.localName == LITERAL) return UntypedComparison(name, operand.textContent, isCaseless, accepts)
 
         val hasType = operand.hasAttributeNS(W3C_XML_SCHEMA_INSTANCE_NS_URI, "type")
         val type = if (hasType) operand.datatype else "string"
@@ -95,7 +93,7 @@ private class ConditionParser {
         }
     }
 
-    private fun Element.literal(): String = required(LITERAL.localPart).textContent
+    private fun Element.literal(): String = required(LITERAL).textContent
 
     /**
      * Compares the [property] with a [literal] whose type depends on what it is compared with (RFC 5323 section 5.10).
@@ -128,7 +126,7 @@ private class ConditionParser {
 
     private companion object {
         const val MAX_OPERATORS = 1000
-        val LITERAL = dav("literal")
-        val TYPED_LITERAL = dav("typed-literal")
+        const val LITERAL = "literal"
+        const val TYPED_LITERAL = "typed-literal"
     }
 }

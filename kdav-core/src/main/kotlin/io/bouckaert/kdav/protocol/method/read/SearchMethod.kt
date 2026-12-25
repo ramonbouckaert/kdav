@@ -1,14 +1,13 @@
 package io.bouckaert.kdav.protocol.method.read
 
+import io.bouckaert.kdav.protocol.answer.propertiesOrUnreadable
 import io.bouckaert.kdav.protocol.answer.respondAnswers
-import io.bouckaert.kdav.protocol.answer.unreadable
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.http.SEARCH
 import io.bouckaert.kdav.protocol.http.receiveXml
 import io.bouckaert.kdav.protocol.method.DavMethod
 import io.bouckaert.kdav.protocol.property.Described
 import io.bouckaert.kdav.protocol.property.href
-import io.bouckaert.kdav.protocol.property.properties
 import io.bouckaert.kdav.protocol.response.respondMultiStatus
 import io.bouckaert.kdav.protocol.response.response
 import io.bouckaert.kdav.protocol.response.status
@@ -48,10 +47,7 @@ internal class SearchMethod(private val schema: BasicSearchSchema) : DavMethod {
     private suspend fun Exchange.search(query: SearchRequest.Query, places: List<Search.Place>, arbiter: Described) =
         respondAnswers { style ->
             val isComplete = Search(resources, query, places).run { found ->
-                response(found.href) {
-                    if (found.isReadable) properties(query.properties, found, style.omitsMissing)
-                    else unreadable(found, query.properties.named)
-                }
+                response(found.href) { propertiesOrUnreadable(query.properties, found, style) }
             }
             if (!isComplete) response(arbiter.href) { status(HttpStatusCode.InsufficientStorage) }
         }

@@ -12,13 +12,11 @@ import java.util.UUID
 /** Finds principals by their URLs, and describes them as [user] sees them. */
 internal class PrincipalFinder(
     private val store: ResourceStore,
-    principals: Lazy<Principals>,
+    private val principals: Principals,
     private val urls: Urls,
     private val user: User?,
     private val live: LiveProperties<PrincipalResource>,
 ) {
-    private val principals by principals
-
     /** Identifies the root of the store for all time. */
     private var rootId: UUID? = null
 

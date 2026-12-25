@@ -33,12 +33,12 @@ internal fun XmlWriter.currentPrivileges(user: User?, resource: Resource) {
         .none { user.isDenied(it) }
     if (user.has(Privilege.Read, resource)) privilege(Access.Read.privilege)
     if (canWrite && Access.Write in resource.access) privilege(Access.Write.privilege)
-    if (user.has(Privilege.WriteAcl, resource)) privilege(SupportedPrivileges.WRITE_ACL)
+    if (user.has(Privilege.WriteAcl, resource)) privilege(Privilege.WriteAcl.label)
 }
 
 /** The value of `DAV:acl`. Only what a request could change is not protected. */
 internal fun XmlWriter.acl(permissions: Permissions, urls: Urls) {
-    ace(Grantee.Owner, true, listOf(SupportedPrivileges.WRITE_ACL), urls, isProtected = true)
+    ace(Grantee.Owner, true, listOf(Privilege.WriteAcl.label), urls, isProtected = true)
     for (ace in permissions.aces()) ace(ace.grantee, ace.isGrant, ace.access.sorted().map { it.privilege }, urls)
 }
 

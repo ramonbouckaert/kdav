@@ -9,7 +9,6 @@ import io.bouckaert.kdav.storage.Grantee
 import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.xml.Write
-import io.bouckaert.kdav.xml.toElement
 import java.util.UUID
 import javax.xml.namespace.QName
 
@@ -30,8 +29,7 @@ internal class PrincipalResource(
     override val namesNotInAll: Set<QName> get() = live.namesNotInAll
     override val liveNames: Set<QName> get() = live.definedOn(this)
 
-    override fun property(name: QName): Write? =
-        live[name]?.content(this)?.let { content -> { element(name) { content() } } }
+    override fun property(name: QName): Write? = live.property(name, this)
 
-    override fun value(name: QName): PropertyValue? = property(name)?.let { PropertyValue(it.toElement()) }
+    override fun value(name: QName): PropertyValue? = live.value(name, this)
 }

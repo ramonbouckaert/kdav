@@ -5,6 +5,7 @@ import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.failure.forbidden
 import io.bouckaert.kdav.xml.Detacher
 import io.bouckaert.kdav.xml.child
+import io.bouckaert.kdav.xml.childElements
 import io.bouckaert.kdav.xml.dav
 import io.bouckaert.kdav.xml.parseDocument
 import io.bouckaert.kdav.xml.qName
@@ -55,8 +56,15 @@ internal fun parseXml(body: ByteArray, name: String): Element =
 /** The first `DAV:` element called [name] in this one. A request without it makes no sense. */
 internal fun Element.required(name: String): Element = child(dav(name)) ?: badRequest()
 
+/** The only child that is one of the `DAV:` elements called [names], ignoring any others (RFC 4918 section 17). */
+internal fun Element.only(vararg names: String): Element =
+    childElements.singleOrNull { child -> names.any { dav(it) == child.qName } } ?: badRequest()
+
+/** The most results that this element wants, which it has in a `DAV:limit`. Without one, there is no limit. */
+internal fun Element.resultLimit(): Int = child(dav("limit"))?.required("nresults")?.count() ?: Int.MAX_VALUE
+
 /** The number in this element. One that is too big becomes the highest, because there cannot be so many of anything. */
-internal fun Element.count(): Int {
+private fun Element.count(): Int {
     val text = textContent.trim()
     if (text.isEmpty() || text.any { it !in '0'..'9' }) badRequest()
     return text.toIntOrNull() ?: Int.MAX_VALUE

@@ -13,8 +13,11 @@ import io.bouckaert.kdav.storage.SystemUser
  * Anyone else has a URL too, because files can belong to them, but it tells nothing more than their number.
  */
 internal class Principals(known: Collection<SystemUser>, current: SystemUser?) {
-    private val users = if (current == null) emptyList() else (listOf(current) + known).distinctBy { it.id }
-    private val groups = users.flatMap { it.groups }.distinctBy { it.id }
+    // Most requests need neither of these.
+    private val users by lazy {
+        if (current == null) emptyList() else (listOf(current) + known).distinctBy { it.id }
+    }
+    private val groups by lazy { users.flatMap { it.groups }.distinctBy { it.id } }
 
     /** The user who sent the request, or null if they are not logged in. */
     val current: Grantee.User? = current?.let { Grantee.User(it.id) }

@@ -16,11 +16,7 @@ import io.ktor.http.HttpStatusCode
 import javax.xml.namespace.QName
 
 /** Everything that limits changes to properties, some of which are [live]. */
-internal class PropertyRules(live: LiveProperties<*>) {
-    /** The first of these that does not allow a change counts. */
-    private val rules =
-        listOf(ProtectedPropertyRule(live), DatatypeRule, FileTimeRule, ExecutableRule, ContentLanguageRule)
-
+internal class PropertyRules(private val live: LiveProperties<*>) {
     /** The ones of [changes] that cannot be made to [resource]. */
     fun refusals(changes: List<PropertyChange>, resource: Resource): Map<QName, Refusal> =
         changes.refusals { refusal(it, resource) }
@@ -29,8 +25,16 @@ internal class PropertyRules(live: LiveProperties<*>) {
     fun refusalsInMkcol(changes: List<PropertyChange>): Map<QName, Refusal> =
         changes.refusals { if (it.name == RESOURCE_TYPE) typeRefusal(it) else refusal(it, resource = null) }
 
-    private fun refusal(change: PropertyChange, resource: Resource?) =
-        rules.firstNotNullOfOrNull { it.refusal(change, resource) }
+    private inline fun List<PropertyChange>.refusals(refusal: (PropertyChange) -> Refusal?) =
+        mapNotNull { change -> refusal(change)?.let { change.name to it } }.toMap()
+
+    /**
+     * Why the [change] cannot be made to [resource], or to a new collection if that is null. The first rule that does
+     * not allow it counts.
+     */
+    private fun refusal(change: PropertyChange, resource: Resource?): Refusal? =
+        protectedRefusal(change) ?: datatypeRefusal(change) ?: fileTimeRefusal(change, resource)
+            ?: executableRefusal(change, resource) ?: languageRefusal(change)
 
     /** The type of a new collection can be set, but only to that of a plain collection. */
     private fun typeRefusal(change: PropertyChange): Refusal? {
@@ -38,56 +42,37 @@ internal class PropertyRules(live: LiveProperties<*>) {
         return if (types == setOf(dav("collection"))) null else Refusal(HttpStatusCode.Forbidden, "valid-resourcetype")
     }
 
-    private inline fun List<PropertyChange>.refusals(refusal: (PropertyChange) -> Refusal?) =
-        mapNotNull { change -> refusal(change)?.let { change.name to it } }.toMap()
-
-    /** Limits what clients can do with some properties. */
-    private fun interface PropertyRule {
-        /** Null if this allows the [change] to be made to [resource], or to a new collection if that is null. */
-        fun refusal(change: PropertyChange, resource: Resource?): Refusal?
-    }
-
-    /** Keeps clients from changing what the server works out. */
-    private class ProtectedPropertyRule(private val live: LiveProperties<*>) : PropertyRule {
-        override fun refusal(change: PropertyChange, resource: Resource?): Refusal? =
-            if (change.name !in live.protectedNames) null
-            else Refusal(HttpStatusCode.Forbidden, "cannot-modify-protected-property")
-    }
+    /** Clients cannot change what the server works out. */
+    private fun protectedRefusal(change: PropertyChange): Refusal? =
+        if (change.name !in live.protectedNames) null
+        else Refusal(HttpStatusCode.Forbidden, "cannot-modify-protected-property")
 
     /** A value has to be of the type that the client says it has (RFC 4316 section 4.2). */
-    private object DatatypeRule : PropertyRule {
-        override fun refusal(change: PropertyChange, resource: Resource?): Refusal? {
-            val datatype = change.value?.datatype
-            if (datatype == null || change.value.fitsDatatype()) return null
-            return Refusal(HttpStatusCode.UnprocessableEntity, description = "Does not parse as xs:$datatype")
-        }
+    private fun datatypeRefusal(change: PropertyChange): Refusal? {
+        val datatype = change.value?.datatype
+        if (datatype == null || change.value.fitsDatatype()) return null
+        return Refusal(HttpStatusCode.UnprocessableEntity, description = "Does not parse as xs:$datatype")
     }
 
     /** The modification time can be set, but only of a file that belongs to the user. */
-    private object FileTimeRule : PropertyRule {
-        override fun refusal(change: PropertyChange, resource: Resource?): Refusal? = when {
-            change.name != LAST_MODIFIED || change.value == null -> null
-            resource?.canChangeFile != true -> Refusal(HttpStatusCode.Forbidden)
-            change.fileTime == null -> Refusal(HttpStatusCode.Conflict)
-            else -> null
-        }
+    private fun fileTimeRefusal(change: PropertyChange, resource: Resource?): Refusal? = when {
+        change.name != LAST_MODIFIED || change.value == null -> null
+        resource?.canChangeFile != true -> Refusal(HttpStatusCode.Forbidden)
+        change.fileTime == null -> Refusal(HttpStatusCode.Conflict)
+        else -> null
     }
 
     /** A file with content can be made a program or not, but only if it belongs to the user. */
-    private object ExecutableRule : PropertyRule {
-        override fun refusal(change: PropertyChange, resource: Resource?): Refusal? = when {
-            change.name != EXECUTABLE -> null
-            resource?.isExecutable == null || !resource.canChangeFile -> Refusal(HttpStatusCode.Forbidden)
-            change.isExecutable == null -> Refusal(HttpStatusCode.Conflict, description = "Must be T or F")
-            else -> null
-        }
+    private fun executableRefusal(change: PropertyChange, resource: Resource?): Refusal? = when {
+        change.name != EXECUTABLE -> null
+        resource?.isExecutable == null || !resource.canChangeFile -> Refusal(HttpStatusCode.Forbidden)
+        change.isExecutable == null -> Refusal(HttpStatusCode.Conflict, description = "Must be T or F")
+        else -> null
     }
 
     /** GET sends the language as a header, so it has to be valid there. */
-    private object ContentLanguageRule : PropertyRule {
-        override fun refusal(change: PropertyChange, resource: Resource?): Refusal? {
-            if (change.name != CONTENT_LANGUAGE || change.value == null) return null
-            return if (isContentLanguage(change.value.textContent.trim())) null else Refusal(HttpStatusCode.Conflict)
-        }
+    private fun languageRefusal(change: PropertyChange): Refusal? {
+        if (change.name != CONTENT_LANGUAGE || change.value == null) return null
+        return if (isContentLanguage(change.value.textContent.trim())) null else Refusal(HttpStatusCode.Conflict)
     }
 }

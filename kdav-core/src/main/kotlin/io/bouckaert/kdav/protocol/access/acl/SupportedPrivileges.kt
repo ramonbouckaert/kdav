@@ -1,13 +1,12 @@
 package io.bouckaert.kdav.protocol.access.acl
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.Access
 
 /** The privileges that there are. Each has others in it. */
 internal object SupportedPrivileges {
-    const val WRITE_ACL = "write-acl"
-
     private val read = SupportedPrivilege(
-        "read", "Read, or list a collection", false,
+        Privilege.Read.label, "Read, or list a collection", false,
         SupportedPrivilege("read-acl", "Read who has access", true),
         SupportedPrivilege("read-current-user-privilege-set", "Read what access you have", true),
     )
@@ -16,12 +15,12 @@ internal object SupportedPrivileges {
         read,
         SupportedPrivilege(
             "write", "Change, or add to and remove from a collection", false,
-            SupportedPrivilege("write-content", "Change the content", true),
-            SupportedPrivilege("write-properties", "Change the properties", true),
-            SupportedPrivilege("bind", "Add to a collection", true),
-            SupportedPrivilege("unbind", "Remove from a collection", true),
+            SupportedPrivilege(Privilege.WriteContent.label, "Change the content", true),
+            SupportedPrivilege(Privilege.WriteProperties.label, "Change the properties", true),
+            SupportedPrivilege(Privilege.Bind.label, "Add to a collection", true),
+            SupportedPrivilege(Privilege.Unbind.label, "Remove from a collection", true),
         ),
-        SupportedPrivilege(WRITE_ACL, "Change who has access. Only the owner can", false),
+        SupportedPrivilege(Privilege.WriteAcl.label, "Change who has access. Only the owner can", false),
         SupportedPrivilege("unlock", "Remove another user's lock. Nobody can", true),
     )
 
@@ -42,4 +41,4 @@ internal object SupportedPrivileges {
 }
 
 /** The privilege that stands for this. */
-internal val Access.privilege: String get() = if (this == Access.Read) "read" else "write"
+internal val Access.privilege: String get() = if (this == Access.Read) Privilege.Read.label else "write"

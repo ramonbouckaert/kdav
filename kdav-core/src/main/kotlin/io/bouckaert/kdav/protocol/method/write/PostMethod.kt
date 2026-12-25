@@ -41,6 +41,6 @@ internal object PostMethod : DavMethod {
         val created = target.member(member.name)
         call.response.header(HttpHeaders.Location, urls.href(created.path, isCollection = false))
         upload.confirmTime(member.resource)
-        respondStored(created, member.resource, isNew = true)
+        respondStored(created, member.resource, isNew = true, member.resource.etag)
     }
 }

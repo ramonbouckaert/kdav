@@ -3,9 +3,10 @@ package io.bouckaert.kdav.protocol.search
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.failure.forbidden
 import io.bouckaert.kdav.protocol.failure.unprocessable
-import io.bouckaert.kdav.protocol.http.count
+import io.bouckaert.kdav.protocol.http.only
 import io.bouckaert.kdav.protocol.http.parseXml
 import io.bouckaert.kdav.protocol.http.required
+import io.bouckaert.kdav.protocol.http.resultLimit
 import io.bouckaert.kdav.protocol.property.PropertyRequest
 import io.bouckaert.kdav.protocol.property.propertyNames
 import io.bouckaert.kdav.protocol.search.condition.condition
@@ -33,12 +34,12 @@ internal fun parseSearch(body: ByteArray): SearchRequest {
         properties = query.required("select").selection(),
         condition = query.child(dav("where"))?.condition(),
         order = query.child(dav("orderby"))?.let { SortOrder(it) },
-        limit = query.child(dav("limit"))?.required("nresults")?.count() ?: Int.MAX_VALUE,
+        limit = query.resultLimit(),
     )
 }
 
 private fun Element.searchScope() = SearchRequest.Scope(
-    childElements.singleOrNull { it.qName == dav("href") }?.textContent?.trim() ?: badRequest(),
+    only("href").textContent.trim(),
     depth = when (child(dav("depth"))?.textContent?.trim()) {
         "0" -> 0
         "1" -> 1
@@ -48,7 +49,7 @@ private fun Element.searchScope() = SearchRequest.Scope(
 )
 
 private fun Element.selection(): PropertyRequest {
-    val selection = childElements.singleOrNull { it.qName == dav("prop") || it.qName == dav("allprop") } ?: badRequest()
+    val selection = only("prop", "allprop")
     return if (selection.localName == "prop") PropertyRequest.Only(selection.propertyNames())
     else PropertyRequest.All(emptySet())
 }

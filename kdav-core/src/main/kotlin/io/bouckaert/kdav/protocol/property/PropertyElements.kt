@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.protocol.property
 
 import io.bouckaert.kdav.protocol.response.propstat
+import io.bouckaert.kdav.xml.Write
 import io.bouckaert.kdav.xml.XmlWriter
 import io.ktor.http.HttpStatusCode
 import javax.xml.namespace.QName
@@ -12,18 +13,16 @@ internal fun XmlWriter.properties(request: PropertyRequest, resource: Described,
         is PropertyRequest.All -> resource.names - resource.namesNotInAll + request.named
         PropertyRequest.Names -> resource.names
     }
-    val found = wanted.mapNotNull { name -> resource.property(name)?.let { name to it } }.toMap()
-    val missing = if (omitMissing) emptySet() else request.named - found.keys
-
-    if (found.isNotEmpty() || missing.isEmpty()) {
-        propstat(HttpStatusCode.OK) {
-            for ((name, write) in found) if (request == PropertyRequest.Names) element(name) else write()
-        }
+    fun write(name: QName): Write? {
+        val write = resource.property(name) ?: return null
+        return if (request == PropertyRequest.Names) { { element(name) } } else write
     }
-    missing(missing)
+    val found = wanted.mapNotNull { name -> write(name)?.let { name to it } }.toMap()
+    propstats(found, if (omitMissing) emptySet() else request.named - found.keys)
 }
 
-/** Writes the `DAV:propstat` elements for properties that a resource does not have. */
-internal fun XmlWriter.missing(names: Collection<QName>) {
-    if (names.isNotEmpty()) propstat(HttpStatusCode.NotFound) { names.forEach { element(it) } }
+/** Writes the `DAV:propstat` elements for the properties that were [found], and for those that are [missing]. */
+internal fun XmlWriter.propstats(found: Map<QName, Write>, missing: Collection<QName>) {
+    if (found.isNotEmpty() || missing.isEmpty()) propstat(HttpStatusCode.OK) { found.values.forEach { it() } }
+    if (missing.isNotEmpty()) propstat(HttpStatusCode.NotFound) { missing.forEach { element(it) } }
 }

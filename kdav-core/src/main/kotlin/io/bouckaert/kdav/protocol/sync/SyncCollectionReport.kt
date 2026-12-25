@@ -1,16 +1,16 @@
 package io.bouckaert.kdav.protocol.sync
 
 import io.bouckaert.kdav.protocol.answer.AnswerStyle
-import io.bouckaert.kdav.protocol.answer.propertiesOrStatus
+import io.bouckaert.kdav.protocol.answer.propertiesOrUnreadable
 import io.bouckaert.kdav.protocol.answer.respondAnswers
-import io.bouckaert.kdav.protocol.answer.unreadable
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.failure.forbidden
-import io.bouckaert.kdav.protocol.http.count
-import io.bouckaert.kdav.protocol.http.required
+import io.bouckaert.kdav.protocol.http.only
+import io.bouckaert.kdav.protocol.http.resultLimit
 import io.bouckaert.kdav.protocol.property.Described
+import io.bouckaert.kdav.protocol.property.PropertyRequest
 import io.bouckaert.kdav.protocol.property.href
 import io.bouckaert.kdav.protocol.property.propertyNames
 import io.bouckaert.kdav.protocol.report.Report
@@ -21,20 +21,16 @@ import io.bouckaert.kdav.protocol.response.status
 import io.bouckaert.kdav.storage.Change
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.xml.XmlWriter
-import io.bouckaert.kdav.xml.child
-import io.bouckaert.kdav.xml.childElements
 import io.bouckaert.kdav.xml.dav
-import io.bouckaert.kdav.xml.qName
 import io.ktor.http.HttpStatusCode
 import org.w3c.dom.Element
-import javax.xml.namespace.QName
 
 /** What has changed in a collection (RFC 6578 section 3). Without a [token], it asks for everything. */
 internal class SyncCollectionReport(
     private val token: String?,
     private val recurse: Boolean,
     private val limit: Int,
-    private val properties: Set<QName>,
+    private val properties: PropertyRequest.Only,
 ) : Report {
     /** The properties are as they are now, which can be newer than the token in the answer. */
     override suspend fun Exchange.answer(resource: Described, depth: Int) {
@@ -66,16 +62,14 @@ internal class SyncCollectionReport(
     }
 
     private fun XmlWriter.changed(resource: Described, change: Change, style: AnswerStyle) = response(resource.href) {
-        when {
-            change.kind == Change.Kind.NotCovered -> {
-                status(HttpStatusCode.Forbidden)
-                val hasOwnReport = resource.isReadable && supports(resource)
-                val condition = if (hasOwnReport) "sync-traversal-supported" else "supported-report"
-                element(dav("error")) { element(dav(condition)) }
-            }
+        if (change.kind == Change.Kind.NotCovered) {
+            status(HttpStatusCode.Forbidden)
+            val hasOwnReport = resource.isReadable && supports(resource)
+            val condition = if (hasOwnReport) "sync-traversal-supported" else "supported-report"
+            element(dav("error")) { element(dav(condition)) }
+        } else {
             // Section 3.2 wants properties, even for something that only sends clients on or may not be read.
-            resource.isReadable -> propertiesOrStatus(resource, style, properties)
-            else -> unreadable(resource, properties)
+            propertiesOrUnreadable(properties, resource, style)
         }
     }
 
@@ -87,22 +81,20 @@ internal class SyncCollectionReport(
         override fun supports(resource: Described) = (resource as? LocatedResource)?.resource?.sync != null
 
         override fun parse(request: Element): SyncCollectionReport {
-            val recurse = when (request.only(dav("sync-level")).textContent.trim()) {
+            val recurse = when (request.only("sync-level").textContent.trim()) {
                 "1" -> false
                 "infinite" -> true
                 else -> badRequest()
             }
-            val limit = request.child(dav("limit"))?.required("nresults")?.count() ?: Int.MAX_VALUE
+            val limit = request.resultLimit()
             // No token could stand for the state after no progress at all, so that would never end.
             if (limit == 0) throw DavException(HttpStatusCode.InsufficientStorage, WITHIN_LIMITS)
             return SyncCollectionReport(
-                request.only(SyncTokenProperty.name).textContent.trim().ifEmpty { null },
+                request.only(SyncTokenProperty.name.localPart).textContent.trim().ifEmpty { null },
                 recurse,
                 limit,
-                request.only(dav("prop")).propertyNames(),
+                PropertyRequest.Only(request.only("prop").propertyNames()),
             )
         }
-
-        private fun Element.only(name: QName) = childElements.singleOrNull { it.qName == name } ?: badRequest()
     }
 }

@@ -7,9 +7,8 @@ import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.property.Described
-import io.bouckaert.kdav.protocol.property.missing
+import io.bouckaert.kdav.protocol.property.propstats
 import io.bouckaert.kdav.protocol.resource.Resources
-import io.bouckaert.kdav.protocol.response.propstat
 import io.bouckaert.kdav.protocol.response.response
 import io.bouckaert.kdav.protocol.response.status
 import io.bouckaert.kdav.xml.DAV_NAMESPACE
@@ -75,9 +74,7 @@ internal class ExpandPropertyReport private constructor(private val properties: 
             val found = wanted.mapNotNull { property ->
                 resource.property(property.name)?.let { property.name to expanded(resource, it, property.properties) }
             }.toMap()
-            val missing = if (style.omitsMissing) emptyList() else wanted.map { it.name } - found.keys
-            if (found.isNotEmpty() || missing.isEmpty()) propstat(HttpStatusCode.OK) { found.values.forEach { it() } }
-            missing(missing)
+            propstats(found, if (style.omitsMissing) emptyList() else wanted.map { it.name } - found.keys)
         }
 
         /**

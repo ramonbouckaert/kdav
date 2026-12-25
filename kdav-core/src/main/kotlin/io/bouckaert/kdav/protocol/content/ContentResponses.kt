@@ -81,10 +81,18 @@ internal suspend fun Exchange.respondRepresentation(
     return true
 }
 
-/** Reports that the request has stored this [resource] at [target], where there was nothing if it [isNew]. */
-internal suspend fun Exchange.respondStored(target: Target, resource: Resource, isNew: Boolean) {
+/**
+ * Reports that this [resource] is now at [target], where there was nothing if it [isNew]. If the request itself had the
+ * content, the answer has the [etag] of that.
+ */
+internal suspend fun Exchange.respondStored(
+    target: Target,
+    resource: Resource?,
+    isNew: Boolean,
+    etag: String? = null,
+) {
     if (respondRepresentation(target, if (isNew) HttpStatusCode.Created else HttpStatusCode.OK, resource)) return
-    resource.etag?.let { call.response.header(HttpHeaders.ETag, it) }
+    etag?.let { call.response.header(HttpHeaders.ETag, it) }
     call.respond(if (isNew) HttpStatusCode.Created else HttpStatusCode.NoContent)
 }
 

@@ -1,8 +1,10 @@
 package io.bouckaert.kdav.protocol.access.acl
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.protocol.access.principal.Principals
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.failure.forbidden
+import io.bouckaert.kdav.protocol.http.only
 import io.bouckaert.kdav.protocol.http.parseXml
 import io.bouckaert.kdav.protocol.url.Urls
 import io.bouckaert.kdav.storage.Access
@@ -32,7 +34,7 @@ internal class AclRequest(body: ByteArray, private val urls: Urls) {
         if (requested.isInverted) forbidden("no-invert")
         val grantee = grantee(requested, current, principals)
         val access = requested.privileges.mapNotNullTo(mutableSetOf()) { name ->
-            val isAboutAcl = name.localPart == SupportedPrivileges.WRITE_ACL
+            val isAboutAcl = name.localPart == Privilege.WriteAcl.label
             when {
                 name.namespaceURI != DAV_NAMESPACE -> forbidden("not-supported-privilege")
                 isAboutAcl && grantee == Grantee.Owner ->
@@ -79,14 +81,14 @@ internal class AclRequest(body: ByteArray, private val urls: Urls) {
 
     /** An ACE as it is in the body of an ACL request, which kdav may not be able to store. */
     private class RequestedAce(element: Element) {
-        private val whom = element.childElements.singleOf("principal", "invert")
-        private val what = element.childElements.singleOf("grant", "deny")
+        private val whom = element.only("principal", "invert")
+        private val what = element.only("grant", "deny")
         val isInverted = whom.qName == dav("invert")
         val isGrant = what.qName == dav("grant")
 
         /** Whether it claims to be an ACE that a request cannot change. */
         val isMarked = element.child(dav("protected")) != null || element.child(dav("inherited")) != null
-        val principal: Element? = if (isInverted) null else whom.childElements.singleOf(*PRINCIPALS)
+        val principal: Element? = if (isInverted) null else whom.only(*PRINCIPALS)
 
         /** The property that identifies the principal, if that is how it is identified. */
         val property: Element? = principal?.takeIf { it.qName == dav("property") }
@@ -98,10 +100,6 @@ internal class AclRequest(body: ByteArray, private val urls: Urls) {
 
         private companion object {
             val PRINCIPALS = arrayOf("href", "all", "authenticated", "unauthenticated", "property", "self")
-
-            /** The only one of the `DAV:` elements called [names], ignoring any others (RFC 4918 section 17). */
-            fun List<Element>.singleOf(vararg names: String): Element =
-                filter { element -> names.any { dav(it) == element.qName } }.singleOrNull() ?: badRequest()
         }
     }
 

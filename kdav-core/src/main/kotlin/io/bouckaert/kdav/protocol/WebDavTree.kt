@@ -83,7 +83,7 @@ internal class WebDavTree(
         val prefix = raw.split('/').filter { it.isNotEmpty() }.dropLast(count).joinToString("") { "/$it" }
         val urls = Urls(if (isSecure) "https" else call.request.origin.scheme, call.host, prefix)
         val target = Target(ResourcePath(segments), raw.endsWith('/'))
-        val principals = lazy { Principals(known, user?.linuxUser) }
+        val principals = Principals(known, user?.linuxUser)
         val finder = PrincipalFinder(store, principals, urls, user, Protocol.propertiesOfPrincipals)
         val resources = RequestResources(store, finder, urls, user, Protocol.propertiesOfResources)
         return Exchange(call, target, urls, user, store, UserRights(store, user, urls), resources, principals)

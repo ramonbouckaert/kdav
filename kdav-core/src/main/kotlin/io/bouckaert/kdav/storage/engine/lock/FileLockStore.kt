@@ -4,7 +4,6 @@ import io.bouckaert.kdav.storage.Lock
 import io.bouckaert.kdav.storage.LockRequest
 import io.bouckaert.kdav.storage.LockResult
 import io.bouckaert.kdav.storage.LockStore
-import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
@@ -52,7 +51,7 @@ internal class FileLockStore(
     }
 
     private fun lockExisting(entry: Entry, path: ResourcePath, request: LockRequest): LockResult {
-        requireCompatible(request, locks.on(entry), path)
+        requireCompatible(locks.on(entry), request.isExclusive, path)
         if (request.isInfinite && entry.isDirectory) includeMembers(entry, request)
         val lock = newLock(files.pathOf(entry), entry.isDirectory, request)
         records.write(entry.path, records.countingFor(entry) + lock)
@@ -65,7 +64,7 @@ internal class FileLockStore(
         files.forEachWithin(directory) { member ->
             if (member.isShared) shared += member
             requirePossible(member) {
-                requireCompatible(request, locks.on(member, inherited = emptyList()), files.pathOf(member))
+                requireCompatible(locks.on(member, inherited = emptyList()), request.isExclusive, files.pathOf(member))
             }
         }
         for (file in shared) requirePossible(file) { records.addPath(file, files.pathOf(file)) }
@@ -86,7 +85,7 @@ internal class FileLockStore(
     ): LockResult {
         val target = files.newMember(path)
         val parent = files.existing(target.parent)
-        requireCompatible(request, locks.passedOnBy(parent), path)
+        requireCompatible(locks.passedOnBy(parent), request.isExclusive, path)
         locks.requireToken(parent, lockTokens)
         val lock = newLock(files.pathOf(target), false, request)
         creator.createFile(target, parent, position) { records.write(it, listOf(lock)) }
@@ -104,11 +103,6 @@ internal class FileLockStore(
         expires = clock.instant() + request.timeout,
         remaining = request.timeout,
     )
-
-    private fun requireCompatible(request: LockRequest, locks: List<Lock>, path: ResourcePath) {
-        val conflict = locks.firstOrNull { it.isExclusive || request.isExclusive } ?: return
-        throw LockedException(conflict, path, isConflict = true)
-    }
 
     override suspend fun refreshLock(path: ResourcePath, token: String, timeout: Duration): Boolean =
         update(path, token) { it.restarted(timeout) }

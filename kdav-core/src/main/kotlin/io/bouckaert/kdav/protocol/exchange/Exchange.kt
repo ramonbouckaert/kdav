@@ -29,24 +29,21 @@ internal class Exchange(
     val rights: Rights,
     /** Everything with a URL, as the [user] sees it. */
     val resources: Resources,
-    principals: Lazy<Principals>,
-) {
     /** Every principal that the [user] can find. */
-    val principals: Principals by principals
-
+    val principals: Principals,
+) {
     /** The same request, if its URL had no trailing slash. */
     fun withoutTrailingSlash(): Exchange =
-        Exchange(call, target.withoutTrailingSlash(), urls, user, store, rights, resources, lazy { principals })
+        Exchange(call, target.withoutTrailingSlash(), urls, user, store, rights, resources, principals)
 
     /** The target, which must exist. A trailing slash is allowed only on collections. */
     suspend fun find(): Resource =
-        store.find(target.path, urls)?.takeIf { it.isCollection || !target.hasTrailingSlash } ?: notFound()
+        store.find(target.path, urls)?.takeIf { target.canName(it.isCollection) } ?: notFound()
 
     /** What is at the [target], which the user must be allowed to read. */
     suspend fun findReadable(target: Target = this.target): Described {
         rights.requireNotDenied(target, Privilege.Read)
-        val resource = resources.find(target.path)?.takeIf { it.isCollection || !target.hasTrailingSlash }
-            ?: notFound()
+        val resource = resources.find(target.path)?.takeIf { target.canName(it.isCollection) } ?: notFound()
         if (resource.isReadable) return resource
         throw MissingPrivilegesException(resource.href, Privilege.Read)
     }

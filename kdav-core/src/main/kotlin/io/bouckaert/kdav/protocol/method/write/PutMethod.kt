@@ -44,6 +44,6 @@ internal object PutMethod : DavMethod {
             check,
         ) { upload.receive(it) }
         upload.confirmTime(result.resource)
-        respondStored(target, result.resource, isNew = result.created)
+        respondStored(target, result.resource, result.created, result.resource.etag)
     }
 }

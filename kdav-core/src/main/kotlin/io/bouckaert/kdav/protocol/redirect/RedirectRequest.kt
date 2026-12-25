@@ -2,11 +2,11 @@ package io.bouckaert.kdav.protocol.redirect
 
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.failure.forbidden
+import io.bouckaert.kdav.protocol.http.only
 import io.bouckaert.kdav.protocol.http.parseXml
 import io.bouckaert.kdav.uri.UriReference
 import io.bouckaert.kdav.xml.child
 import io.bouckaert.kdav.xml.childElements
-import io.bouckaert.kdav.xml.dav
 import io.bouckaert.kdav.xml.qName
 import org.w3c.dom.Element
 
@@ -21,7 +21,7 @@ internal class RedirectRequest(body: ByteArray, method: String) {
     val isPermanent: Boolean? = root.child(REDIRECT_LIFETIME)?.let { isPermanent(it) }
 
     private fun target(element: Element): String {
-        val href = element.childElements.singleOrNull { it.qName == dav("href") } ?: badRequest()
+        val href = element.only("href")
         return UriReference.parse(href.textContent.trim())?.toString() ?: forbidden("legal-reftarget")
     }
 
