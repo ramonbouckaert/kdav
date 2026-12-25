@@ -38,6 +38,7 @@ these requirements carry `@Ignore` with the ID (see [Testing](#testing)).
 | D-3253-3 | 3253 §3.15 | MOVE must preserve versioning properties | A moved file loses its link to earlier versions, because snapshots are looked up by path | Snapshot history |
 | D-3253-4 | 3253 §3.2.1 | `DAV:checked-in` identifies a version with the same content as the resource | Not true after an edit made outside kdav, until the next snapshot | Snapshot history |
 | D-3744-1 | 3744 §5.7 | `DAV:inherited-acl-set` lists other resources that control access | Always empty, although POSIX also requires search permission on every parent directory | POSIX ACLs |
+| D-3744-6 | 3744 §8.1 | After an ACL request, the changeable ACEs are exactly the submitted ones, or the request fails | An ACL that gives everyone the access asked for is accepted, but reported in POSIX form: in a fixed order, with ACEs for the same principal merged, and with deny ACEs only where they make a difference. A user with an ACE of their own can also have less than asked for, if a group that they are in is granted more: that is then reported as a deny ACE | A POSIX ACL has one entry per user or group and no order, and a user's own entry replaces those of their groups |
 | D-4918-1 | 4918 §9.2 | PROPPATCH makes all of its changes or none | Holds for every failure except a crash or power cut, which can separate a change to `getcontentlanguage` from the others. No test: it cannot be provoked over HTTP | The language has its own attribute, `user.xdg.language` |
 | D-4918-2 | 4918 §14.26 | `xml:lang` in scope is stored with a property | Dropped from `getcontentlanguage`, whose value is a language tag, not text in a language | The attribute is plain text |
 | D-4918-3 | 4918 §8.8 | `Last-Modified` at a URL increases whenever its content changes | Not after a MOVE of a file that is older than one deleted from the destination earlier, or in a replaced collection. The ETag still changes | A moved file keeps its modification time |
@@ -56,10 +57,10 @@ The RFCs allow these to be missing, but a client may notice.
 | D-3253-9 | 3253 §11 | `merge` | Snapshot history is linear |
 | D-3253-10 | 3253 §13 | `activity` | Snapshot history is linear |
 | D-3253-11 | 3253 §3.13 | Deleting a single version; refused with `DAV:no-version-delete` | A snapshot holds versions of many files |
-| D-3744-2 | 3744 §5.5 | Client-defined deny ACEs | POSIX ACLs have none |
+| D-3744-2 | 3744 §5.5 | Deny ACEs that a POSIX ACL cannot express, such as one for a group that comes before a grant for somebody who could be in it; refused with `DAV:no-ace-conflict` | POSIX ACLs only grant, and have no order |
 | D-3744-3 | 3744 §5.5.1 | ACEs for `DAV:authenticated`, `DAV:unauthenticated` and `DAV:self`; refused with `DAV:allowed-principal` | POSIX ACLs cannot store them |
 | D-3744-4 | 3744 §3 | Granting `write-content`, `write-properties`, `bind` or `unbind` separately; marked abstract under `DAV:write` | POSIX has one write bit |
-| D-3744-5 | 3744 §3.5-3.8 | Granting `unlock`, `read-acl`, `write-acl` or `read-current-user-privilege-set`; marked abstract | POSIX has no equivalent |
+| D-3744-5 | 3744 §3.5-3.8 | Granting `unlock`, `read-acl` or `read-current-user-privilege-set`, which are marked abstract, or `write-acl`, which only the owner has, as a protected ACE | POSIX has no equivalent |
 | D-5842-1 | 5842 §4 | Bindings to collections; refused with `DAV:binding-allowed` | ZFS cannot hard link directories |
 | D-5842-2 | 5842 §4, §6 | Bindings across datasets; refused with `DAV:cross-server-binding` | Hard links cannot cross datasets |
 | D-5842-3 | 5842 §3.2 | `DAV:parent-set` | ZFS cannot say where a file's hard links are without a scan of the whole dataset |
@@ -86,14 +87,12 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **POST from a page on another website is refused with 403.** Browsers let any page send a POST to any
   server without asking it first, so a hostile page could otherwise add files. A website on a different
   host cannot use POST even if the application that embeds kdav allows it through CORS.
-- **PUT and COPY need permission to add to the collection, even to overwrite a file.** The upload or copy is
-  stored next to the file until it is complete.
+- **An upload over a file needs room in the server's temporary directory if the user may not add to the
+  collection.** Otherwise it is stored next to the file until it is complete. COPY then writes straight over the file.
 - **COPY over a file leaves its owner and ACL alone.** RFC 5842 §2.3 wants it to stay the same resource. RFC 3744
   §7.4 wants the ACL that "an individual resource creation request (e.g., MKCOL, PUT)" would give, and PUT over
   a file leaves the ACL alone too. A new copy gets the ACL of a new file.
 - **Password guessing is not slowed down.** Each failed login is logged with the address it came from.
-- **Changing a file's locks or properties needs permission to read it too.** Java opens a file for reading to
-  set its extended attributes.
 - **Extended MKCOL creates only plain collections.** Any other `resourcetype` gets `valid-resourcetype`,
   as RFC 5689 §3.3 requires, because kdav has no special kinds of collection yet.
 - **Quota properties are on collections only**, and give the same figures as `df`. RFC 4331 §2 to §4
@@ -145,15 +144,28 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
   uploads and copies.
 - **Principals are system users and groups only.** Accounts in `config.json` that share a Linux user share its
   principal, because file permissions cannot tell them apart.
-- **Users can see only their own principal and those of their groups.** RFC 3744 will need more, so that one
-  user can give access to another.
-- **Principals support only OPTIONS and PROPFIND**, as RFC 3744 §2 allows. Their `DAV` header has only `bind`,
-  which RFC 5842 §8.1 wants from everything on the server. Class `1` would promise PROPPATCH, COPY and MOVE too.
-- **ACLs are reported with deny ACEs.** RFC 3744 §6 models UNIX permissions this way: a grant, then
-  deny-all, for each user or group. This matches POSIX, where the first matching entry decides.
-  `DAV:acl-restrictions` therefore advertises `no-invert` and `required-principal`, not `grant-only`.
-- **ACL changes on a collection do not reach existing members.** Default ACLs are copied when a
-  member is created.
+- **Everyone who is logged in can find the Linux users in `config.json` and their groups**, to give them access.
+  Visitors who are not logged in find nobody. Any other user or group has a URL too, because files can belong to
+  them, but that shows only their number, and they can be in an ACL only if they already are.
+- **`DAV:group-member-set` lists only users who can be found.** The group can have other members in Linux.
+- **Principals support only OPTIONS, PROPFIND and REPORT.** RFC 3744 §2 asks only for PROPFIND. Their `DAV` header
+  has only `bind` and `access-control`, which RFC 5842 §8.1 and RFC 3744 §7.2 want from everything on the server.
+  Class `1` would promise PROPPATCH, COPY and MOVE too.
+- **ACLs are reported with deny ACEs.** RFC 3744 §6 models UNIX permissions this way. `DAV:acl-restrictions` therefore
+  has `no-invert`, but not `grant-only`.
+- **Nobody is asked to send ACEs that make no difference.** Whoever an ACL request leaves out gets no access, so
+  there is no `required-principal`.
+- **An ACL can have 256 ACEs.**
+- **ACL changes on a collection do not reach existing members.** New ones get the same access for everyone as the
+  collection, through its default ACL. An ACL request replaces any default ACL that was set by hand.
+- **Only the owner of a file can change its ACL**, or the Linux user root, as with `setfacl`.
+- **In `config.json`, denying `write` also denies `write-acl`.** RFC 3744 keeps them apart, but otherwise somebody
+  who may only read could give others access.
+- **A collection's members show that they exist even to users who may not read them.** They are reported with 403
+  and `DAV:need-privileges`, because Linux lists their names too.
+- **`DAV:principal-property-search` searches only `displayname`**, for any part of it, in any case.
+- **`DAV:expand-property` answers with 507 for the rest once it has expanded about 8 million characters.** A small
+  request could otherwise ask for an endless response.
 
 ## Open questions
 

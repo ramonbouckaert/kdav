@@ -120,7 +120,11 @@ internal enum class PrivilegeName(vararg privileges: Privilege) {
     Read(Privilege.Read),
 
     @SerialName("write")
-    Write(Privilege.WriteContent, Privilege.WriteProperties, Privilege.Bind, Privilege.Unbind),
+    Write(
+        Privilege.WriteContent, Privilege.WriteProperties, Privilege.Bind, Privilege.Unbind,
+        // Not part of it in the RFC. But without this, a user who may only read could give others access.
+        Privilege.WriteAcl,
+    ),
 
     @SerialName("write-content")
     WriteContent(Privilege.WriteContent),
@@ -133,6 +137,9 @@ internal enum class PrivilegeName(vararg privileges: Privilege) {
 
     @SerialName("unbind")
     Unbind(Privilege.Unbind),
+
+    @SerialName("write-acl")
+    WriteAcl(Privilege.WriteAcl),
     ;
 
     val privileges = privileges.toList()

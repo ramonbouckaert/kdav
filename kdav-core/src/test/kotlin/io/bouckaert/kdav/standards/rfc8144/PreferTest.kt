@@ -56,6 +56,22 @@ class PreferTest {
     }
 
     @Test
+    fun `2_1 a minimal REPORT leaves out missing properties`() = webDavTest {
+        val wanted = "<property name='resourcetype'/><property name='foobar' namespace='urn:x'/>"
+        val nested = "<property name='principal-collection-set'>$wanted</property>"
+        val body = "<expand-property xmlns='DAV:'>$wanted$nested</expand-property>"
+        val full = send("REPORT", "/", body)
+        assertNull(full.applied)
+        val minimal = send("REPORT", "/", body, "Prefer" to MINIMAL)
+        assertEquals(MINIMAL, minimal.applied)
+        for (response in listOf(full, minimal)) assertContains(response.headers["Vary"].orEmpty(), "Prefer")
+        assertEquals(3, Regex("foobar").findAll(full.bodyAsText()).count())
+        assertEquals(setOf(foobar), multiStatus(full).properties("/", 404).keys)
+        assertEquals(0, Regex("foobar| 404 ").findAll(minimal.bodyAsText()).count())
+        assertEquals(2, multiStatus(minimal).properties("/").size)
+    }
+
+    @Test
     fun `2_1 a minimal PROPFIND that finds nothing still has a propstat`() = webDavTest {
         val body = "<propfind xmlns='DAV:'><prop><foobar xmlns='urn:x'/></prop></propfind>"
         val response = send("PROPFIND", "/", body, "Depth" to "0", "Prefer" to MINIMAL)

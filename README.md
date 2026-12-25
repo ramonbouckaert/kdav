@@ -6,8 +6,8 @@ A WebDAV server for the JVM, written in Kotlin and backed by ZFS.
 - `kdav-server`: a runnable server, configured with a [`config.json`](#configuration) file
 
 An application that embeds `kdav-core` should run with `--enable-native-access=ALL-UNNAMED`. Without it,
-Java prints a warning, and may in future refuse. kdav would then be unable to act as other Linux users or to
-report `DAV:resource-id`, and would recognise a full disk or an exceeded quota only if the system's messages are
+Java prints a warning, and may in future refuse. kdav would then be unable to act as other Linux users, to
+report `DAV:resource-id` or to support access control, and would recognise a full disk or an exceeded quota only if the system's messages are
 in English.
 
 It needs Java 27. The tests also need two small ZFS datasets and the litmus WebDAV test suite (see
@@ -68,7 +68,11 @@ Each user has:
 | `linuxUser` | | The Linux user whose file permissions they have, and who will own the files they create |
 | `password` | | Run `kdav-server password <name>` to make this. Leave out `MD5` to refuse older clients that support nothing better |
 | `authentication` | `["digest"]` | How they can log in: `digest`, `basic` or both. `basic` sends the password itself, so it needs `behindHttpsProxy` |
-| `deny` | `[]` | What they may not do, even if their Linux user can: `read`, `write`, or a part of `write`, which is `write-content`, `write-properties`, `bind` (add to a directory) or `unbind` (remove from one) |
+| `deny` | `[]` | What they may not do, even if their Linux user can: `read`, `write`, or a part of `write`, which is `write-content`, `write-properties`, `bind` (add to a directory), `unbind` (remove from one) or `write-acl` (change who has access) |
+
+Users can give each other access to their files and folders, with a WebDAV client that supports RFC 3744. Everyone who
+can log in can therefore find out the names and groups of the Linux users in this file. The ZFS dataset needs
+`acltype=posix` for this (`sudo zfs set acltype=posix xattr=sa <dataset>`).
 
 The password hashes are enough to log in with, so kdav insists that other Linux users cannot read the file.
 kdav reads it, and looks up the Linux users and their groups, only when it starts.

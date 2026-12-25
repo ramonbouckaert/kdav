@@ -97,7 +97,8 @@ class LinuxUsersTest {
         assertEquals(403, status("bob", "DELETE", "/c/a"))
         assertEquals(403, status("bob", "MOVE", "/c/a", "Destination" to "/a"))
         assertEquals(403, status("bob", "LOCK", "/c/a", body = lockInfo))
-        assertContains(send("bob", "PROPPATCH", "/c/a", body = patch).body(), "403 Forbidden")
+        assertEquals(403, status("bob", "PROPPATCH", "/c/a", body = patch))
+        assertEquals(403, status("bob", "ACL", "/c/a", body = "<acl xmlns='DAV:'/>"))
         assertEquals("alice", server.directory.resolve("c/a").readText())
         assertEquals(1, server.directory.resolve("c").listDirectoryEntries().size)
     }
@@ -253,7 +254,144 @@ class LinuxUsersTest {
         assertEquals(principal("alice"), principal("reader")) // has the same Linux user
         val self = send("alice", "PROPFIND", principal("alice"), "Depth" to "0", body = body).body()
         assertContains(self, "<D:displayname>daemon</D:displayname>")
-        assertEquals(404, status("bob", "PROPFIND", principal("alice")))
+        // They can find each other too, to give each other access.
+        val other = send("bob", "PROPFIND", principal("alice"), "Depth" to "0", body = body).body()
+        assertContains(other, "<D:displayname>daemon</D:displayname>")
+        assertContains(other, "<D:current-user-principal><D:href>${principal("bob")}<")
+    }
+
+    private val aliceUrl = "/.kdav-principals/users/1"
+    private val bobUrl = "/.kdav-principals/users/2"
+
+    private fun acl(user: String, path: String, vararg grants: Pair<String, String>): Int {
+        val aces = grants.joinToString("") { (principal, privileges) ->
+            val content = if ('/' in principal) "<href>$principal</href>" else "<property><$principal/></property>"
+            val granted = privileges.split(' ').joinToString("") { "<privilege><$it/></privilege>" }
+            "<ace><principal>$content</principal><grant>$granted</grant></ace>"
+        }
+        return status(user, "ACL", path, body = "<acl xmlns='DAV:'>$aces</acl>")
+    }
+
+    @Test
+    fun `a file can be shared with another user`() {
+        assertEquals(201, status("alice", "MKCOL", "/c"))
+        assertEquals(201, status("alice", "PUT", "/c/a", body = "alice"))
+        val patch = "<propertyupdate xmlns='DAV:'><set><prop><x xmlns='urn:e'>1</x></prop></set></propertyupdate>"
+        assertEquals(207, status("alice", "PROPPATCH", "/c/a", body = patch))
+        assertEquals(200, acl("alice", "/c/a", "owner" to "read write"))
+        val refused = send("bob", "GET", "/c/a")
+        assertEquals(403, refused.statusCode())
+        val needed = "<D:href>/c/a</D:href><D:privilege><D:read/></D:privilege>"
+        assertContains(refused.body(), "<D:need-privileges><D:resource>$needed</D:resource></D:need-privileges>")
+
+        assertEquals(200, acl("alice", "/c/a", "owner" to "read write", bobUrl to "read"))
+        assertEquals("alice", send("bob", "GET", "/c/a").body())
+        assertEquals(403, status("bob", "PUT", "/c/a", body = "bob"))
+        assertEquals(403, acl("bob", "/c/a", bobUrl to "read write"))
+
+        // He still cannot add to the collection, so these cannot replace the file with a new one.
+        assertEquals(200, acl("alice", "/c/a", "owner" to "read write", bobUrl to "read write"))
+        val owner = owner("c/a")
+        assertEquals(204, status("bob", "PUT", "/c/a", body = "bob"))
+        assertEquals("bob", send("alice", "GET", "/c/a").body())
+        assertEquals(201, status("bob", "PUT", "/b", body = "copy"))
+        assertEquals(204, status("bob", "COPY", "/b", "Destination" to "/c/a"))
+        assertEquals("copy", send("alice", "GET", "/c/a").body())
+        assertEquals(owner, owner("c/a"))
+        assertEquals(403, status("bob", "PUT", "/c/new", body = "bob"))
+        assertEquals(403, status("bob", "DELETE", "/c/a"))
+        assertEquals("copy", send("bob", "GET", "/c/a").body())
+        val lock = send("bob", "LOCK", "/c/a", body = lockInfo)
+        assertEquals(200, lock.statusCode())
+        val token = lock.headers().firstValue("Lock-Token").get()
+        val unlock = send("alice", "UNLOCK", "/c/a", "Lock-Token" to token)
+        assertEquals(403, unlock.statusCode())
+        assertContains(unlock.body(), "<D:href>/c/a</D:href><D:privilege><D:unlock/></D:privilege>")
+        assertEquals(204, status("bob", "UNLOCK", "/c/a", "Lock-Token" to token))
+    }
+
+    @Test
+    fun `a user can write to a file that they cannot read`() {
+        assertEquals(201, status("alice", "MKCOL", "/c"))
+        assertEquals(201, status("alice", "PUT", "/c/a", body = "alice"))
+        fun patch(name: String) =
+            "<propertyupdate xmlns='DAV:'><set><prop><$name xmlns='urn:e'>1</$name></prop></set></propertyupdate>"
+        assertEquals(207, status("alice", "PROPPATCH", "/c/a", body = patch("mine")))
+        assertEquals(200, acl("alice", "/c/a", "owner" to "read write", bobUrl to "write"))
+        assertEquals(403, status("bob", "GET", "/c/a"))
+        assertEquals(403, status("bob", "PROPFIND", "/c/a"))
+        assertEquals(204, status("bob", "PUT", "/c/a", body = "bob"))
+        assertEquals(207, status("bob", "PROPPATCH", "/c/a", body = patch("yours")))
+        assertEquals("bob", send("alice", "GET", "/c/a").body())
+        val properties = send("alice", "PROPFIND", "/c/a").body()
+        for (name in listOf("mine", "yours")) assertContains(properties, "<$name xmlns=\"urn:e\">1<")
+    }
+
+    @Test
+    fun `everything created in a shared folder is shared too`() {
+        assertEquals(201, status("alice", "MKCOL", "/c"))
+        assertEquals(201, status("alice", "PUT", "/c/old", body = "alice"))
+        assertEquals(200, acl("alice", "/c/old", "owner" to "read write"))
+        assertEquals(200, acl("alice", "/c/", "owner" to "read write", bobUrl to "read write"))
+        val users = listOf("alice", "bob")
+        for (user in users) {
+            val other = (users - user).single()
+            assertEquals(201, status(user, "PUT", "/c/$user-put", body = user))
+            assertEquals(201, status(user, "POST", "/c/", "Slug" to "$user-post", body = user))
+            assertEquals(201, status(user, "COPY", "/c/$user-put", "Destination" to "/c/$user-copy"))
+            assertEquals(201, status(user, "MKCOL", "/c/$user-c"))
+            assertEquals(201, status(user, "PUT", "/c/$user-c/a", body = user))
+            for (name in listOf("put", "post", "copy", "c/a")) {
+                val path = "/c/$user-$name"
+                assertEquals(user, send(other, "GET", path).body(), path)
+                assertEquals(204, status(other, "PUT", path, body = other), path)
+                assertEquals(other, send(user, "GET", path).body(), path)
+            }
+            assertEquals(201, status(other, "PUT", "/c/$user-c/b", body = other))
+            assertEquals(204, status(other, "DELETE", "/c/$user-c/"))
+        }
+        // What was there keeps its own permissions, but is not safe from being deleted.
+        assertEquals(403, status("bob", "GET", "/c/old"))
+        assertEquals(204, status("bob", "DELETE", "/c/old"))
+        // Nobody else gets anything.
+        val body = "<propfind xmlns='DAV:'><prop><acl/></prop></propfind>"
+        val aces = send("alice", "PROPFIND", "/c/bob-put", body = body).body()
+        assertFalse("<D:all/>" in aces)
+        assertContains(aces, "<D:href>$aliceUrl</D:href>")
+    }
+
+    @Test
+    fun `privileges that Linux does not have either are reported`() {
+        directory("shared", "rwxrwxrwx")
+        server.chmod("1777", "shared")
+        assertEquals(201, status("alice", "PUT", "/shared/a", body = "alice"))
+        val needed = "<D:href>/shared/</D:href><D:privilege><D:unbind/></D:privilege>"
+        for (method in listOf("DELETE", "MOVE")) {
+            val response = send("bob", method, "/shared/a", "Destination" to "/shared/b")
+            assertEquals(403, response.statusCode())
+            assertContains(response.body(), needed, message = method)
+        }
+        // Bob may add to the directory, but Linux does not let him link a file that he may only read.
+        val body = "<bind xmlns='DAV:'><segment>b</segment><href>/shared/a</href></bind>"
+        val response = send("bob", "BIND", "/shared/", body = body)
+        assertEquals(403, response.statusCode())
+        val access = "<D:href>/shared/a</D:href><D:privilege><D:write-content/></D:privilege>"
+        assertContains(response.body(), access)
+        assertEquals("alice", send("bob", "GET", "/shared/a").body())
+    }
+
+    @Test
+    fun `a user who may only read cannot give others access`() {
+        assertEquals(201, status("alice", "PUT", "/a", body = "x"))
+        val response = send("reader", "ACL", "/a", body = "<acl xmlns='DAV:'/>")
+        assertEquals(403, response.statusCode())
+        assertContains(response.body(), "<D:write-acl/>")
+        val current = "<propfind xmlns='DAV:'><prop><current-user-privilege-set/></prop></propfind>"
+        fun privileges(user: String) = Regex("<D:privilege><D:([a-z-]*)/>")
+            .findAll(send(user, "PROPFIND", "/a", body = current).body()).map { it.groupValues[1] }.toList()
+        assertEquals(listOf("read"), privileges("reader"))
+        assertEquals(listOf("read", "write", "write-acl"), privileges("alice"))
+        assertEquals(listOf("read"), privileges("bob"))
     }
 
     @Test

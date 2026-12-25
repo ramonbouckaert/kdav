@@ -352,7 +352,7 @@ class ZfsStoreTest {
         put("x")
         directory.resolve("a").toFile().setReadable(false)
         val error = assertFailsWith<StoreException> { store.open(file) }
-        assertEquals(StoreException.Reason.Forbidden, error.reason)
+        assertEquals(StoreException.Reason.NotPermitted, error.reason)
     }
 
     private fun property(name: String, text: String) = dav(name).let { mapOf(it to davElement(it, text)) }

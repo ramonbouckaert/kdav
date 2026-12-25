@@ -4,7 +4,8 @@ kdav assumes it serves a directory on a ZFS dataset and keeps state in ZFS itsel
 database. Decisions, RFC deviations and open questions are in [PLAN.md](../PLAN.md).
 
 Implemented so far: collections and files, content type, dead properties, locks, replacing file
-contents, copying and moving, bindings, redirect references, ordered collections, quota, and Linux users.
+contents, copying and moving, bindings, redirect references, ordered collections, quota, Linux users, and access
+control.
 
 ## Mapping
 
@@ -17,7 +18,7 @@ contents, copying and moving, bindings, redirect references, ordered collections
 | Locks | Extended attribute on the lock root, `user.kdav.locks` | 16K in total per resource. ZFS has no locks of its own that fit. [Why](#locks) |
 | `resource-id` | Dataset ID, inode number and generation number | Nothing is stored. [Details](#bindings) |
 | Bindings (RFC 5842) | Hard links | Files only: directories cannot be hard linked, so collections refuse with `DAV:binding-allowed` |
-| Access control (RFC 3744) | POSIX ACLs, `acltype=posix` | Reported with deny ACEs, as in RFC 3744 §6 |
+| Access control (RFC 3744) | POSIX ACLs, `acltype=posix` | Reported with deny ACEs, as in RFC 3744 §6. [Details](#access-control) |
 | Versions (RFC 3253) | `.zfs/snapshot/<name>/<path>` | Consecutive snapshots with the file unchanged count as one version |
 | Sync token (RFC 6578) | A snapshot, compared with `zfs diff` | Own name prefix, so sync snapshots are not listed as file versions |
 | Quota (RFC 4331) | `quota`, `refquota` and project quotas, read through `statvfs` | No privileges needed. [Details](#quota) |
@@ -39,6 +40,46 @@ files, and count them towards that user's quota.
 - A coroutine can continue on a different thread, so nothing that waits may run while switched. An upload is
   received into a file that is already open.
 - kdav reads locks as root if the user cannot, because a lock counts whether or not the user can see it.
+
+### Access control
+
+ACLs are the files' own, so they apply to every other program too, and `getfacl` and `setfacl` show and change the same
+thing.
+
+| WebDAV | POSIX ACL |
+|---|---|
+| `DAV:read` | `r`, and for a directory also `x` |
+| `DAV:write` | `w`, and for a directory also `x` |
+| `DAV:property` with `DAV:owner` or `DAV:group` | `user::` and `group::` |
+| `DAV:href` | `user:<number>:` and `group:<number>:` |
+| `DAV:all` | `other::` |
+
+- Without `acltype=posix` on the dataset, only the ordinary permission bits can be set. An ACL request that names a user
+  or group is then refused with `DAV:allowed-principal`.
+- Permission to execute a file has no privilege of its own. An ACL request leaves it as it is, and gives it to new
+  readers if anyone had it. Permission only to search a directory stays too, but no property shows it.
+- What the mask takes away (`chmod` changes that, for a file with an ACL) is not reported as granted. An ACL request sets
+  the mask so that it takes nothing away.
+
+An ACL request for a directory also sets its default ACL, which ZFS copies to whatever is created there. If bob
+creates a file in alice's directory, `user::` in the file's ACL means bob, and `group::` means his group. So that alice
+and the directory's group keep the access that they have to the directory, the default ACL names them:
+
+```
+$ getfacl --omit-header shared
+user::rwx
+user:bob:rwx
+group::r-x
+mask::rwx
+other::---
+default:user::rwx
+default:user:alice:rwx
+default:user:bob:rwx
+default:group::r-x
+default:group:alice:r-x
+default:mask::rwx
+default:other::---
+```
 
 ### Dead properties
 
@@ -88,6 +129,10 @@ Replacing a file by rename is atomic but creates a new inode, which would break 
 drop its extended attributes. PUT therefore uploads to a temporary file on the same dataset, then
 clones the result into the existing inode. An interrupted upload leaves the old contents intact, but
 the final clone is not atomic for concurrent readers.
+
+A user can have permission to change a file but not to add anything next to it. The temporary file is then in the
+server's own temporary directory (`java.io.tmpdir`), where only the server can read it. If that is not on the same
+pool, the content is copied instead of cloned.
 
 The clone needs space of its own, and running out part way would destroy the file. If less than twice
 the size of the upload is free, kdav therefore makes a spare clone first, and refuses the PUT if that

@@ -31,6 +31,7 @@ public class Authentication(
 ) {
     private val accounts = accounts.associateBy { it.user.name }
     private val nonces = Nonces(clock)
+    internal val users: List<User> = accounts.map { it.user }
 
     init {
         require(this.accounts.size == accounts.size) { "Two users have the same name" }

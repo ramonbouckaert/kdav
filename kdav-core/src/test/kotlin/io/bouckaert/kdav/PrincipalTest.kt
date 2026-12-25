@@ -9,29 +9,52 @@ import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 
 class PrincipalTest {
     private val alice = "/.kdav-principals/users/1001"
+    private val bob = "/.kdav-principals/users/1002"
 
     private suspend fun WebDavTestScope.status(user: String?, method: String, path: String): Int =
         send(method, path) { if (user != null) headers["X-User"] = user }.status.value
 
     @Test
-    fun `users can see only themselves and their own groups`() = pretendUsersTest {
-        val groups = "/.kdav-principals/groups"
-        for (path in listOf(alice, "$groups/1001", "$groups/500")) assertEquals(207, status("alice", "PROPFIND", path))
-        assertEquals(207, status("bob", "PROPFIND", "$groups/500"))
-        for (path in listOf(alice, "$groups/1001")) for (method in listOf("PROPFIND", "OPTIONS", "GET", "DELETE")) {
-            assertEquals(404, status("bob", method, path), "$method $path")
-            assertEquals(404, status(null, method, path), "$method $path")
+    fun `users can find each other but others cannot find them`() = pretendUsersTest {
+        suspend fun names(user: String?, path: String): Map<String, String?> {
+            val result = multiStatus(send("PROPFIND", path) {
+                headers["Depth"] = "1"
+                if (user != null) headers["X-User"] = user
+            })
+            return result.hrefs.drop(1).associateWith { result.value(it, "displayname") }
+        }
+        val root = "/.kdav-principals"
+        for (user in listOf("alice", "bob")) {
+            val users = mapOf("$root/users/1001" to "alice", "$root/users/1002" to "bob")
+            assertEquals(users, names(user, "$root/users/"))
+            assertEquals(
+                mapOf("$root/groups/1001" to "alice", "$root/groups/500" to "staff"),
+                names(user, "$root/groups/"),
+            )
+        }
+        for (kind in listOf("users", "groups")) assertEquals(emptyMap(), names(null, "$root/$kind/"))
+    }
+
+    @Test
+    fun `a user or group that is not known is no more than a number`() = pretendUsersTest {
+        val names = "<prop><displayname/><group-membership/><group-member-set/></prop>"
+        val unknown = mapOf("alice" to listOf("users/77", "groups/77"), null to listOf("users/1001", "groups/500"))
+        for ((user, paths) in unknown) for (path in paths.map { "/.kdav-principals/$it" }) {
+            val result = propfindAs(user, path, names)
+            assertEquals(path.substringAfterLast('/'), result.value(path, "displayname"))
+            assertEquals("", result.value(path, "group-membership"))
+            if ("groups" in path) assertEquals("", result.value(path, "group-member-set"))
         }
     }
 
     @Test
     fun `other URLs near principals are not found`() = pretendUsersTest {
         val root = "/.kdav-principals"
-        for (path in listOf(root, "$root/", "$root/users/", "$alice/", "$alice/a", "$root/users/01001", "$root/x")) {
+        val number = listOf("4294967295", "01001", "-1", "x").map { "$root/users/$it" }
+        for (path in number + listOf(root, "$root/", "$alice/", "$alice/a", "$root/x")) {
             assertEquals(404, status("alice", "PROPFIND", path), path)
         }
     }
@@ -40,10 +63,10 @@ class PrincipalTest {
     fun `principals support only the methods that they say they do`() = pretendUsersTest {
         val response = send("OPTIONS", alice) { headers["X-User"] = "alice" }
         assertEquals(200, response.status.value)
-        assertEquals("OPTIONS, PROPFIND", response.headers["Allow"])
-        assertEquals("bind", response.headers["DAV"])
+        assertEquals("OPTIONS, PROPFIND, REPORT", response.headers["Allow"])
+        assertEquals("bind, access-control", response.headers["DAV"])
         val others = "GET HEAD PUT POST DELETE PROPPATCH MKCOL COPY MOVE LOCK UNLOCK BIND UNBIND REBIND " +
-            "MKREDIRECTREF UPDATEREDIRECTREF"
+            "MKREDIRECTREF UPDATEREDIRECTREF ORDERPATCH ACL"
         for (method in others.split(' ')) assertEquals(405, status("alice", method, alice), method)
         send("PUT", "/a", "x")
         for (method in listOf("COPY", "MOVE")) {
@@ -72,7 +95,8 @@ class PrincipalTest {
         directory.resolve(".kdav-principals/users").createDirectories().resolve("1002").writeText("x")
         assertEquals(listOf("/"), propfind("/").hrefs)
         assertEquals(listOf("/"), multiStatus(send("PROPFIND", "/") { headers["Depth"] = "infinity" }).hrefs)
-        assertEquals(404, status("alice", "PROPFIND", "/.kdav-principals/users/1002"))
+        assertEquals("bob", propfindAs("alice", bob, "<prop><displayname/></prop>").value(bob, "displayname"))
+        assertEquals(405, status("alice", "GET", bob))
     }
 
     @Test
@@ -97,8 +121,14 @@ class PrincipalTest {
 
     @Test
     fun `numbers above 2 billion are written without a minus sign`() {
-        val nobody = Principal(SystemUser(-2, "nobody", -2, listOf(SystemGroup(-2, "nogroup"))))
-        assertNotNull(nobody.find(ResourcePath(listOf(".kdav-principals", "users", "4294967294"))))
-        assertNotNull(nobody.find(ResourcePath(listOf(".kdav-principals", "groups", "4294967294"))))
+        val nobody = SystemUser(-2, "nobody", -2, listOf(SystemGroup(-2, "nogroup")))
+        val principals = Principals(emptyList(), nobody)
+        for ((kind, name) in mapOf("users" to "nobody", "groups" to "nogroup")) {
+            val path = ResourcePath(listOf(".kdav-principals", kind, "4294967294"))
+            val principal = principals.members(path.parent).single()
+            assertEquals(path, Principals.pathOf(principal))
+            assertEquals(principal, Principals.at(path))
+            assertEquals(name, principals.name(principal))
+        }
     }
 }

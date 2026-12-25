@@ -39,10 +39,20 @@ public class Resource(
     public val orderingType: String?,
     /** Every lock that covers this resource, wherever it was taken out. */
     public val locks: List<Lock>,
+    /** Whether the user may change the [permissions], as the owner and root may. */
+    public val canChangePermissions: Boolean,
+    access: Lazy<Set<Access>>,
+    permissions: Lazy<Permissions?>,
     properties: Lazy<Map<QName, Element>>,
     quota: Lazy<Quota?>,
     id: Lazy<UUID?>,
 ) {
+    /** What the user may do. It is looked up when it is first read. */
+    public val access: Set<Access> by access
+
+    /** Looked up when they are first read, and null if the resource has gone by then. */
+    public val permissions: Permissions? by permissions
+
     /** Properties set by clients. Each element is the whole property, and means the same outside its document. */
     public val properties: Map<QName, Element> by properties
 
@@ -89,6 +99,12 @@ public open class StoreException(public val reason: Reason, cause: Throwable? = 
         AlreadyExists,
         IsCollection,
         Forbidden,
+
+        /** The user does not have the permission that this needs. */
+        NotPermitted,
+
+        /** Only the owner, the owning group and everyone else can have permissions here. */
+        NamedPermissionsNotSupported,
 
         /** Something has this name that is not a resource, or the name is reserved. */
         NameNotAllowed,
@@ -197,6 +213,17 @@ public interface ResourceStore {
         path: ResourcePath,
         lockTokens: Set<String> = emptySet(),
         update: (Resource) -> Map<QName, Element>,
+    )
+
+    /**
+     * Replaces the permissions on a resource with the result of [update], which is called with other changes through
+     * this store to that resource held off. Throwing cancels the change. Whatever is later added to a collection
+     * gets the same permissions, but what is already there keeps its own.
+     */
+    public suspend fun updatePermissions(
+        path: ResourcePath,
+        lockTokens: Set<String> = emptySet(),
+        update: (Resource) -> Map<Grantee, Set<Access>>,
     )
 
     /** Creates a collection with all of its [properties], or not at all. With an [orderingType] it is ordered. */

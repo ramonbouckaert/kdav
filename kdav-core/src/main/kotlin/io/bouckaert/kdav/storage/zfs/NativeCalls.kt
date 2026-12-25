@@ -3,6 +3,7 @@ package io.bouckaert.kdav.storage.zfs
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
+import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
@@ -11,6 +12,9 @@ import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.invoke.MethodHandle
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.UUID
@@ -21,10 +25,9 @@ internal fun nativeFunction(name: String, type: FunctionDescriptor, vararg optio
     return linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), type, *options)
 }
 
-/** Questions about files that Java has no way to ask. */
+/** What Java has no way to do with files. */
 internal object NativeCalls {
     private const val CURRENT_DIRECTORY = -100
-    private const val WRITE_AND_SEARCH = 3L
     private const val EFFECTIVE_USER = 0x200L
 
     /** The same number on every architecture. */
@@ -38,6 +41,16 @@ internal object NativeCalls {
 
     /** Where `f_fsid` is in that structure on x86-64, ARM64 and RISC-V. */
     private const val DATASET_ID = 56L
+
+    /** Enough for nearly every ACL, and the most that Linux allows. */
+    private val attributeSizes = listOf(4096L, 65536L)
+
+    private const val NOT_PERMITTED = 1
+    private const val NOT_FOUND = 2
+    private const val ACCESS_DENIED = 13
+    private const val TOO_BIG_FOR_BUFFER = 34
+    private const val NO_ATTRIBUTE = 61
+    private const val NOT_SUPPORTED = 95
 
     /** An arbitrary value that sets these UUIDs apart from everyone else's. */
     private val fileIds = UUID.fromString("5b0e6d0c-3f0c-4a5c-9a43-6f1d9a3c7f52")
@@ -59,13 +72,82 @@ internal object NativeCalls {
         nativeFunction("statfs", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS))
     }
 
-    /** Whether the user that this thread is acting as can add and remove members of [directory]. */
-    fun canChange(directory: Path): Boolean = Arena.ofConfined().use { arena ->
+    /** Where functions with this option leave the number of the error that they had. */
+    private val errorState = Linker.Option.captureStateLayout()
+    private val errorOffset = errorState.byteOffset(MemoryLayout.PathElement.groupElement("errno"))
+    private val getAttribute by lazy {
+        nativeFunction(
+            "lgetxattr",
+            FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG),
+            Linker.Option.captureCallState("errno"),
+        )
+    }
+    private val setAttribute by lazy {
+        nativeFunction(
+            "lsetxattr",
+            FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT),
+            Linker.Option.captureCallState("errno"),
+        )
+    }
+    private val removeAttribute by lazy {
+        nativeFunction(
+            "lremovexattr",
+            FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS),
+            Linker.Option.captureCallState("errno"),
+        )
+    }
+
+    /** Whether the user that this thread is acting as has the permission [bits] (read 4, write 2, execute 1). */
+    fun isAllowed(path: Path, bits: Int): Boolean = Arena.ofConfined().use { arena ->
         // The C library's own function might ask about the wrong user.
         val result = systemCall.invoke(
-            FACCESSAT2, CURRENT_DIRECTORY.toLong(), arena.path(directory), WRITE_AND_SEARCH, EFFECTIVE_USER,
+            FACCESSAT2, CURRENT_DIRECTORY.toLong(), arena.path(path), bits.toLong(), EFFECTIVE_USER,
         ) as Long
         result == 0L
+    }
+
+    /** The extended attribute [name], including its namespace. Null if there is none, or there cannot be. */
+    fun attribute(path: Path, name: String): ByteArray? = Arena.ofConfined().use { arena ->
+        val state = arena.allocate(errorState)
+        for (capacity in attributeSizes) {
+            val value = arena.allocate(capacity)
+            val size = getAttribute.invoke(state, arena.path(path), arena.allocateFrom(name), value, capacity) as Long
+            if (size >= 0) return value.asSlice(0, size).toArray(JAVA_BYTE)
+            when (val error = state.get(JAVA_INT, errorOffset)) {
+                NO_ATTRIBUTE, NOT_SUPPORTED -> return null
+                TOO_BIG_FOR_BUFFER -> continue
+                else -> throw exception(path, error)
+            }
+        }
+        throw exception(path, TOO_BIG_FOR_BUFFER)
+    }
+
+    /**
+     * Replaces the extended attribute [name], or removes it if [value] is null. Unlike Java, this does not need
+     * permission to read the file. Returns false if the file system does not support the attribute.
+     */
+    fun replaceAttribute(path: Path, name: String, value: ByteArray?): Boolean = Arena.ofConfined().use { arena ->
+        val state = arena.allocate(errorState)
+        val result = if (value == null) {
+            removeAttribute.invoke(state, arena.path(path), arena.allocateFrom(name)) as Int
+        } else {
+            val content = arena.allocateFrom(JAVA_BYTE, *value)
+            val size = value.size.toLong()
+            setAttribute.invoke(state, arena.path(path), arena.allocateFrom(name), content, size, 0) as Int
+        }
+        val error = if (result == 0) 0 else state.get(JAVA_INT, errorOffset)
+        when {
+            error == 0 || value == null && error == NO_ATTRIBUTE -> true
+            error == NOT_SUPPORTED -> false
+            else -> throw exception(path, error)
+        }
+    }
+
+    /** What Java would throw for this [error]. */
+    private fun exception(path: Path, error: Int): FileSystemException = when (error) {
+        NOT_FOUND -> NoSuchFileException(path.toString())
+        ACCESS_DENIED, NOT_PERMITTED -> AccessDeniedException(path.toString())
+        else -> FileSystemException(path.toString(), null, describe(error))
     }
 
     /**

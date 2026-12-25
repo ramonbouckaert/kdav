@@ -132,8 +132,11 @@ internal class XmlWriter(private val out: Appendable) {
 
     fun text(value: String) = escape(value, isAttribute = false)
 
-    /** Writes [element] with its original prefixes, leaving out comments and processing instructions. */
-    fun copy(element: Element) {
+    /**
+     * Writes [element] with its original prefixes, leaving out comments and processing instructions. Where
+     * [replacement] gives XML for something in it, that is written instead.
+     */
+    fun copy(element: Element, replacement: (Element) -> String? = { null }) {
         raw("<${element.tagName}")
         for (attribute in element.attributeList) {
             raw(" ${attribute.name}=\"")
@@ -143,7 +146,7 @@ internal class XmlWriter(private val out: Appendable) {
         raw(">")
         for (i in 0 until element.childNodes.length) {
             when (val child = element.childNodes.item(i)) {
-                is Element -> copy(child)
+                is Element -> replacement(child)?.let { raw(it) } ?: copy(child, replacement)
                 is Text -> text(child.data)
             }
         }

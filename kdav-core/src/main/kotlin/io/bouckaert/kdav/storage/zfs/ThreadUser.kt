@@ -13,7 +13,7 @@ import java.lang.foreign.ValueLayout.JAVA_LONG
  * Lets one thread access files as another Linux user, the way Samba does. The kernel then checks permissions
  * and sets the owner of new files. Only the user for file access changes, so that the other user cannot send
  * signals to this process. `Files.isWritable` and the like still answer for the user that runs the process, but
- * [NativeCalls.canChange] does not.
+ * [NativeCalls.isAllowed] does not.
  */
 internal object ThreadUser {
     private const val ROOT = 0

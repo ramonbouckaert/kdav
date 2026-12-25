@@ -13,6 +13,7 @@ import java.nio.file.FileSystemException
  * system, so that text has to come from the system too.
  */
 internal enum class SystemError(number: Int, english: String) {
+    NotPermitted(1, "Operation not permitted"),
     ArgumentListTooLong(7, "Argument list too long"),
     NoSpaceLeft(28, "No space left on device"),
     NameTooLong(36, "File name too long"),
@@ -27,7 +28,7 @@ internal enum class SystemError(number: Int, english: String) {
 }
 
 /** Calls `strerror`. */
-private fun describe(error: Int): String {
+internal fun describe(error: Int): String {
     val text = nativeFunction("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT)).invoke(error) as MemorySegment
     return text.reinterpret(MAX_LENGTH).getString(0, Charset.forName(System.getProperty("native.encoding")))
 }

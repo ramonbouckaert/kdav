@@ -3,6 +3,7 @@ package io.bouckaert.kdav
 import io.bouckaert.kdav.Privilege.Bind
 import io.bouckaert.kdav.Privilege.Read
 import io.bouckaert.kdav.Privilege.Unbind
+import io.bouckaert.kdav.Privilege.WriteAcl
 import io.bouckaert.kdav.Privilege.WriteContent
 import io.bouckaert.kdav.Privilege.WriteProperties
 import io.bouckaert.kdav.storage.Position
@@ -42,11 +43,12 @@ class WebDavTest {
     fun `OPTIONS advertises only what works on the resource`() = webDavTest {
         send("PUT", "/a", "x")
         val expected = mapOf(
-            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, POST, BIND, UNBIND, REBIND, " +
-                "ORDERPATCH",
-            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, GET, HEAD, PUT",
+            "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, POST, BIND, " +
+                "UNBIND, REBIND, ORDERPATCH",
+            "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, GET, HEAD, PUT",
             "/missing" to "OPTIONS, PUT, MKCOL, LOCK, MKREDIRECTREF",
-            "/ref" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, UPDATEREDIRECTREF",
+            "/ref" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, " +
+                "UPDATEREDIRECTREF",
         )
         redirect("/ref", "/a")
         for ((path, allow) in expected) {
@@ -57,7 +59,7 @@ class WebDavTest {
 
     @Test
     fun `unimplemented methods get 501`() = webDavTest {
-        assertEquals(HttpStatusCode.NotImplemented, send("REPORT", "/").status)
+        assertEquals(HttpStatusCode.NotImplemented, send("SEARCH", "/").status)
     }
 
     @Test
@@ -512,7 +514,8 @@ class WebDavTest {
             "COPY" to (setOf(Read, Bind) to { transfer("COPY", "/a", "/new").status.value }),
             "COPY over a file" to
                 (setOf(Read, WriteContent, WriteProperties) to { transfer("COPY", "/a", "/b").status.value }),
-            "COPY over a collection" to (Privilege.entries.toSet() to { transfer("COPY", "/c", "/d").status.value }),
+            "COPY over a collection" to
+                (Privilege.entries.toSet() - WriteAcl to { transfer("COPY", "/c", "/d").status.value }),
             "MOVE" to (setOf(Bind, Unbind) to { transfer("MOVE", "/a", "/new").status.value }),
             "MOVE over a file" to (setOf(Bind, Unbind) to { transfer("MOVE", "/a", "/b").status.value }),
             "BIND" to (setOf(Bind) to { changeBinding("BIND", "/", "new", "/a").status.value }),
@@ -522,6 +525,12 @@ class WebDavTest {
             "ORDERPATCH" to (setOf(WriteProperties) to { orderpatch("/", place("a", "<last/>")).status.value }),
             "PUT over a file at a position" to (setOf(WriteContent, Bind) to {
                 status("PUT", "/a", "Position" to "last", body = "new")
+            }),
+            "REPORT" to (setOf(Read) to { status("REPORT", "/a", body = "<expand-property xmlns='DAV:'/>") }),
+            "ACL" to (setOf(WriteAcl) to {
+                val owner = "<principal><property><owner/></property></principal>"
+                val privileges = "<privilege><read/></privilege><privilege><write/></privilege>"
+                status("ACL", "/a", body = "<acl xmlns='DAV:'><ace>$owner<grant>$privileges</grant></ace></acl>")
             }),
             "any method on a reference" to (setOf(Read) to { status("DELETE", "/ref") }),
             "MKREDIRECTREF" to (setOf(Bind) to { changeRedirect("MKREDIRECTREF", "/new", "/a").status.value }),

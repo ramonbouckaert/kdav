@@ -11,7 +11,7 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 1 | [RFC 4918](#rfc-4918-webdav) WebDAV (base) | Standards | ✅ |
 | 2 | [RFC 4331](#rfc-4331-quota) Quota | Standards | ✅ |
 | 3 | [RFC 5689](#rfc-5689-extended-mkcol) Extended MKCOL | Standards | ✅ |
-| 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | 🟡 |
+| 4 | [RFC 8144](#rfc-8144-prefer) Prefer | Standards | ✅ |
 | 5 | [RFC 5995](#rfc-5995-post-to-add-members) POST to add members | Standards | ✅ |
 | 6 | [RFC 5397](#rfc-5397-current-user-principal) Current user principal | Standards | ✅ |
 | 7 | [RFC 5842](#rfc-5842-bindings) Bindings | Experimental | ✅ |
@@ -20,12 +20,12 @@ Status: ⬜ not started · 🟡 in progress · ✅ complete
 | 10 | [RFC 4316](#rfc-4316-property-datatypes) Property datatypes | Experimental | ✅ |
 | 11 | [RFC 3648](#rfc-3648-ordered-collections) Ordered collections | Standards | ✅ |
 | 12 | [RFC 6578](#rfc-6578-collection-sync) Collection sync | Standards | ⬜ |
-| 13 | [RFC 3744](#rfc-3744-access-control) Access control | Standards | 🟡 |
-| 14 | [RFC 3253](#rfc-3253-deltav) DeltaV versioning | Standards | ⬜ |
+| 13 | [RFC 3744](#rfc-3744-access-control) Access control | Standards | ✅ |
+| 14 | [RFC 3253](#rfc-3253-deltav) DeltaV versioning | Standards | 🟡 |
 | 15 | [RFC 5323](#rfc-5323-search) SEARCH | Standards | ⬜ |
 
-`REPORT` and `DAV:supported-report-set` are defined by RFC 3253 but needed by RFC 6578 and
-RFC 3744, so they arrive with whichever of those comes first.
+`REPORT` and `DAV:supported-report-set` are defined by RFC 3253, but came with RFC 3744, which needs them. So
+does RFC 6578.
 
 ## RFC 4918: WebDAV
 
@@ -68,7 +68,7 @@ Every other standard here extends this one. `DAV: 1, 2, 3`
 - [x] `return=representation` for PUT, POST, COPY and MOVE, and for failed conditions
 - [x] `depth-noroot` for PROPFIND
 - [x] `Preference-Applied` and `Vary`
-- [ ] `return=minimal` for `REPORT`, once kdav has it
+- [x] `return=minimal` for `REPORT`
 
 ## RFC 5995: POST to add members
 
@@ -138,17 +138,17 @@ Without bindings to collections there can be no loops, so 208 and 508 (§7) are 
 
 `DAV: access-control`
 
-Built on POSIX ACLs. Deviations: D-3744-1 to D-3744-5.
+Built on POSIX ACLs. Deviations: D-3744-1 to D-3744-6.
 
 - [x] Principal resources for a user and their own groups: `principal-URL`, `alternate-URI-set`,
       `group-membership`
-- [ ] Principal resources for everyone that an ACL can name, and `group-member-set`
-- [ ] `owner`, `group`, `acl`, `acl-restrictions`, `inherited-acl-set`, `principal-collection-set`
-- [ ] `supported-privilege-set` and `current-user-privilege-set`
-- [ ] ACL method
-- [ ] Privileges enforced on every method, with `need-privileges` errors. POST needs `DAV:bind` on the
+- [x] Principal resources for everyone that an ACL can name, and `group-member-set`
+- [x] `owner`, `group`, `acl`, `acl-restrictions`, `inherited-acl-set`, `principal-collection-set`
+- [x] `supported-privilege-set` and `current-user-privilege-set`
+- [x] ACL method
+- [x] Privileges enforced on every method, with `need-privileges` errors. POST needs `DAV:bind` on the
       collection (RFC 5995 §5)
-- [ ] Reports: `acl-principal-prop-set`, `principal-match`, `principal-property-search`,
+- [x] Reports: `acl-principal-prop-set`, `principal-match`, `principal-property-search`,
       `principal-search-property-set`, `expand-property`
 
 ## RFC 3253: DeltaV
@@ -156,8 +156,9 @@ Built on POSIX ACLs. Deviations: D-3744-1 to D-3744-5.
 The standard is split into optional features, each with its own `DAV` token.
 History comes from ZFS snapshots. Deviations: D-3253-1 to D-3253-11.
 
-- [ ] `version-control`: VERSION-CONTROL, REPORT, `version-tree`, `expand-property`,
-      `supported-report-set` (`supported-live-property-set` came with RFC 5995, `supported-method-set` with RFC 3648)
+- [x] REPORT, `expand-property` and `supported-report-set`, which RFC 3744 needs (`supported-live-property-set` came
+      with RFC 5995, `supported-method-set` with RFC 3648)
+- [ ] `version-control`: VERSION-CONTROL, `version-tree`
 - `checkout-in-place`: CHECKOUT, CHECKIN, UNCHECKOUT (left out: D-3253-5)
 - [ ] `version-history`
 - `label`: LABEL (left out: D-3253-6)

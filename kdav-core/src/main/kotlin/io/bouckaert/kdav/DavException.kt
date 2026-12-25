@@ -17,3 +17,10 @@ internal open class DavException(
 /** A conditional header in the request is false. Other things can cause a 412 too. */
 internal class ConditionFailedException(condition: String? = null) :
     DavException(HttpStatusCode.PreconditionFailed, condition)
+
+/** The [privilege] that the user needs for what is at [href]. */
+internal data class MissingPrivilege(val href: String, val privilege: String)
+
+/** The user may not do this. There is at least one privilege [missing]. */
+internal class MissingPrivilegesException(val missing: List<MissingPrivilege>) :
+    DavException(HttpStatusCode.Forbidden, "need-privileges")

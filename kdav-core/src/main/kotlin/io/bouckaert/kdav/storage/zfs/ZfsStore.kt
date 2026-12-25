@@ -8,14 +8,17 @@ import io.bouckaert.kdav.davElement
 import io.bouckaert.kdav.isContentLanguage
 import io.bouckaert.kdav.parseDocument
 import io.bouckaert.kdav.qName
+import io.bouckaert.kdav.storage.Access
 import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.FoundRedirect
+import io.bouckaert.kdav.storage.Grantee
 import io.bouckaert.kdav.storage.Lock
 import io.bouckaert.kdav.storage.LockRequest
 import io.bouckaert.kdav.storage.LockResult
 import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.MemberException
+import io.bouckaert.kdav.storage.Permissions
 import io.bouckaert.kdav.storage.Placement
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.PutResult
@@ -46,12 +49,14 @@ import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
+import java.nio.file.OpenOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.FileTime
+import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.attribute.UserDefinedFileAttributeView
 import java.time.Duration
 import java.time.InstantSource
@@ -176,7 +181,7 @@ public class ZfsStore private constructor(
     private fun writeRedirect(path: Path, redirect: Redirect) {
         val content = redirectAttribute(redirect)
         if (content.size > MAX_REDIRECT_SIZE) throw StoreException(Reason.InsufficientStorage)
-        attributeView(path).replace(REDIRECT, content)
+        replaceAttribute(path, REDIRECT, content)
     }
 
     /** Creates an empty file at [target], which nobody else can get at until [prepare] is done with it. */
@@ -279,14 +284,13 @@ public class ZfsStore private constructor(
         add: () -> T,
     ): T {
         val order = newOrder(parent, target, member, position, renamed) ?: return add()
-        val view = attributeView(parent.path)
-        val previous = view.readBytes(ORDER)
-        view.replace(ORDER, order.attribute())
+        val previous = attributeView(parent.path).readBytes(ORDER)
+        replaceAttribute(parent.path, ORDER, order.attribute())
         var isAdded = false
         try {
             return add().also { isAdded = isDone(it) }
         } finally {
-            if (!isAdded) view.replace(ORDER, previous)
+            if (!isAdded) replaceAttribute(parent.path, ORDER, previous)
         }
     }
 
@@ -345,7 +349,7 @@ public class ZfsStore private constructor(
         val problems = mutableListOf<ResourceFailure>()
         collect(problems, directory) {
             val newOrder = type?.let { NewOrder(it, names, members.mapValues { (_, member) -> member.created }) }
-            attributeView(directory.path).replace(ORDER, newOrder?.attribute())
+            replaceAttribute(directory.path, ORDER, newOrder?.attribute())
         }
         val cause = problems.singleOrNull()?.cause ?: return emptyList()
         return if (isNewType) problems else placements.map { it.name }.distinct().map { failure(it, cause) }
@@ -377,14 +381,16 @@ public class ZfsStore private constructor(
         check: (Resource?) -> Unit,
         write: suspend (WritableByteChannel) -> Unit,
     ): PutResult {
-        val target = io {
-            newMember(path).also {
-                // Checked again when the upload is complete. Checking now saves a pointless upload.
-                requireToken(stat(it) ?: statExisting(it.parent), lockTokens)
-                requirePlace(it, position, lockTokens)
-            }
+        val (target, isElsewhere) = io {
+            val target = newMember(path)
+            // Checked again when the upload is complete. Checking now saves a pointless upload.
+            val existing = stat(target)
+            requireToken(existing ?: statExisting(target.parent), lockTokens)
+            requirePlace(target, position, lockTokens)
+            target to (existing != null && !canChange(target.parent))
         }
-        val upload = Upload(temporarySibling(target), contentType, properties, lockTokens, position)
+        val file = if (isElsewhere) temporaryMember(temporaryDirectory) else temporarySibling(target)
+        val upload = Upload(file, isElsewhere, contentType, properties, lockTokens, position)
         return receive(upload, write) { commit(upload, target, check) }
     }
 
@@ -406,7 +412,7 @@ public class ZfsStore private constructor(
             temporaryMember(directory.path).also { requirePlace(it, position, lockTokens) }
             directory
         }
-        val upload = Upload(temporaryMember(directory.path), contentType, properties, lockTokens, position)
+        val upload = Upload(temporaryMember(directory.path), false, contentType, properties, lockTokens, position)
         return receive(upload, write) {
             names.filterNot { isReserved(it) }.firstNotNullOf { name ->
                 val target = directory.path.resolve((collection / name).name)
@@ -428,21 +434,31 @@ public class ZfsStore private constructor(
     ): T = withContext(dispatcher) {
         translate {
             try {
-                asUser { FileChannel.open(upload.path, CREATE_NEW, WRITE) }.use { file ->
+                open(upload, CREATE_NEW, WRITE).use { file ->
                     val buffered = Channels.newOutputStream(file).buffered(WRITE_SIZE)
                     write(Channels.newChannel(buffered))
                     buffered.flush()
                 }
                 asUser(commit)
             } finally {
-                asUser { Files.deleteIfExists(upload.path) }
+                if (upload.isElsewhere) asServer { Files.deleteIfExists(upload.path) }
+                else asUser { Files.deleteIfExists(upload.path) }
             }
         }
     }
 
-    /** An upload, the metadata to record with it, the lock tokens submitted with it, and where it goes. */
+    private fun open(upload: Upload, vararg options: OpenOption): FileChannel =
+        if (upload.isElsewhere) asServer { FileChannel.open(upload.path, options.toSet(), PRIVATE) }
+        else asUser { FileChannel.open(upload.path, *options) }
+
+    /**
+     * An upload, the metadata to record with it, the lock tokens submitted with it, and where it goes. One that
+     * [isElsewhere] is in the server's own temporary directory, because the user may change the file but not add
+     * anything to the directory that it is in.
+     */
     private class Upload(
         val path: Path,
+        val isElsewhere: Boolean,
         val contentType: String?,
         val properties: Map<QName, Element>,
         val lockTokens: Set<String>,
@@ -452,6 +468,7 @@ public class ZfsStore private constructor(
     private fun commit(upload: Upload, target: Path, check: (Resource?) -> Unit): PutResult {
         while (true) {
             val existing = stat(target)
+            if (existing == null && upload.isElsewhere) throw StoreException(Reason.NotPermitted)
             val result =
                 if (existing == null) create(upload, target) { check(null) } else overwrite(upload, existing, check)
             if (result != null) return result
@@ -484,7 +501,8 @@ public class ZfsStore private constructor(
     /** Returns null if [existing] has just been deleted or replaced. */
     private fun overwrite(upload: Upload, existing: Entry, check: (Resource?) -> Unit): PutResult? {
         if (existing.isDirectory) throw StoreException(Reason.IsCollection)
-        requireRoom(upload.path) // before holding up other changes, because it can take a while
+        // Before holding up other changes, because it can take a while.
+        open(upload, READ).use { requireRoom(it, existing) }
         val parent = if (upload.position == null) null else statExisting(existing.path.parent)
         return change(listOfNotNull(existing, parent)) {
             val current = stat(existing.path)
@@ -495,9 +513,9 @@ public class ZfsStore private constructor(
                 requireToken(current, upload.lockTokens)
                 parent?.let { requireToken(it, upload.lockTokens) }
                 updating(current, upload.position) {
-                    attributeView(current.path).replace(REDIRECT, null)
+                    replaceAttribute(current.path, REDIRECT, null)
                     writeAttributes(current.path, upload)
-                    replaceContent(upload.path, current)
+                    open(upload, READ).use { replaceContent(it, current) }
                 }
                 PutResult(false, resource(statExisting(current.path)))
             }
@@ -505,27 +523,24 @@ public class ZfsStore private constructor(
     }
 
     /**
-     * Fails if there is no room for a second copy of [upload]. Running out while overwriting a file would
+     * Fails if there is no room for a copy of [content] beside [target]. Running out while overwriting a file would
      * destroy the old content without storing the new, so if space is short, try with a spare file first.
      */
-    private fun requireRoom(upload: Path) {
-        val size = Files.size(upload)
-        if (Files.getFileStore(upload).usableSpace / 2 > size) return // half, as the upload may not be counted yet
-        val spare = temporarySibling(upload)
+    private fun requireRoom(content: FileChannel, target: Entry) {
+        // Half, because the space that the content itself takes may not be counted yet.
+        if (Files.getFileStore(target.path).usableSpace / 2 > content.size()) return
+        if (!canChange(target.path.parent)) throw StoreException(Reason.DiskFull) // nowhere to try
+        val spare = temporarySibling(target.path)
         try {
-            FileChannel.open(upload, READ).use { source ->
-                FileChannel.open(spare, CREATE_NEW, WRITE).use { cloneContent(source, it) }
-            }
+            FileChannel.open(spare, CREATE_NEW, WRITE).use { cloneContent(content, it) }
         } finally {
             Files.deleteIfExists(spare)
         }
     }
 
     /** Overwrites in place, which keeps the inode and with it hard links, attributes and ACLs. */
-    private fun replaceContent(upload: Path, target: Entry) {
-        FileChannel.open(upload, READ).use { source ->
-            FileChannel.open(target.path, WRITE, NOFOLLOW_LINKS).use { it.truncate(cloneContent(source, it)) }
-        }
+    private fun replaceContent(content: FileChannel, target: Entry) {
+        FileChannel.open(target.path, WRITE, NOFOLLOW_LINKS).use { it.truncate(cloneContent(content, it)) }
         ensureNewer(target.path, target.modified) // the kernel clock is coarse, so two quick writes can tie
     }
 
@@ -562,8 +577,9 @@ public class ZfsStore private constructor(
         change(entry) {
             val current = statExisting(entry.path)
             if (!current.isSameFile(entry)) throw StoreException(Reason.NotFound)
-            properties(readAttributes(current.path)) // fails if they are damaged, rather than overwriting them
-            val updated = update(resource(current))
+            val attributes = readAnyway { readAttributes(current.path) }
+            properties(attributes) // fails if they are damaged, rather than overwriting them
+            val updated = update(resource(current, attributes = attributes))
             requireToken(current, lockTokens)
             writeProperties(current.path, updated)
         }
@@ -588,7 +604,7 @@ public class ZfsStore private constructor(
                 createDirectory(target, parent, position) {
                     writeProperties(it, properties)
                     if (orderingType != null) {
-                        attributeView(it).replace(ORDER, NewOrder(orderingType, emptyList(), emptyMap()).attribute())
+                        replaceAttribute(it, ORDER, NewOrder(orderingType, emptyList(), emptyMap()).attribute())
                     }
                 }
             }
@@ -626,8 +642,11 @@ public class ZfsStore private constructor(
         requireTokenToCopy(source, existing, target, to, lockTokens)
         requirePlace(target, position, lockTokens)
 
+        // Changing something does not need permission to add to the collection that it is in.
+        val isInside = existing != null && existing.isDirectory == source.isDirectory && !canChange(target.parent)
+        if (isInside && !source.isDirectory) return@io copyOver(source, existing, lockTokens, position, check)
         // A hidden copy, so that nobody sees half of it. Copying a collection into itself skips it.
-        val copy = temporarySibling(target)
+        val copy = if (isInside) temporaryMember(target) else temporarySibling(target)
         try {
             val failures = mutableListOf<ResourceFailure>()
             copyTree(source, from, copy, to, recurse, failures, copies = mutableMapOf())
@@ -638,6 +657,24 @@ public class ZfsStore private constructor(
         } finally {
             discard(copy)
         }
+    }
+
+    /** Copies the file [source] straight over [existing]. */
+    private fun copyOver(
+        source: Entry,
+        existing: Entry,
+        lockTokens: Set<String>,
+        position: Position?,
+        check: (source: Resource, destination: Resource?) -> Unit,
+    ): TransferResult = change(listOf(source, existing)) {
+        val current = stat(existing.path)?.takeIf { it.isSameFile(existing) }
+            ?: throw StoreException(Reason.NotPermitted) // it has gone, and cannot be created again
+        val currentSource = statExisting(source.path)
+        if (!currentSource.isSameFile(source)) throw StoreException(Reason.NotFound)
+        check(resource(currentSource), resource(current))
+        requireToken(current, lockTokens)
+        updating(current, position) { update(currentSource, current) }
+        TransferResult(false, emptyList(), resource(statExisting(current.path)))
     }
 
     /** Members that cannot be copied are reported. Throws if [source] itself cannot be. */
@@ -688,8 +725,7 @@ public class ZfsStore private constructor(
     }
 
     private fun copyAttributes(source: Path, target: Path) {
-        val view = attributeView(target)
-        for ((name, value) in attributesToCopy(source)) view.replace(name, value)
+        for ((name, value) in attributesToCopy(source)) replaceAttribute(target, name, value)
     }
 
     private fun attributesToCopy(source: Path): Map<String, ByteArray> {
@@ -826,11 +862,11 @@ public class ZfsStore private constructor(
 
     /** Gives [existing] the content and properties of [copy]. */
     private fun update(copy: Entry, existing: Entry) {
-        if (!existing.isDirectory) requireRoom(copy.path)
-        val previous = attributesToCopy(existing.path)
+        if (!existing.isDirectory) FileChannel.open(copy.path, READ).use { requireRoom(it, existing) }
+        val previous = readAnyway { attributesToCopy(existing.path) }
         try {
             replaceAttributes(existing.path, attributesToCopy(copy.path))
-            if (!existing.isDirectory) replaceContent(copy.path, existing)
+            if (!existing.isDirectory) FileChannel.open(copy.path, READ).use { replaceContent(it, existing) }
         } catch (e: IOException) {
             try {
                 replaceAttributes(existing.path, previous)
@@ -842,9 +878,9 @@ public class ZfsStore private constructor(
     }
 
     private fun replaceAttributes(path: Path, attributes: Map<String, ByteArray>) {
-        val view = attributeView(path)
-        for (name in view.list() - ATTRIBUTES_NOT_COPIED - attributes.keys) view.delete(name)
-        for ((name, value) in attributes) view.replace(name, value)
+        val names = readAnyway { attributeView(path).list() }
+        for (name in names - ATTRIBUTES_NOT_COPIED - attributes.keys) replaceAttribute(path, name, null)
+        for ((name, value) in attributes) replaceAttribute(path, name, value)
     }
 
     /** Runs [block], adding any failure to [failures] as one of [entry], which is at [path] or going there. */
@@ -949,7 +985,7 @@ public class ZfsStore private constructor(
         try {
             unlink()
         } catch (e: IOException) {
-            attributeView(entry.path).replace(LOCKS, attributes[LOCKS])
+            replaceAttribute(entry.path, LOCKS, attributes[LOCKS])
             throw e
         }
     }
@@ -1053,10 +1089,10 @@ public class ZfsStore private constructor(
     private fun requirePossible(rename: Rename, target: Path) {
         val source = rename.source
         requireAvailable(rename, target)
-        if (isStuck(source) || !canChange(source.path.parent)) throw StoreException(Reason.Forbidden)
-        if (source.isDirectory && (!canChange(source.path) || containsMount(source.path))) {
-            throw StoreException(Reason.Forbidden)
-        }
+        val isPermitted = !isStuck(source) && canChange(source.path.parent) &&
+            (!source.isDirectory || canChange(source.path))
+        if (!isPermitted) throw StoreException(Reason.NotPermitted)
+        if (source.isDirectory && containsMount(source.path)) throw StoreException(Reason.Forbidden)
     }
 
     /** Fails if [target] is something that is not a resource, or on a different dataset from the source. */
@@ -1067,16 +1103,29 @@ public class ZfsStore private constructor(
 
     /** Whether the user can add and remove members of [directory]. */
     private fun canChange(directory: Path): Boolean =
+        isAllowed(directory, PosixAcl.bits(Access.Write, isDirectory = true))
+
+    private fun access(entry: Entry): Set<Access> =
+        Access.entries.filterTo(mutableSetOf()) { isAllowed(entry.path, PosixAcl.bits(it, entry.isDirectory)) }
+
+    /** Whether the user has the permission [bits] (read 4, write 2, execute 1). */
+    private fun isAllowed(path: Path, bits: Int): Boolean {
+        if (systemUser != null) return NativeCalls.isAllowed(path, bits)
         // Java can say only for the user that runs the process.
-        if (systemUser == null) Files.isWritable(directory) && Files.isExecutable(directory)
-        else NativeCalls.canChange(directory)
+        return (bits and 4 == 0 || Files.isReadable(path)) && (bits and 2 == 0 || Files.isWritable(path)) &&
+            (bits and 1 == 0 || Files.isExecutable(path))
+    }
+
+    private val userId: Int by lazy { systemUser?.id ?: ownerOf(Path.of("/proc/self/")) }
+
+    /** Whether the user may change the permissions of [entry]. */
+    private fun isOwn(entry: Entry) = userId == entry.owner || userId == 0
 
     /** Whether [entry] is in a directory like `/tmp`, where users can move and delete only what is their own. */
     private fun isStuck(entry: Entry): Boolean {
         val directory = entry.path.parent
         val mode = Files.getAttribute(directory, "unix:mode", NOFOLLOW_LINKS) as Int
-        val user = systemUser?.id ?: ownerOf(Path.of("/proc/self/"))
-        return mode and STICKY != 0 && user != 0 && user != ownerOf(directory) && user != ownerOf(entry.path)
+        return mode and STICKY != 0 && !isOwn(entry) && userId != ownerOf(directory)
     }
 
     private fun ownerOf(path: Path) = Files.getAttribute(path, "unix:uid") as Int
@@ -1165,9 +1214,8 @@ public class ZfsStore private constructor(
     ) {
         val entry = stat(path) ?: return // a symlink or special file
         collect(failures, entry) {
-            if (entry.device != device || isStuck(entry) || !canChange(path.parent)) {
-                throw StoreException(Reason.Forbidden)
-            }
+            if (entry.device != device) throw StoreException(Reason.Forbidden)
+            if (isStuck(entry) || !canChange(path.parent)) throw StoreException(Reason.NotPermitted)
             requireToken(locksAt(entry), pathOf(entry), lockTokens)
             if (entry.isDirectory) for (child in children(path)) if (!isSnapshotDirectory(child)) {
                 findObstacles(child, device, lockTokens, failures)
@@ -1365,7 +1413,7 @@ public class ZfsStore private constructor(
         val content = bindingsAttribute(recorded + path).takeIf { it.size <= MAX_BINDINGS_SIZE }
             ?: bindingsAttribute(recorded.filter { leadsTo(it, file) } + path)
         if (content.size > MAX_BINDINGS_SIZE) throw StoreException(Reason.InsufficientStorage)
-        attributeView(file.path).replace(BINDINGS, content)
+        replaceAttribute(file.path, BINDINGS, content)
     }
 
     /** Visits everything in [directory], at any depth, even what the user cannot see. */
@@ -1404,7 +1452,7 @@ public class ZfsStore private constructor(
     private fun writeLocks(path: Path, locks: List<Lock>) {
         val content = if (locks.isEmpty()) null else lockAttribute(locks)
         if (content != null && !isReadable(content)) throw StoreException(Reason.InsufficientStorage)
-        attributeView(path).replace(LOCKS, content)
+        replaceAttribute(path, LOCKS, content)
     }
 
     /** An owner that is nested too deeply to be read back would take every lock on the resource with it. */
@@ -1425,6 +1473,9 @@ public class ZfsStore private constructor(
         val modified: FileTime,
         val created: FileTime,
         links: Int,
+        val mode: Int,
+        val owner: Int,
+        val group: Int,
     ) {
         val name: String get() = path.fileName.toString()
 
@@ -1455,6 +1506,9 @@ public class ZfsStore private constructor(
             attributes["lastModifiedTime"] as FileTime,
             attributes["creationTime"] as FileTime,
             attributes["nlink"] as Int,
+            attributes["mode"] as Int,
+            attributes["uid"] as Int,
+            attributes["gid"] as Int,
         )
     }
 
@@ -1495,8 +1549,11 @@ public class ZfsStore private constructor(
         }
     }
 
-    private fun resource(entry: Entry, inherited: List<Lock> = inheritedLocks(entry)): Resource {
-        val attributes = attributesOf(entry)
+    private fun resource(
+        entry: Entry,
+        inherited: List<Lock> = inheritedLocks(entry),
+        attributes: Map<String, ByteArray> = attributesOf(entry),
+    ): Resource {
         val modified = entry.modified.toInstant()
         val redirect = redirect(entry) { attributes }
         return Resource(
@@ -1510,11 +1567,60 @@ public class ZfsStore private constructor(
             redirect = redirect,
             orderingType = if (entry.isDirectory) order(attributes)?.type else null,
             locks = locksOn(entry, attributes, inherited),
+            canChangePermissions = isOwn(entry),
+            access = lazy { asUser { access(entry) } },
+            permissions = lazy { asUser { permissions(entry) } },
             // One damaged attribute must not make a whole collection unlistable.
             properties = lazy { runCatching { properties(attributes) }.getOrDefault(emptyMap()) },
             quota = lazy { if (entry.isDirectory) asUser { quota(entry.path) } else null },
             id = lazy { asUser { id(entry) } },
         )
+    }
+
+    /** Null if [entry] has just been deleted, or the application does not allow native calls. */
+    private fun permissions(entry: Entry): Permissions? = try {
+        Permissions(entry.owner, entry.group, acl(entry).permissions(entry.isDirectory))
+    } catch (_: FileSystemException) {
+        null
+    } catch (_: IllegalCallerException) {
+        null
+    }
+
+    private fun acl(entry: Entry): PosixAcl =
+        NativeCalls.attribute(entry.path, ACL)?.let { PosixAcl.parse(it) } ?: PosixAcl.ofMode(entry.mode)
+
+    override suspend fun updatePermissions(
+        path: ResourcePath,
+        lockTokens: Set<String>,
+        update: (Resource) -> Map<Grantee, Set<Access>>,
+    ): Unit = io {
+        val entry = resolve(path) ?: throw StoreException(Reason.NotFound)
+        change(entry) {
+            val current = statExisting(entry.path)
+            if (!current.isSameFile(entry)) throw StoreException(Reason.NotFound)
+            val permissions = update(resource(current))
+            requireToken(current, lockTokens)
+            writeAcl(current, acl(current).with(permissions, current.isDirectory))
+        }
+    }
+
+    /** ZFS gives whatever is created in a directory the default ACL of that directory. */
+    private fun writeAcl(entry: Entry, acl: PosixAcl) {
+        val content = acl.toByteArray()
+        val previous = if (entry.isDirectory) NativeCalls.attribute(entry.path, DEFAULT_ACL) else null
+        if (entry.isDirectory) {
+            val forMembers = acl.forMembers(entry.owner, entry.group)
+            NativeCalls.replaceAttribute(entry.path, DEFAULT_ACL, forMembers.toByteArray())
+        }
+        try {
+            if (NativeCalls.replaceAttribute(entry.path, ACL, content)) return
+        } catch (e: IOException) {
+            if (entry.isDirectory) NativeCalls.replaceAttribute(entry.path, DEFAULT_ACL, previous)
+            throw e
+        }
+        // The dataset does not have acltype=posix.
+        if (!acl.isMinimal) throw StoreException(Reason.NamedPermissionsNotSupported)
+        Files.setAttribute(entry.path, "unix:mode", entry.mode and SPECIAL_BITS or acl.mode)
     }
 
     /** Null if something else is now at the same path, or the application does not allow native calls. */
@@ -1560,8 +1666,25 @@ public class ZfsStore private constructor(
     private fun UserDefinedFileAttributeView.readAll(wanted: (String) -> Boolean): Map<String, ByteArray> =
         list().filter(wanted).mapNotNull { name -> readBytes(name)?.let { name to it } }.toMap()
 
-    private fun UserDefinedFileAttributeView.replace(name: String, value: ByteArray?) {
-        if (value != null) write(name, ByteBuffer.wrap(value)) else if (name in list()) delete(name)
+    private fun replaceAttribute(path: Path, name: String, value: ByteArray?) {
+        val view = attributeView(path)
+        try {
+            if (value != null) view.write(name, ByteBuffer.wrap(value)) else if (name in view.list()) view.delete(name)
+        } catch (e: AccessDeniedException) {
+            // Java also needs permission to read the file, which the user may not have.
+            try {
+                NativeCalls.replaceAttribute(path, "user.$name", value)
+            } catch (_: IllegalCallerException) {
+                throw e
+            }
+        }
+    }
+
+    /** For what a change must not lose: runs [read] as the server if the user may not read the file. */
+    private fun <T> readAnyway(read: () -> T): T = try {
+        read()
+    } catch (_: AccessDeniedException) {
+        asServer(read)
     }
 
     private fun readAttributes(path: Path): Map<String, ByteArray> {
@@ -1570,9 +1693,9 @@ public class ZfsStore private constructor(
     }
 
     private fun writeAttributes(path: Path, upload: Upload) {
-        upload.contentType?.let { attributeView(path).replace(CONTENT_TYPE, it.toByteArray()) }
+        upload.contentType?.let { replaceAttribute(path, CONTENT_TYPE, it.toByteArray()) }
         if (upload.properties.isNotEmpty()) {
-            writeProperties(path, properties(readAttributes(path)) + upload.properties)
+            writeProperties(path, properties(readAnyway { readAttributes(path) }) + upload.properties)
         }
     }
 
@@ -1596,15 +1719,14 @@ public class ZfsStore private constructor(
      * language has a standard attribute of its own, so a crash can separate it from the rest. A failure cannot.
      */
     private fun writeProperties(path: Path, properties: Map<QName, Element>) {
-        val view = attributeView(path)
-        val previous = readAttributes(path)
-        view.replace(PROPERTIES, document(properties - CONTENT_LANGUAGE))
+        val previous = readAnyway { readAttributes(path) }
+        replaceAttribute(path, PROPERTIES, document(properties - CONTENT_LANGUAGE))
         val language = properties[CONTENT_LANGUAGE]?.textContent?.trim()
         if (language == language(previous)) return
         try {
-            view.replace(LANGUAGE, language?.toByteArray())
+            replaceAttribute(path, LANGUAGE, language?.toByteArray())
         } catch (e: IOException) {
-            view.replace(PROPERTIES, previous[PROPERTIES])
+            replaceAttribute(path, PROPERTIES, previous[PROPERTIES])
             throw e
         }
     }
@@ -1659,7 +1781,7 @@ public class ZfsStore private constructor(
     private fun reasonFor(e: IOException): Reason = when {
         e is NoSuchFileException -> Reason.NotFound
         e is FileAlreadyExistsException -> Reason.AlreadyExists
-        e is AccessDeniedException -> Reason.Forbidden
+        e is AccessDeniedException || SystemError.NotPermitted.isCauseOf(e) -> Reason.NotPermitted
         SystemError.QuotaExceeded.isCauseOf(e) -> Reason.QuotaExceeded
         SystemError.NoSpaceLeft.isCauseOf(e) -> Reason.DiskFull
         SystemError.ArgumentListTooLong.isCauseOf(e) -> Reason.InsufficientStorage // an attribute over 64K
@@ -1674,9 +1796,17 @@ public class ZfsStore private constructor(
         /** The bit in a directory's mode that restricts deletion. */
         const val STICKY = 0x200
 
+        /** The bits in a mode that are not permissions: that one, and those that set the user and group. */
+        const val SPECIAL_BITS = 0xE00
+
         /** In Linux, for one extended attribute. */
         const val MAX_ATTRIBUTE_SIZE = 64 * 1024
-        const val ATTRIBUTES = "unix:isDirectory,isRegularFile,dev,ino,size,lastModifiedTime,creationTime,nlink"
+        const val ATTRIBUTES =
+            "unix:isDirectory,isRegularFile,dev,ino,size,lastModifiedTime,creationTime,nlink,mode,uid,gid"
+
+        /** The attributes that hold a file's ACL, and the one that new files in a directory get. */
+        const val ACL = "system.posix_acl_access"
+        const val DEFAULT_ACL = "system.posix_acl_default"
 
         // Extended attributes, in Linux's "user." namespace. The first two are freedesktop.org conventions.
         const val CONTENT_TYPE = "mime_type"
@@ -1708,6 +1838,10 @@ public class ZfsStore private constructor(
         /** Problems with where a copy is going, not with what is being copied. */
         val destinationFaults =
             setOf(Reason.QuotaExceeded, Reason.DiskFull, Reason.InsufficientStorage, Reason.NameTooLong)
+
+        /** Where uploads go if they cannot be next to the file that they are for. */
+        val temporaryDirectory: Path = Path.of(System.getProperty("java.io.tmpdir"))
+        val PRIVATE = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
 
         val octalEscape = Regex("""\\(\d{3})""")
 

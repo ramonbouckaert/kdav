@@ -12,17 +12,22 @@ private val bobOnLinux = SystemUser(1002, "bob", 500, listOf(staff))
 private val users = mapOf("alice" to aliceOnLinux, "alice-phone" to aliceOnLinux, "bob" to bobOnLinux)
 
 /**
- * Runs [test] with users whose names are in the `X-User` header. Their Linux users need not exist, because
- * this never acts as them. `LinuxUsersTest` in `kdav-server` does.
+ * Runs [test] with users whose names are in the `X-User` header, or [defaultUser] without one. Their Linux users
+ * need not exist, because this never acts as them. `LinuxUsersTest` in `kdav-server` does.
  */
-fun pretendUsersTest(mount: String = "/", test: suspend WebDavTestScope.() -> Unit) = webDavTest(
+fun pretendUsersTest(
+    mount: String = "/",
+    defaultUser: String? = null,
+    test: suspend WebDavTestScope.() -> Unit,
+) = webDavTest(
     mount = mount,
     wrap = { store ->
         object : ResourceStore by store {
             override fun actingAs(user: User): ResourceStore = this
         }
     },
-    user = { call -> call.request.headers["X-User"]?.let { User(it, users.getValue(it)) } },
+    users = users.map { (name, systemUser) -> User(name, systemUser) },
+    user = { call -> (call.request.headers["X-User"] ?: defaultUser)?.let { User(it, users.getValue(it)) } },
     test = test,
 )
 

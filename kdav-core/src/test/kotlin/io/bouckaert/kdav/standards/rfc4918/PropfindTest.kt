@@ -85,8 +85,11 @@ class PropfindTest {
         val result = propfind("/a", body = """<D:propfind xmlns:D="DAV:"><D:propname/></D:propfind>""")
         // Other RFCs keep these out of allprop.
         val expected = propfind("/a").properties("/a").keys +
-            listOf("supported-live-property-set", "supported-method-set", "current-user-principal", "resource-id")
-                .map { davName(it) }
+            listOf(
+                "supported-live-property-set", "supported-method-set", "supported-report-set", "current-user-principal",
+                "resource-id", "owner", "group", "supported-privilege-set", "current-user-privilege-set", "acl",
+                "acl-restrictions", "inherited-acl-set", "principal-collection-set",
+            ).map { davName(it) }
         assertEquals(expected, result.properties("/a").keys)
         assertTrue(result.properties("/a").values.all { !it.hasChildNodes() })
     }

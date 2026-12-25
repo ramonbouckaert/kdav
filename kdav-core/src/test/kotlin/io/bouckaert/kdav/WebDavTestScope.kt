@@ -286,6 +286,7 @@ fun createTestDirectory(): Path {
 fun webDavTest(
     mount: String = "/",
     wrap: (ResourceStore) -> ResourceStore = { it },
+    users: Collection<User> = emptyList(),
     user: (ApplicationCall) -> User? = { null },
     authentication: Authentication? = null,
     isSecure: Boolean = false,
@@ -297,7 +298,7 @@ fun webDavTest(
             val store = wrap(ZfsStore(directory))
             routing {
                 if (authentication == null) {
-                    webDav(store, mount, isSecure, user)
+                    webDav(store, mount, isSecure, users, user)
                 } else {
                     webDav(store, authentication, mount)
                 }

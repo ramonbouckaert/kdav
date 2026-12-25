@@ -1,5 +1,7 @@
 package io.bouckaert.kdav
 
+import io.bouckaert.kdav.storage.Grantee
+import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.ktor.http.ContentType
@@ -13,21 +15,87 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.xml.namespace.QName
 
-/** A resource at [path], the request [target] that URLs in its properties are based on, and who is asking. */
+internal typealias Write = XmlWriter.() -> Unit
+
+/** Something that has properties, as one user sees it: a resource in the store, or a principal. */
+internal interface Described {
+    /** The target of the request, which URLs in properties are based on. */
+    val target: Target
+    val path: ResourcePath
+    val isCollection: Boolean
+
+    /** Null unless this only sends clients somewhere else. */
+    val redirect: Redirect?
+
+    /** Whether the user may know more about this than its URL. */
+    val isReadable: Boolean
+
+    /** Every property that is defined on this. */
+    val names: Set<QName>
+
+    /** The ones that `allprop` leaves out. */
+    val namesNotInAll: Set<QName>
+
+    /** Writes the whole property element. Null if the property is not defined. */
+    fun property(name: QName): Write?
+}
+
+internal val Described.href: String get() = target.href(path, isCollection)
+
+/** The [resource] at [path]. */
 internal class LocatedResource(
-    val target: Target,
-    val path: ResourcePath,
+    override val target: Target,
+    override val path: ResourcePath,
     val resource: Resource,
-    val user: Principal?,
-)
+    val user: User?,
+) : Described {
+    override val isCollection: Boolean get() = resource.isCollection
+    override val redirect: Redirect? get() = resource.redirect
+    override val isReadable: Boolean get() = user.has(Privilege.Read, resource)
+    override val names: Set<QName> get() = computedProperties.keys + resource.properties.keys
+    override val namesNotInAll: Set<QName> get() = propertiesNotInAll
+
+    override fun property(name: QName): Write? {
+        val computed = computedProperties[name]
+        if (computed != null) return computed(this)?.let { content -> { element(name) { content() } } }
+        return resource.properties[name]?.let { { copy(it.withoutObviousDatatype()) } }
+    }
+}
+
+/** A principal, or a collection of them. */
+internal class PrincipalResource(
+    override val target: Target,
+    override val path: ResourcePath,
+    override val isCollection: Boolean,
+    private val properties: Map<QName, Write>,
+) : Described {
+    override val redirect: Redirect? get() = null
+    override val isReadable: Boolean get() = true
+    override val names: Set<QName> get() = properties.keys
+
+    /** RFC 3744 section 4 asks for all but these two to be left out. */
+    override val namesNotInAll: Set<QName> get() = names - setOf(RESOURCE_TYPE, DISPLAY_NAME)
+
+    override fun property(name: QName): Write? =
+        properties[name]?.let { content -> { element(name) { content() } } }
+}
 
 internal val CONTENT_LANGUAGE = dav("getcontentlanguage")
 internal val RESOURCE_TYPE = dav("resourcetype")
-private val DISPLAY_NAME = dav("displayname")
+internal val DISPLAY_NAME = dav("displayname")
+internal val OWNER = dav("owner")
+internal val GROUP = dav("group")
 private val CURRENT_USER = dav("current-user-principal")
 private val RESOURCE_ID = dav("resource-id")
 private val SUPPORTED_LIVE_PROPERTIES = dav("supported-live-property-set")
 private val SUPPORTED_METHODS = dav("supported-method-set")
+private val SUPPORTED_REPORTS = dav("supported-report-set")
+private val SUPPORTED_PRIVILEGES = dav("supported-privilege-set")
+private val CURRENT_PRIVILEGES = dav("current-user-privilege-set")
+private val ACL = dav("acl")
+private val ACL_RESTRICTIONS = dav("acl-restrictions")
+private val INHERITED_ACLS = dav("inherited-acl-set")
+private val PRINCIPAL_COLLECTIONS = dav("principal-collection-set")
 
 /** The media type sent by GET, which `getcontenttype` must agree with. */
 internal fun Resource.contentTypeAt(path: ResourcePath): ContentType =
@@ -46,8 +114,6 @@ private fun XmlWriter.resourceType(resource: Resource) {
     if (resource.redirect != null) element(dav("redirectref"))
 }
 
-private typealias Write = XmlWriter.() -> Unit
-
 /** Properties whose content the server works out. The result is null where one is not defined on the resource. */
 private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     RESOURCE_TYPE to { { resourceType(it.resource) } },
@@ -63,19 +129,28 @@ private val computedProperties: Map<QName, (LocatedResource) -> Write?> = mapOf(
     dav("quota-available-bytes") to { content(it.resource.quota?.available?.toString()) },
     dav("quota-used-bytes") to { content(it.resource.quota?.used?.toString()) },
     dav("add-member") to { if (it.resource.isCollection) addMember(it) else null },
-    CURRENT_USER to { { currentUser(it.user, it.target) } },
+    CURRENT_USER to { { currentUser(it.user?.linuxUser?.let { user -> Grantee.User(user.id) }, it.target) } },
     RESOURCE_ID to { it.resource.id?.let { id -> resourceId(id) } },
     REF_TARGET to { it.resource.redirect?.let { redirect -> { element(dav("href"), redirect.target) } } },
     REDIRECT_LIFETIME to { it.resource.redirect?.let { redirect -> { lifetime(redirect) } } },
     ORDERING_TYPE to { if (it.resource.isCollection) orderingType(it.resource) else null },
     SUPPORTED_LIVE_PROPERTIES to { { supportedLiveProperties(it) } },
     SUPPORTED_METHODS to { { supportedMethods(it.resource.methods) } },
+    SUPPORTED_REPORTS to { { supportedReports(it) } },
+    OWNER to { it.resource.permissions?.let { has -> { href(Grantee.User(has.owner), it.target) } } },
+    GROUP to { it.resource.permissions?.let { has -> { href(Grantee.Group(has.group), it.target) } } },
+    SUPPORTED_PRIVILEGES to { { supportedPrivileges(isPrincipal = false) } },
+    CURRENT_PRIVILEGES to { { currentPrivileges(it.user, it.resource) } },
+    ACL to { it.resource.permissions?.let { has -> { acl(has, it.target) } } },
+    ACL_RESTRICTIONS to { { element(dav("no-invert")) } },
+    INHERITED_ACLS to { {} },
+    PRINCIPAL_COLLECTIONS to { { principalCollections(it.target) } },
 )
 
 /**
  * Left out of `allprop`, as RFC 4331 section 2, RFC 5995 section 3.2.1, RFC 5842 section 3, RFC 4437 section 13, RFC
- * 3648 section 4.1 and RFC 3253 section 3.11 ask. RFC 5397 does not say, but its property tells a client nothing that
- * depends on the resource.
+ * 3648 section 4.1, RFC 3253 section 3.11 and RFC 3744 section 5 ask. RFC 5397 does not say, but its property tells a
+ * client nothing that depends on the resource.
  */
 private val propertiesNotInAll = setOf(
     dav("quota-available-bytes"),
@@ -88,6 +163,15 @@ private val propertiesNotInAll = setOf(
     ORDERING_TYPE,
     SUPPORTED_LIVE_PROPERTIES,
     SUPPORTED_METHODS,
+    SUPPORTED_REPORTS,
+    OWNER,
+    GROUP,
+    SUPPORTED_PRIVILEGES,
+    CURRENT_PRIVILEGES,
+    ACL,
+    ACL_RESTRICTIONS,
+    INHERITED_ACLS,
+    PRINCIPAL_COLLECTIONS,
 )
 
 /** Properties that clients cannot change. */
@@ -109,13 +193,24 @@ private fun XmlWriter.supportedMethods(methods: List<HttpMethod>) {
     for (method in methods) raw("<D:supported-method name=\"${method.value}\"/>")
 }
 
+/** RFC 3253 section 3.1.5. */
+private fun XmlWriter.supportedReports(resource: Described) {
+    for (name in resource.reports) {
+        element(dav("supported-report")) { element(dav("report")) { element(name) } }
+    }
+}
+
 /** RFC 5397 section 3. */
-private fun XmlWriter.currentUser(user: Principal?, target: Target) {
+private fun XmlWriter.currentUser(user: Grantee.User?, target: Target) {
     if (user == null) element(dav("unauthenticated")) else href(user, target)
 }
 
-private fun XmlWriter.href(principal: Principal, target: Target) =
-    element(dav("href"), target.href(principal.path, isCollection = false))
+/** RFC 3744 section 5.8. */
+private fun XmlWriter.principalCollections(target: Target) {
+    for (path in listOf(Principals.USERS, Principals.GROUPS)) {
+        element(dav("href"), target.href(path, isCollection = true))
+    }
+}
 
 private fun XmlWriter.supportedLiveProperties(target: LocatedResource) {
     val names = computedProperties.filterValues { it(target) != null }.keys
@@ -129,22 +224,50 @@ private fun XmlWriter.supportedLiveProperties(names: Set<QName>) {
     }
 }
 
-/** The properties of a principal (RFC 3744 section 4), which are all protected. */
-private fun principalProperties(
-    principal: Principal,
-    id: UUID?,
-    user: Principal,
+/** The collection of principals at [path], which [id] identifies. */
+internal fun principalCollection(target: Target, path: ResourcePath, principals: Principals, id: UUID?) =
+    principalResource(target, path, true, principals, id) { put(RESOURCE_TYPE) { element(dav("collection")) } }
+
+/** A [principal] with the properties that RFC 3744 section 4 asks for. */
+internal fun principalResource(target: Target, principal: Grantee.Named, principals: Principals, id: UUID?) =
+    principalResource(target, Principals.pathOf(principal), false, principals, id) {
+        put(RESOURCE_TYPE) { element(dav("principal")) }
+        put(DISPLAY_NAME) { text(principals.name(principal)) }
+        put(dav("principal-URL")) { href(principal, target) }
+        put(dav("alternate-URI-set")) {}
+        put(dav("group-membership")) { for (group in principals.groupsOf(principal)) href(group, target) }
+        if (principal is Grantee.Group) {
+            put(dav("group-member-set")) { for (user in principals.membersOf(principal)) href(user, target) }
+        }
+    }
+
+/** All of the properties of a principal, or of a collection of them, are protected. */
+private fun principalResource(
     target: Target,
-): Map<QName, Write> = buildMap {
-    put(RESOURCE_TYPE) { element(dav("principal")) }
-    put(DISPLAY_NAME) { text(principal.name) }
-    put(dav("principal-URL")) { href(principal, target) }
-    put(dav("alternate-URI-set")) {}
-    put(dav("group-membership")) { for (group in principal.groups) href(group, target) }
-    put(CURRENT_USER) { currentUser(user, target) }
-    if (id != null) put(RESOURCE_ID, resourceId(id))
-    put(SUPPORTED_METHODS) { supportedMethods(principalMethods) }
-    put(SUPPORTED_LIVE_PROPERTIES) { supportedLiveProperties(this@buildMap.keys) }
+    path: ResourcePath,
+    isCollection: Boolean,
+    principals: Principals,
+    id: UUID?,
+    addProperties: MutableMap<QName, Write>.() -> Unit,
+): PrincipalResource {
+    val properties = LinkedHashMap<QName, Write>().apply(addProperties)
+    val resource = PrincipalResource(target, path, isCollection, properties)
+    properties += mapOf(
+        CURRENT_USER to { currentUser(principals.current, target) },
+        SUPPORTED_METHODS to { supportedMethods(principalMethods) },
+        SUPPORTED_REPORTS to { supportedReports(resource) },
+        SUPPORTED_LIVE_PROPERTIES to { supportedLiveProperties(properties.keys) },
+        OWNER to {},
+        GROUP to {},
+        SUPPORTED_PRIVILEGES to { supportedPrivileges(isPrincipal = true) },
+        CURRENT_PRIVILEGES to { onlyReadPrivilege() },
+        ACL to { principalAcl(target) },
+        ACL_RESTRICTIONS to {},
+        INHERITED_ACLS to {},
+        PRINCIPAL_COLLECTIONS to { principalCollections(target) },
+    )
+    if (id != null) properties[RESOURCE_ID] = resourceId(id)
+    return resource
 }
 
 private fun content(value: String?): Write? = value?.let { { text(it) } }
@@ -178,45 +301,16 @@ internal fun parsePropfind(body: ByteArray): PropertyRequest {
     return requests.singleOrNull() ?: throw DavException(HttpStatusCode.BadRequest)
 }
 
-private fun Element.propertyNames(): Set<QName> = childElements.mapTo(LinkedHashSet()) { it.qName }
+internal fun Element.propertyNames(): Set<QName> = childElements.mapTo(LinkedHashSet()) { it.qName }
 
-/** Writes the `DAV:propstat` elements answering [request] for one resource. */
-internal fun XmlWriter.properties(request: PropertyRequest, target: LocatedResource, omitMissing: Boolean) {
-    val names = computedProperties.keys + target.resource.properties.keys
-    properties(request, names, propertiesNotInAll, omitMissing) { property(it, target) }
-}
-
-/** Writes the `DAV:propstat` elements answering a [request] from [user] for [principal], which [id] identifies. */
-internal fun XmlWriter.properties(
-    request: PropertyRequest,
-    principal: Principal,
-    id: UUID?,
-    user: Principal,
-    target: Target,
-    omitMissing: Boolean,
-) {
-    val properties = principalProperties(principal, id, user, target)
-    // RFC 3744 section 4 asks for the rest to be left out of allprop.
-    val notInAll = properties.keys - setOf(RESOURCE_TYPE, DISPLAY_NAME)
-    properties(request, properties.keys, notInAll, omitMissing) { name ->
-        properties[name]?.let { content -> { element(name) { content() } } }
-    }
-}
-
-/** Writes the answer to [request] for a resource with properties called [names]. */
-private fun XmlWriter.properties(
-    request: PropertyRequest,
-    names: Set<QName>,
-    notInAll: Set<QName>,
-    omitMissing: Boolean,
-    property: (QName) -> Write?,
-) {
+/** Writes the `DAV:propstat` elements that answer [request] for [resource]. */
+internal fun XmlWriter.properties(request: PropertyRequest, resource: Described, omitMissing: Boolean) {
     val wanted = when (request) {
         is PropertyRequest.Only -> request.named
-        is PropertyRequest.All -> names - notInAll + request.named
-        PropertyRequest.Names -> names
+        is PropertyRequest.All -> resource.names - resource.namesNotInAll + request.named
+        PropertyRequest.Names -> resource.names
     }
-    val found = wanted.mapNotNull { name -> property(name)?.let { name to it } }.toMap()
+    val found = wanted.mapNotNull { name -> resource.property(name)?.let { name to it } }.toMap()
     val missing = if (omitMissing) emptySet() else request.named - found.keys
 
     if (found.isNotEmpty() || missing.isEmpty()) {
@@ -225,11 +319,4 @@ private fun XmlWriter.properties(
         }
     }
     if (missing.isNotEmpty()) propstat(HttpStatusCode.NotFound) { missing.forEach { element(it) } }
-}
-
-/** Writes the whole property element, or is null if the property is not defined. */
-private fun property(name: QName, target: LocatedResource): Write? {
-    val computed = computedProperties[name]
-    if (computed != null) return computed(target)?.let { content -> { element(name) { content() } } }
-    return target.resource.properties[name]?.let { { copy(it.withoutObviousDatatype()) } }
 }
