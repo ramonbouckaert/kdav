@@ -29,6 +29,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.WritableByteChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import java.time.Instant
 import java.time.ZonedDateTime
@@ -56,7 +57,7 @@ class WebDavTest {
         send("PUT", "/a", "x")
         val expected = mapOf(
             "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
-                "POST, BIND, UNBIND, REBIND, ORDERPATCH",
+                "HEAD, POST, BIND, UNBIND, REBIND, ORDERPATCH",
             "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
                 "GET, HEAD, PUT, VERSION-CONTROL, CHECKIN, UPDATE",
             "/missing" to "OPTIONS, PUT, MKCOL, LOCK, MKREDIRECTREF",
@@ -317,6 +318,26 @@ class WebDavTest {
             assertEquals(204, status("PUT", "/a", body = "x"))
             assertEquals(403, status("PUT", "/a", "Position" to "first", body = "x"))
         }
+    }
+
+    @Test
+    fun `HEAD says whether a collection exists`() = webDavTest {
+        send("MKCOL", "/c")
+        for (path in listOf("/", "/c", "/c/")) {
+            val response = send("HEAD", path)
+            assertEquals(200, response.status.value, path)
+            assertEquals("", response.bodyAsText(), path)
+        }
+        assertEquals(404, status("HEAD", "/missing/"))
+        assertEquals(412, status("HEAD", "/c/", "If-Match" to "\"other\""))
+        assertEquals(304, status("HEAD", "/c/", "If-None-Match" to "*"))
+        val get = send("GET", "/c/")
+        assertEquals(405, get.status.value)
+        val allowed = get.headers["Allow"]!!.split(", ")
+        assertContains(allowed, "HEAD")
+        assertFalse("GET" in allowed)
+        Files.setPosixFilePermissions(directory.resolve("c"), PosixFilePermissions.fromString("-wx------"))
+        assertEquals(403, status("HEAD", "/c/"))
     }
 
     @Test

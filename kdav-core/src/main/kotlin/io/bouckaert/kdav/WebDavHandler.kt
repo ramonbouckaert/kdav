@@ -320,8 +320,11 @@ internal class WebDavHandler(
         require(target, target.path, Privilege.Read)
         val resource = find(target)
         if (resource.isCollection) {
-            val isMount = call.request.queryParameters["action"] == "davmount"
-            return if (isMount) mount(call, target) else call.methodNotAllowed(resource)
+            if (call.request.queryParameters["action"] == "davmount") return mount(call, target)
+            if (call.request.httpMethod != HttpMethod.Head) return call.methodNotAllowed(resource)
+            // Some clients use HEAD to find out whether a collection exists (D-4918-5 in PLAN.md).
+            call.checkPreconditions(resource, isRead = true)
+            return call.respond(HttpStatusCode.OK)
         }
         if (resource.redirect != null) throw DavException(HttpStatusCode.Forbidden) // RFC 4437 section 5
         sendContent(call, target)
@@ -1262,7 +1265,7 @@ internal val Resource?.methods: List<HttpMethod>
     get() = when {
         this == null -> listOf(HttpMethod.Options, HttpMethod.Put, MKCOL, LOCK, MKREDIRECTREF)
         redirect != null -> commonMethods + UPDATEREDIRECTREF
-        isCollection -> commonMethods + listOf(HttpMethod.Post, BIND, UNBIND, REBIND, ORDERPATCH)
+        isCollection -> commonMethods + listOf(HttpMethod.Head, HttpMethod.Post, BIND, UNBIND, REBIND, ORDERPATCH)
         else -> commonMethods + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put) +
             if (canHaveVersions) listOf(VERSION_CONTROL, CHECKIN, UPDATE) else emptyList()
     }

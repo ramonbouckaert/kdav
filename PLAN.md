@@ -47,6 +47,7 @@ these requirements carry `@Ignore` with the ID (see [Testing](#testing)). D-3253
 | D-4918-2 | 4918 §14.26 | `xml:lang` in scope is stored with a property | Dropped from `getcontentlanguage`, whose value is a language tag, not text in a language | The attribute is plain text |
 | D-4918-3 | 4918 §8.8 | `Last-Modified` at a URL increases whenever its content changes | Not after a MOVE of a file that is older than one deleted from the destination earlier, or in a replaced collection. The ETag still changes | A moved file keeps its modification time |
 | D-4918-4 | 4918 §8.6, §8.8 | `Last-Modified` at a URL increases whenever its content changes, and it and the ETag stay the same otherwise | A client can give a file any modification time, also an older one or the one that it has. If that changes the time but not the content, the ETag changes too. Different content still never has the same ETag | Files keep their original modification time |
+| D-4918-5 | 4918 §9.4 | HEAD is GET without a body, for collections too | HEAD of a collection has 200, while GET has 405 | Some clients use HEAD to find out whether a folder exists. sabre/dav does the same for them |
 | D-6578-1 | 6578 §3.5.2 | A member added and then removed between two sync requests must be reported as removed | Not reported: it is in neither snapshot | Snapshot sync |
 
 ### Optional features left out
@@ -140,7 +141,8 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **`getcontenttype` and `creationdate` are protected.** RFC 4918 §15.1 and §15.5 allow this. PUT sets
   the content type.
 - **MOVE to another dataset returns 502.** RFC 4918 §9.9.4 allows this. COPY between datasets works.
-- **GET on a collection returns 405**, unless it asks for a mount document. RFC 4918 §9.4 leaves the response open.
+- **GET on a collection returns 405**, unless it asks for a mount document. RFC 4918 §9.4 leaves the response open. HEAD
+  has 200 (D-4918-5).
 - **GET can ask for one range of bytes.** With several, the answer is the whole file, which RFC 9110 §14.2 allows. A
   download that `If-Range` continues needs the entity tag: a date is not enough, because a file can change twice in one
   second (§8.8.2.2). macOS sends a date, so it starts again.
@@ -228,12 +230,14 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 
 ## Open questions
 
-The [client tests](#client-tests) raised these. No client that was tried fails because of them:
-
-1. **HEAD on a collection** gets 405, like GET. Microsoft Office is said to use it to find out whether a folder exists,
-   and LibreOffice sends it too, but does not need it. 200 would be possible.
-2. **Executable files.** davfs2 and cadaver have a property for this, `executable`, which Apache's `mod_dav` also has.
-   kdav stores it as a dead property, so it does not change the file's permission to execute.
+1. **Executable files.** davfs2 and cadaver have a property for this, `executable`, which Apache's `mod_dav` also has.
+   kdav stores it as a dead property, so it does not change the file's permission to execute. PUT and MOVE keep that
+   permission, but a new file made by COPY does not get it. No client that was tried fails because of this.
+2. **Names with two spellings.** If the dataset has `normalization` set, both ways to write `ü` name the same file.
+   kdav takes them for two names. A request with the other spelling gets past a lock on the file itself, a MOVE from one
+   spelling to the other deletes the file, and COPY of a member over its folder deletes the folder. The cause is
+   comparing paths, so `casesensitivity=insensitive` should have the same problem, but that was not tried. The default
+   settings are not affected.
 
 ## ZFS checks
 
@@ -267,6 +271,12 @@ Run on 2026-12-25, for RFC 3253:
   again after 5 minutes without use. Later ones take microseconds.
 - With 100 snapshots, finding the versions of a file takes about 2 ms, or 0.5 s if none of them is mounted. Asking for
   `DAV:checked-in` in a folder of 100 files took 0.2 s. `allprop` does not include it, and is as fast as before.
+
+Run on 2026-12-25, on a dataset with `normalization=formD` and `acltype=off`:
+
+- An ACL that names a user or group is refused with `DAV:allowed-principal`. All other tests passed.
+- Linux remembers both spellings of a name separately. After a file is deleted by one, it can still be opened by the
+  other, and what is written there is lost. This happens without kdav too.
 
 ## Testing
 

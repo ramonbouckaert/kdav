@@ -66,14 +66,15 @@ class LibreOfficeTest {
     /**
      * Everything that LibreOffice does when somebody saves the document, with the [token] of its lock.
      *
-     * HEAD and GET on the folder have 405, because kdav has no page to show for a collection. LibreOffice goes on all
-     * the same. At the end, the time in the header `Last-Modified` must be the same as in the property.
+     * HEAD on the folder says that it exists. GET has 405, because kdav has no page to show for a collection, and
+     * LibreOffice goes on all the same. At the end, the time in the header `Last-Modified` must be the same as in the
+     * property.
      */
     private fun ClientTestScope.save(content: String, token: String) {
         state("/")
         propfind(207, "/", "<prop>${office("CreatableContentsInfo")}</prop>")
         // It asks for the folder too, but doesn't need it.
-        expect(405, "HEAD /")
+        expect(200, "HEAD /")
         expect(405, "GET /", "Range: bytes=0-0")
         expect(204, "PUT $document", "If: (<$token>)", body = content)
         expect(200, "OPTIONS $document")

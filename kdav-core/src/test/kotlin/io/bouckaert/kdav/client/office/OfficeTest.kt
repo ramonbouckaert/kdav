@@ -65,11 +65,13 @@ class OfficeTest {
     /**
      * Word opens a document, saves it once and closes it.
      *
-     * 1. Word asks by itself what the server can do, and the drive locks and reads the document. 2. Word creates a
-     * small hidden file, whose name begins with `~$`. It tells others who has the document open. 3. Somebody else tries
-     * to lock or change the document, and must get 423. 4. Word saves. It writes a new file, deletes the document, and
-     * gives the new file its name. The requests for this are a guess. 5. Everything is unlocked, and the hidden file is
-     * deleted.
+     * 1. Word asks by itself what the server can do, and the drive locks and reads the document. Word is said to look
+     *    for the folder with HEAD too, but no published log shows that, so this request is a guess.
+     * 2. Word creates a small hidden file, whose name begins with `~$`. It tells others who has the document open.
+     * 3. Somebody else tries to lock or change the document, and must get 423.
+     * 4. Word saves. It writes a new file, deletes the document, and gives the new file its name. The requests for this
+     *    are a guess.
+     * 5. Everything is unlocked, and the hidden file is deleted.
      *
      * Step 4 is the difficult one. The lock belongs to the document and is gone when that is deleted, so the MOVE must
      * work without a token.
@@ -82,6 +84,7 @@ class OfficeTest {
 
         val word = "User-Agent: Microsoft Office Word 2014"
         assertContains(expect(200, "OPTIONS /Documents/", word).list("Allow"), "LOCK")
+        expect(200, "HEAD /Documents/", word)
         expect(200, "HEAD $document", word)
         val token = lock(200, document).lockToken
         assertEquals("old", expect(200, "GET $document", *drive).text)
