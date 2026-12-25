@@ -1,8 +1,6 @@
 package io.bouckaert.kdav.storage.zfs
 
-import io.bouckaert.kdav.storage.SystemUser
 import org.slf4j.LoggerFactory
-import java.io.File
 import java.io.IOException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
@@ -154,7 +152,8 @@ internal class Snapshots(
     private fun destroy(snapshot: Snapshot) {
         repeat(ATTEMPTS - 1) {
             try {
-                return zfs("destroy", snapshot.name)
+                zfs("destroy", snapshot.name)
+                return
             } catch (e: IOException) {
                 if (!e.isBusy) throw e
                 Thread.sleep(50)
@@ -165,16 +164,6 @@ internal class Snapshots(
 
     private val IOException.isBusy: Boolean get() = message.orEmpty().endsWith("dataset is busy")
 
-    /** Runs a command as this process, for whoever the current thread is acting. */
-    private fun zfs(vararg arguments: String) = ThreadUser.run(SystemUser.process) {
-        val builder = ProcessBuilder(command, *arguments).redirectErrorStream(true)
-        builder.environment()["LC_ALL"] = "C"
-        val process = builder.start()
-        process.outputStream.close()
-        val output = process.inputReader().use { it.readText() }
-        if (process.waitFor() != 0) throw IOException(output.lines().filter { it.isNotBlank() }.joinToString(" "))
-    }
-
     private companion object {
         /** How long a client can go without a sync before it has to start from the beginning. */
         val LIFETIME: Duration = Duration.ofDays(7)
@@ -184,11 +173,5 @@ internal class Snapshots(
 
         val logger = LoggerFactory.getLogger(Snapshots::class.java)!!
         val timeFormat = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss.SSSSSS'Z'").withZone(ZoneOffset.UTC)!!
-
-        /** Many systems leave the directory that it is in out of the `PATH` of ordinary users. */
-        val command: String by lazy {
-            (System.getenv("PATH").orEmpty().split(':') + listOf("/usr/local/sbin", "/usr/sbin", "/sbin"))
-                .map { File(it, "zfs") }.firstOrNull { it.canExecute() }?.path ?: "zfs"
-        }
     }
 }

@@ -3,8 +3,17 @@ package io.bouckaert.kdav.storage.zfs
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Where the directory [root] of a file system can be found. For ZFS, the [source] is the name of the dataset. */
-internal class Mount(val source: String, val type: String, val root: String, val point: Path) {
+/**
+ * Where the directory [root] of a file system can be found. For ZFS, the [source] is the name of the dataset, and the
+ * [options] say some of its properties.
+ */
+internal class Mount(
+    val source: String,
+    val type: String,
+    val root: String,
+    val point: Path,
+    val options: List<String>,
+) {
     companion object {
         private val octalEscape = Regex("""\\(\d{3})""")
 
@@ -16,6 +25,7 @@ internal class Mount(val source: String, val type: String, val root: String, val
                 type = device[0],
                 root = unescape(place[3]),
                 point = Path.of(unescape(place[4])),
+                options = device[2].split(','),
             )
         }
 

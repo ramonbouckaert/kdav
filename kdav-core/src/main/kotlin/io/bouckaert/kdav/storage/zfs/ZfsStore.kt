@@ -101,6 +101,7 @@ public class ZfsStore private constructor(
     /** The Linux user to act as, unless that is the one that runs this process. */
     private val systemUser: SystemUser?,
     private val snapshots: Snapshots,
+    private val storedNames: StoredNames,
 ) : ResourceStore {
     public constructor(
         root: Path,
@@ -123,6 +124,7 @@ public class ZfsStore private constructor(
         user = null,
         systemUser = null,
         snapshots,
+        StoredNames(),
     ) {
         require(Files.isDirectory(this.root)) { "$root is not a directory" }
         val type = Files.getFileStore(this.root).type()
@@ -135,7 +137,7 @@ public class ZfsStore private constructor(
             "kdav must be run by root to act as other Linux users"
         }
         val other = systemUser?.takeIf { it.id != SystemUser.process.id }
-        return ZfsStore(root, dispatcher, clock, mutexes, changes, recording, user.name, other, snapshots)
+        return ZfsStore(root, dispatcher, clock, mutexes, changes, recording, user.name, other, snapshots, storedNames)
     }
 
     override suspend fun find(path: ResourcePath): Resource? = io { resolve(path)?.let { resource(it) } }
@@ -154,8 +156,7 @@ public class ZfsStore private constructor(
     private fun firstFile(path: ResourcePath): Entry? {
         var entry = stat(root) ?: return null
         for (name in path.segments) {
-            if (isReserved(name)) return null
-            entry = stat(entry.path.resolve(name)) ?: return null
+            entry = stat(placeOf(entry, name) ?: return null) ?: return null
             if (!entry.isDirectory) return entry
         }
         return null
@@ -273,11 +274,18 @@ public class ZfsStore private constructor(
         val names = MemberOrder(members.map { it.name })
         val name = target.fileName.toString()
         if (renamed != null) names.rename(renamed, name)
-        val place = position ?: Position.Last.takeIf { name !in names }
+        val place = position?.let { it.with(storedNames.of(parent)) } ?: Position.Last.takeIf { name !in names }
         if (place != null && !names.place(name, place)) throw StoreException(Reason.PositionNotFound)
         val created = members.associateTo(HashMap()) { it.name to it.created }
         if (member != null) created[name] = member.created
         return NewOrder(order.type, names.names, created)
+    }
+
+    /** The same position with the name in it as [storedName] gives it. */
+    private fun Position.with(storedName: (String) -> String): Position = when (this) {
+        Position.First, Position.Last -> this
+        is Position.Before -> Position.Before(storedName(name))
+        is Position.After -> Position.After(storedName(name))
     }
 
     /** Fails if [position] is not possible for what is to be at [target]. */
@@ -345,8 +353,10 @@ public class ZfsStore private constructor(
         directory: Entry,
         path: ResourcePath,
         type: String?,
-        placements: List<Placement>,
+        requested: List<Placement>,
     ): List<ResourceFailure> {
+        val storedName = storedNames.of(directory)
+        val placements = requested.map { Placement(storedName(it.name), it.position.with(storedName)) }
         val members = membersInOrder(directory).associateBy { it.name }
         val order = MemberOrder(members.keys)
         fun failure(name: String, cause: StoreException) =
@@ -441,10 +451,10 @@ public class ZfsStore private constructor(
         val file = temporaryMember(directory.path)
         val upload = Upload(file, false, contentType, properties, lockTokens, position, modified)
         return receive(upload, write) {
-            names.filterNot { isReserved(it) }.firstNotNullOf { name ->
-                val target = directory.path.resolve((collection / name).name)
-                val isTaken = Files.exists(target, NOFOLLOW_LINKS)
-                val result = if (isTaken) null else create(upload, target) { check(resource(it)) }
+            names.firstNotNullOf { name ->
+                val target = placeOf(directory, (collection / name).name)
+                val isPossible = target != null && !Files.exists(target, NOFOLLOW_LINKS)
+                val result = if (isPossible) create(upload, target) { check(resource(it)) } else null
                 result?.let { Member(name, it.resource) }
             }
         }
@@ -692,7 +702,7 @@ public class ZfsStore private constructor(
         val checkSource = { current: Entry, destination: Resource? ->
             check(saved?.resource ?: resource(current), destination)
         }
-        val target = if (saved == null) transferTarget(from, to) else newMember(to)
+        val target = if (saved == null) transferTarget(source, to) else newMember(to)
         val existing = stat(target)
         if (existing?.isSameFile(source) == true) throw StoreException(Reason.Forbidden)
         // Checked again when the copy is complete. Checking now saves a pointless copy.
@@ -711,7 +721,8 @@ public class ZfsStore private constructor(
             val result = apply(statExisting(copy), target, to, lockTokens, position) { replaced ->
                 checkSource(statExisting(source.path), replaced?.let { resource(it) })
             }
-            if (result.failures.isEmpty()) TransferResult(result.created, failures, result.resource) else result
+            if (result.failures.isEmpty()) TransferResult(result.created, failures, result.resource)
+            else TransferResult(result.created, result.failures.map { it.requestedAs(to, toPath(target)) })
         } finally {
             discard(copy)
         }
@@ -817,9 +828,11 @@ public class ZfsStore private constructor(
             return
         }
         changes.updated += copy to existing
+        val storedName = storedNames.of(existing)
         val copies = if (copy.isDirectory) children(copy.path) else emptyList()
-        changes.removed.addAll(members - copies.map { target.resolve(it.fileName) }.toSet())
-        for (child in copies) plan(statExisting(child), target.resolve(child.fileName), changes)
+        val places = copies.map { target.resolve(storedName(it.fileName.toString())) }
+        changes.removed.addAll(members - places.toSet())
+        for ((child, place) in copies.zip(places)) plan(statExisting(child), place, changes)
     }
 
     private fun changes(copy: Entry, target: Path) =
@@ -941,6 +954,11 @@ public class ZfsStore private constructor(
         for ((name, value) in attributes) replaceAttribute(path, name, value)
     }
 
+    /** Reports a failure at or beneath the path [stored] with the spelling of the path that was [requested]. */
+    private fun ResourceFailure.requestedAs(requested: ResourcePath, stored: ResourcePath): ResourceFailure =
+        if (requested == stored || !path.isWithin(stored)) this
+        else ResourceFailure(path.moved(stored, requested), isCollection, cause)
+
     /** Runs [block], adding any failure to [failures] as one of [entry], which is at [path] or going there. */
     private inline fun collect(
         failures: MutableList<ResourceFailure>,
@@ -970,10 +988,13 @@ public class ZfsStore private constructor(
         check: (source: Resource, destination: Resource?) -> Unit,
     ): TransferResult = io {
         val source = resolve(from) ?: throw StoreException(Reason.NotFound)
-        if (to.isWithin(from)) throw StoreException(Reason.Forbidden)
-        val target = transferTarget(from, to)
+        if (stored(to).isWithin(pathOf(source))) throw StoreException(Reason.Forbidden)
+        val target = transferTarget(source, to)
         lockForRename(source.path, target) { rename ->
             val replaced = rename.replaced
+            val isSameFile = replaced?.isSameFile(rename.source) == true
+            // With no other path, this is another spelling of its name.
+            if (isSameFile && !rename.source.isShared) throw StoreException(Reason.Forbidden)
             check(resource(rename.source), replaced?.let { resource(it) })
             requirePossible(rename, target)
             requireToken(locksAt(rename.source), from, lockTokens)
@@ -989,15 +1010,20 @@ public class ZfsStore private constructor(
                 collect(failures, member) { requireToken(locks, pathOf(member), lockTokens) }
             }
             if (replaced != null) findObstacles(target, rename.parent.device, lockTokens, failures)
-            if (failures.isNotEmpty()) return@io TransferResult(replaced == null, failures)
+            if (failures.isNotEmpty()) {
+                val requested = failures.map {
+                    it.requestedAs(from, pathOf(rename.source)).requestedAs(to, toPath(target))
+                }
+                return@io TransferResult(replaced == null, requested)
+            }
 
             val renamed = source.name.takeIf { source.path.parent == target.parent }
             placing(rename.parent, target, rename.source, position, renamed) {
-                if (replaced?.isSameFile(rename.source) == true) {
+                if (isSameFile) {
                     // A rename would do nothing, because both are the same file already.
                     unlinking(rename.source) { Files.delete(source.path) }
                 } else {
-                    moveInto(rename, target, to)
+                    moveInto(rename, target)
                     // The source's own locks have stopped counting, but must not come back if it is moved back.
                     forgetLocks((lockedMembers + rename.source).map { target.resolve(source.path.relativize(it.path)) })
                 }
@@ -1006,10 +1032,10 @@ public class ZfsStore private constructor(
         }
     }
 
-    private fun moveInto(rename: Rename, target: Path, path: ResourcePath) {
+    private fun moveInto(rename: Rename, target: Path) {
         val source = rename.source
         val keptLocks = rename.replaced?.let { locksAt(it) }.orEmpty()
-        extendLocks(source, path, locksOn(rename.parent).filter { it.isInfinite }, keptLocks)
+        extendLocks(source, toPath(target), locksOn(rename.parent).filter { it.isInfinite }, keptLocks)
         // Locks count only at their own root, so these take effect as part of the rename.
         if (keptLocks.isNotEmpty()) writeLocks(source.path, directLocks(source) + keptLocks)
         replace(rename, target) { Files.move(source.path, target, ATOMIC_MOVE) }
@@ -1112,13 +1138,15 @@ public class ZfsStore private constructor(
             }
             requireAvailable(rename, target)
             if (replaced != null) requireDeletable(target, rename.parent, lockTokens)
-            placing(rename.parent, target, rename.source, position) { link(rename, target, from, to) }
+            placing(rename.parent, target, rename.source, position) { link(rename, target) }
             replaced == null
         }
     }
 
-    private fun link(rename: Rename, target: Path, from: ResourcePath, to: ResourcePath) {
+    private fun link(rename: Rename, target: Path) {
         val source = rename.source
+        val from = pathOf(source)
+        val to = toPath(target)
         val inherited = locksOn(rename.parent).filter { it.isInfinite }
         val keptLocks = rename.replaced?.let { locksAt(it) }.orEmpty()
         requireCompatible(locksOn(source), inherited + keptLocks, from)
@@ -1138,8 +1166,9 @@ public class ZfsStore private constructor(
     }
 
     /** The file system path for the destination of a copy or move. */
-    private fun transferTarget(from: ResourcePath, to: ResourcePath): Path {
-        if (from.isWithin(to)) throw StoreException(Reason.Forbidden) // replacing it would delete the source
+    private fun transferTarget(source: Entry, to: ResourcePath): Path {
+        // Replacing it would delete the source.
+        if (pathOf(source).isWithin(stored(to))) throw StoreException(Reason.Forbidden)
         return newMember(to)
     }
 
@@ -1227,7 +1256,7 @@ public class ZfsStore private constructor(
             requireToken(parent, lockTokens)
             deleteTree(current.path, parent.device, lockTokens, failures)
         }
-        failures
+        failures.map { it.requestedAs(path, pathOf(entry)) }
     }
 
     override suspend fun unbind(path: ResourcePath, lockTokens: Set<String>): Unit = io {
@@ -1327,7 +1356,7 @@ public class ZfsStore private constructor(
     private fun lockExisting(entry: Entry, path: ResourcePath, request: LockRequest): LockResult {
         requireCompatible(request, locksOn(entry), path)
         if (request.isInfinite && entry.isDirectory) includeMembers(entry, request)
-        val lock = newLock(path, entry.isDirectory, request)
+        val lock = newLock(pathOf(entry), entry.isDirectory, request)
         writeLocks(entry.path, directLocks(entry) + lock)
         return LockResult(false, lock, resource(entry))
     }
@@ -1364,7 +1393,7 @@ public class ZfsStore private constructor(
         val parent = statExisting(target.parent)
         requireCompatible(request, locksOn(parent).filter { it.isInfinite }, path)
         requireToken(parent, lockTokens)
-        val lock = newLock(path, false, request)
+        val lock = newLock(toPath(target), false, request)
         createEmpty(target, parent, position) { writeLocks(it, listOf(lock)) }
         return LockResult(true, lock, resource(statExisting(target)))
     }
@@ -1527,10 +1556,29 @@ public class ZfsStore private constructor(
     private fun resolve(path: ResourcePath): Entry? {
         var entry = stat(root) ?: return null
         for (name in path.segments) {
-            if (!entry.isDirectory || isReserved(name)) return null
-            entry = stat(entry.path.resolve(name)) ?: return null
+            if (!entry.isDirectory) return null
+            entry = stat(placeOf(entry, name) ?: return null) ?: return null
         }
         return entry
+    }
+
+    /** Where the member of [directory] called [name] is, or would be. Null if no resource can have that name. */
+    private fun placeOf(directory: Entry, name: String): Path? =
+        storedNames.of(directory)(name).takeUnless { isReserved(it) }?.let { directory.path.resolve(it) }
+
+    /** The same path with every name as it is stored, as far as there is something there that can be seen. */
+    private fun stored(path: ResourcePath): ResourcePath {
+        var directory = stat(root)
+        val segments = path.segments.map { name ->
+            val place = directory?.takeIf { it.isDirectory }?.let { placeOf(it, name) }
+            directory = try {
+                place?.let { stat(it) }
+            } catch (_: AccessDeniedException) {
+                null
+            }
+            place?.fileName?.toString() ?: name
+        }
+        return ResourcePath(segments)
     }
 
     /** The file system path for a resource that may not exist yet, in a collection that must. */
@@ -1538,8 +1586,7 @@ public class ZfsStore private constructor(
         if (path.isRoot) throw StoreException(Reason.IsCollection)
         val parent = resolve(path.parent)
         if (parent == null || !parent.isDirectory) throw StoreException(Reason.ParentNotFound)
-        if (isReserved(path.name)) throw StoreException(Reason.NameNotAllowed)
-        return parent.path.resolve(path.name)
+        return placeOf(parent, path.name) ?: throw StoreException(Reason.NameNotAllowed)
     }
 
     /** In the target's own directory, so that it inherits the right default ACL and can be linked. */
@@ -1879,7 +1926,8 @@ public class ZfsStore private constructor(
     private fun historyWith(path: ResourcePath, version: String): FileHistory? {
         val id = VersionId.parse(version)
         if (id == null || path.isRoot || path.segments.any { isReserved(it) }) return null
-        return historiesAt(path.segments.fold(root) { directory, name -> directory.resolve(name) }, id.inode).values
+        val names = asServer { stored(path) }.segments
+        return historiesAt(names.fold(root) { directory, name -> directory.resolve(name) }, id.inode).values
             .find { history -> history.versions.any { it.id == id } }
     }
 

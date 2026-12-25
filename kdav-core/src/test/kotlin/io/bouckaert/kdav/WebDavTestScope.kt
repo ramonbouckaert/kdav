@@ -282,11 +282,14 @@ fun davName(name: String) = QName("DAV:", name)
 /** Where storage tests run. It must be on ZFS: the tests fail rather than skip without it. */
 val testRoot: Path = Path.of(System.getenv("KDAV_TEST_ROOT") ?: "/kdavtest")
 
-fun createTestDirectory(): Path {
+/** A dataset on which a file can be found by several names. */
+val namesRoot: Path = testRoot.resolve("names")
+
+fun createTestDirectory(dataset: Path = testRoot): Path {
     check(Files.isWritable(testRoot)) {
         "Storage tests need a writable directory on ZFS. Set KDAV_TEST_ROOT; $testRoot is not usable"
     }
-    return Files.createTempDirectory(testRoot, "test-")
+    return Files.createTempDirectory(dataset, "test-")
 }
 
 fun webDavTest(
@@ -296,10 +299,11 @@ fun webDavTest(
     user: (ApplicationCall) -> User? = { null },
     authentication: Authentication? = null,
     isSecure: Boolean = false,
+    dataset: Path = testRoot,
     /** What to serve, given the empty directory. */
     root: (Path) -> Path = { it },
     test: suspend WebDavTestScope.() -> Unit,
-) = withTestDirectory { directory ->
+) = withTestDirectory(dataset) { directory ->
     testApplication {
         val store = wrap(testStore(directory, root(directory)))
         routing {
@@ -314,8 +318,8 @@ fun webDavTest(
 }
 
 /** Runs a [test] with an empty directory on ZFS, and cleans up after it. */
-fun withTestDirectory(test: (Path) -> Unit) {
-    val directory = createTestDirectory()
+fun withTestDirectory(dataset: Path = testRoot, test: (Path) -> Unit) {
+    val directory = createTestDirectory(dataset)
     try {
         test(directory)
     } finally {
@@ -337,7 +341,7 @@ fun snapshotsFor(directory: Path, dataset: Path = testRoot): List<String> =
     dataset.resolve(".zfs/snapshot").listDirectoryEntries("${snapshotPrefix(directory)}*").map { it.name }.sorted()
 
 fun destroySnapshots(directory: Path) {
-    for (dataset in listOf(testRoot, testRoot.resolve("quota"))) {
+    for (dataset in listOf(testRoot, testRoot.resolve("quota"), namesRoot).filter { Files.isDirectory(it) }) {
         val names = snapshotsFor(directory, dataset)
         if (names.isNotEmpty()) zfs("destroy", "${Files.getFileStore(dataset).name()}@${names.joinToString(",")}")
     }

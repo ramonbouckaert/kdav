@@ -36,7 +36,10 @@ internal class Entry private constructor(
         private const val ATTRIBUTES =
             "unix:isDirectory,isRegularFile,dev,ino,size,lastModifiedTime,ctime,creationTime,nlink,mode,uid,gid"
 
-        /** Null if there is nothing at [path], or if it is a symlink or special file. */
+        /**
+         * Null if there is nothing at [path], or if it is a symlink or special file. A file without any links is
+         * nothing: it was deleted by another spelling of its name, and Linux has not noticed.
+         */
         fun at(path: Path): Entry? {
             val attributes: Map<String, Any?> = try {
                 Files.readAttributes(path, ATTRIBUTES, NOFOLLOW_LINKS)
@@ -44,7 +47,8 @@ internal class Entry private constructor(
                 return null
             }
             val isDirectory = attributes["isDirectory"] as Boolean
-            if (!isDirectory && attributes["isRegularFile"] != true) return null
+            val isResource = isDirectory || attributes["isRegularFile"] == true
+            if (!isResource || attributes["nlink"] == 0) return null
             return Entry(
                 path,
                 isDirectory,

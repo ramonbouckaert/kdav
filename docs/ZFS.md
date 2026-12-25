@@ -29,6 +29,25 @@ sync, versions, and search.
 | Collection order (RFC 3648) | Extended attribute on the directory, `user.kdav.order` | 16K of names. ZFS keeps no order of its own. [Details](#collection-order) |
 | Redirect references (RFC 4437) | Empty file with the target in an extended attribute, `user.kdav.redirect` | Not a symlink: Linux forbids user attributes on those, and targets can be any URL. [Details](#redirect-references) |
 
+### Names
+
+By default ZFS takes names as they are. Two properties change that, and can only be set when a dataset is created:
+
+- `normalization` makes all ways to write a character the same. `ü` can be one character or a `u` with an accent added
+  to it, and Macs often use the second way.
+- `casesensitivity=insensitive` makes `README` and `readme` the same.
+
+A file can then be found by names other than the one it is stored with. kdav looks up the stored one by listing the
+directory, and uses only that. There are two reasons:
+
+- Locks, and checks such as whether a collection would be moved into itself, compare paths.
+- Linux remembers each name separately. After a file is deleted by one name, Linux can still open it by another, and
+  what is written there is lost. kdav takes such a file for gone. It cannot stop other programs from writing to it.
+
+Answers have the URL that the client asked for. kdav lists a directory only if the dataset has one of these properties
+and the name could be written in another way, so on other datasets this costs nothing. If the `zfs` command is not
+available, kdav cannot find out about `normalization`, and assumes that both ways to write an accent are the same.
+
 ### Linux users
 
 Each user of kdav maps to a Linux user. Whenever kdav touches the file system for a request, it first calls

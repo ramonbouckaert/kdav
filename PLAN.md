@@ -141,6 +141,9 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 - **`getcontenttype` and `creationdate` are protected.** RFC 4918 §15.1 and §15.5 allow this. PUT sets
   the content type.
 - **MOVE to another dataset returns 502.** RFC 4918 §9.9.4 allows this. COPY between datasets works.
+- **A resource cannot be moved to another spelling of its own name.** On a dataset with `normalization` or
+  `casesensitivity=insensitive` both are the same resource, so MOVE has 403, as RFC 4918 §9.9.4 recommends. That
+  includes changing only the case of a name. [How names are found](docs/ZFS.md#names).
 - **GET on a collection returns 405**, unless it asks for a mount document. RFC 4918 §9.4 leaves the response open. HEAD
   has 200 (D-4918-5).
 - **GET can ask for one range of bytes.** With several, the answer is the whole file, which RFC 9110 §14.2 allows. A
@@ -233,11 +236,6 @@ These conform, and are recorded so nobody mistakes them for bugs. They need no `
 1. **Executable files.** davfs2 and cadaver have a property for this, `executable`, which Apache's `mod_dav` also has.
    kdav stores it as a dead property, so it does not change the file's permission to execute. PUT and MOVE keep that
    permission, but a new file made by COPY does not get it. No client that was tried fails because of this.
-2. **Names with two spellings.** If the dataset has `normalization` set, both ways to write `ü` name the same file.
-   kdav takes them for two names. A request with the other spelling gets past a lock on the file itself, a MOVE from one
-   spelling to the other deletes the file, and COPY of a member over its folder deletes the folder. The cause is
-   comparing paths, so `casesensitivity=insensitive` should have the same problem, but that was not tried. The default
-   settings are not affected.
 
 ## ZFS checks
 
@@ -276,7 +274,7 @@ Run on 2026-12-25, on a dataset with `normalization=formD` and `acltype=off`:
 
 - An ACL that names a user or group is refused with `DAV:allowed-principal`. All other tests passed.
 - Linux remembers both spellings of a name separately. After a file is deleted by one, it can still be opened by the
-  other, and what is written there is lost. This happens without kdav too.
+  other, and what is written there is lost. This happens without kdav too. Such a file has a link count of 0.
 
 ## Testing
 
