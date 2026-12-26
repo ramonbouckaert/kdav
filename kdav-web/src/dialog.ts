@@ -24,6 +24,10 @@ export function ask(question: string, buttons: string[], ...content: Node[]): Pr
 /** Asks for a name, and returns '' if there is none. What comes before the extension of [name] is selected. */
 export async function askName(question: string, button: string, name = ''): Promise<string> {
     const input = element('input', { type: 'text', value: name, required: true, autofocus: true });
+    input.oninvalid = (event) => {
+        event.preventDefault(); // or the browser would show a message, and that of Firefox covers the buttons
+        input.focus();
+    };
     const answer = ask(question, [button], input);
     const dot = name.lastIndexOf('.');
     input.setSelectionRange(0, dot > 0 ? dot : name.length);

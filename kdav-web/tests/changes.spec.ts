@@ -39,11 +39,13 @@ test.describe('a new folder', () => {
         await view.button('New folder').click();
         await view.answer('Cancel'); // which needs none
         await expect(view.dialog).toHaveCount(0);
-        await view.button('New folder').click();
-        await view.answer('Create');
-        await expect(view.dialog.locator('input:invalid')).toBeFocused();
-        await page.keyboard.press('Escape'); // what Firefox says about the name can cover the buttons
-        await expect(view.dialog).toHaveCount(0);
+        for (const create of [() => view.answer('Create'), () => page.keyboard.press('Enter')]) {
+            await view.button('New folder').click();
+            await create();
+            await expect(view.dialog.getByRole('textbox')).toBeFocused();
+            await view.answer('Cancel'); // which Firefox would cover with what it says about the name
+            await expect(view.dialog).toHaveCount(0);
+        }
         expect(requests).toEqual([]);
     });
 
