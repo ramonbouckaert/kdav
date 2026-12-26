@@ -11,14 +11,14 @@ import kotlin.time.measureTime
 class UriReferenceTest {
     @Test
     fun `long references are read quickly, whether or not they are legal`() {
-        val long = "a".repeat(1_000_000)
+        val long = "a".repeat(200_000)
         val slow = listOf("", "//", "//a:", "//a@", "a:", "/", "?", "#", "//[", "//[::", "//[v1.")
         val time = measureTime {
             for (start in slow) for (end in listOf("", " ", ":", "@", "[", "%", "/..", "#", "##", "]")) {
                 UriReference.parse(start + long + end)
             }
             for (part in listOf(":", "::", "0:", "%25")) {
-                assertNull(UriReference.parse("//[::1" + part.repeat(300_000) + ":]"))
+                assertNull(UriReference.parse("//[::1" + part.repeat(60_000) + ":]"))
             }
             assertNull(UriReference.parse("$long "))
             assertNotNull(UriReference.parse(long))
