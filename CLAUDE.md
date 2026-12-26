@@ -140,7 +140,8 @@ If the script says which one it has (`since`), the answer has only what is diffe
 
 Without compression, rows are nearly all that is sent, so they have nothing twice: no end tags, classes or titles, and
 only relative URLs. The style finds the picture for a file by the end of its `href`, and the script takes the name from
-there too.
+there too. These pictures are inside the built style, so that they need no requests of their own, which browsers would
+only make after they have the style and the list.
 
 After a change to `index.html`, rebuild and restart kdav.
 

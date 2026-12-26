@@ -136,14 +136,9 @@ class ListingTest {
         assertFalse("<i>" in text(innerUrl))
     }
 
-    /** The files that the page at [url] and its style use. Their names have a hash of what is in them. */
-    private suspend fun WebDavTestScope.files(url: String): Set<String> {
-        val inPage = Regex("""(?:href|src)="([^"?]*/\.kdav-[^"]*)"""").findAll(text(url))
-            .map { it.groupValues[1] }.toSet()
-        val style = inPage.single { it.endsWith(".css") }
-        val inStyle = Regex("""url\("?\./([^")]*)"?\)""").findAll(text(style))
-        return inPage + inStyle.map { style.substringBeforeLast('/') + "/" + it.groupValues[1] }
-    }
+    /** The files that the page at [url] uses. Their names have a hash of what is in them. */
+    private suspend fun WebDavTestScope.files(url: String): Set<String> =
+        Regex("""(?:href|src)="([^"?]*/\.kdav-[^"]*)"""").findAll(text(url)).map { it.groupValues[1] }.toSet()
 
     @Test
     fun `the page has files with their own URLs, which a browser can keep`() = webDavTest("/dav/files") {
@@ -154,7 +149,7 @@ class ListingTest {
             "webp" to "image/webp",
         )
         val counts = files.groupingBy { it.substringAfterLast('.') }.eachCount()
-        assertEquals(mapOf("css" to 1, "js" to 1, "webp" to 10), counts)
+        assertEquals(mapOf("css" to 1, "js" to 1, "webp" to 1), counts)
         for (url in files) {
             assertTrue(Regex("""/dav/files/\.kdav-listing/assets/[a-z]+-[\w-]{8}\.[a-z]+""").matches(url), url)
             val (get, head) = listOf("GET", "HEAD").map { send(it, url) }

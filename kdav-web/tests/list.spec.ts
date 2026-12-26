@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, test } from './support/test';
 
 test.describe('times', () => {
@@ -27,19 +29,21 @@ test('nothing is in the way before something happens', async ({ view }) => {
     await expect(view.picker).toBeHidden();
 });
 
-test('all files of the page are found', async ({ view, folder, page }) => {
-    for (const extension of ['zip', 'png', 'mp4', 'mp3', 'html', 'pdf', 'exe', 'txt']) {
-        await folder.write(`a.${extension}`);
-    }
+test('every kind of file has a picture, without another request', async ({ view, folder, page }) => {
+    const extensions = ['zip', 'png', 'mp4', 'mp3', 'html', 'pdf', 'exe', 'txt'];
+    for (const extension of extensions) await folder.write(`a.${extension}`);
     await folder.create('folder');
     const statuses = new Map<string, number>();
     page.on('response', (it) => {
         if (it.url().includes('/.kdav-listing/')) statuses.set(it.url(), it.status());
     });
     await view.open();
-    // A style, a script, the picture of the drive, and one for each kind of file.
-    await expect.poll(() => statuses.size).toBe(12);
-    expect([...statuses.values()].filter((it) => it !== 200)).toEqual([]);
+    const pictures = await view.names().evaluateAll((links) =>
+        links.map((it) => getComputedStyle(it, '::before').backgroundImage));
+    expect(new Set(pictures).size).toBe(extensions.length + 1); // and the one for folders
+    expect(pictures.filter((it) => !it.startsWith('url("data:image/webp;base64,'))).toEqual([]);
+    // A style, a script and the picture of the drive.
+    expect([...statuses.values()]).toEqual([200, 200, 200]);
 });
 
 test('the order stays the same after a change', async ({ view, folder }) => {
@@ -194,7 +198,8 @@ test.describe('without JavaScript', () => {
             for (const [name, picture] of Object.entries(pictures)) {
                 const image = await view.row(name).locator('a')
                     .evaluate((it) => getComputedStyle(it, '::before').backgroundImage);
-                expect(image).toContain(`/${picture}-`);
+                const file = await readFile(join(import.meta.dirname, `../src/images/${picture}.webp`), 'base64');
+                expect(image).toBe(`url("data:image/webp;base64,${file}")`);
             }
         }
         await expect(view.date('e')).toHaveText('2026-01-04 18:30Z');

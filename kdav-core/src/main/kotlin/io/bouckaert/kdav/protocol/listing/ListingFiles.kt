@@ -6,7 +6,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.defaultForFileExtension
 import java.util.concurrent.ConcurrentHashMap
 
-/** What `kdav-web` builds: the page of a [Listing], and its style, script and images with URLs of their own. */
+/** What `kdav-web` builds: the page of a [Listing], and the files that it needs, with URLs of their own. */
 internal object ListingFiles {
     /** Every one is beneath this. It is not a resource itself, and no collection lists it. */
     val ROOT = ResourcePath(listOf(RESERVED_PREFIX + "listing"))

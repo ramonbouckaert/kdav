@@ -32,7 +32,9 @@ export default defineConfig(({ command }) => ({
     base: command === 'serve' ? sources : './', // kdav puts the right path in front, which it only knows by then
     build: {
         outDir: 'build/dist',
-        assetsInlineLimit: 0, // every image has its own URL
+        // The pictures for files are in the style. Browsers would only ask for them after they have that and the list.
+        // The one of the drive is in the page itself, which browsers do not keep, so it has a URL of its own.
+        assetsInlineLimit: (file) => !file.endsWith('/drive.webp'),
         modulePreload: false,
     },
     plugins: [foldersOfKdav],
