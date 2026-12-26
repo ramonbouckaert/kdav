@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.storage.engine.collection
 
 import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storeTest
 import io.bouckaert.kdav.textProperty
 import kotlinx.coroutines.Dispatchers
@@ -46,5 +47,12 @@ class FileCollectionStoreTest {
             assertFailsWith<StoreException> { store.createCollection(path(name), textProperty("p", "1")) }
         }
         assertEquals(emptyMap(), store.find(file)!!.properties)
+    }
+
+    @Test
+    fun `a file has no order`() = storeTest {
+        put("x")
+        val failure = assertFailsWith<StoreException> { store.reorder(file, emptyList()) { "DAV:custom" } }
+        assertEquals(Reason.ParentNotFound, failure.reason)
     }
 }

@@ -11,6 +11,7 @@ import io.bouckaert.kdav.storage.Grantee.User
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -104,6 +105,25 @@ class PosixAclTest {
         assertEquals(
             acl(Owner to 7, User(1) to 7, OwningGroup to 5, Group(10) to 7, Others to 0),
             acl(Owner to 7, User(1) to 0, OwningGroup to 5, Group(10) to 2 + 1, Others to 0).forMembers(1, 10),
+        )
+    }
+
+    @Test
+    fun `only the version of ACLs that Linux has is understood`() {
+        assertFailsWith<IllegalStateException> { PosixAcl.parse(stored.clone().also { it[0] = 3 }) }
+    }
+
+    @Test
+    fun `an unknown kind of entry is ignored`() {
+        val unknown = byteArrayOf(0x40, 0, 7, 0, -1, -1, -1, -1)
+        assertEquals(PosixAcl.parse(stored), PosixAcl.parse(stored + unknown))
+    }
+
+    @Test
+    fun `whoever is not mentioned loses access`() {
+        assertEquals(
+            acl(Owner to 6, OwningGroup to 0, Others to 0, User(7) to 1),
+            acl(Owner to 6, OwningGroup to 4, Others to 4, User(7) to 1).with(mapOf(Owner to both), false),
         )
     }
 }

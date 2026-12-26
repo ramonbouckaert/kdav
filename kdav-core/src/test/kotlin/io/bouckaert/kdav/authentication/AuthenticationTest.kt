@@ -3,6 +3,7 @@ package io.bouckaert.kdav.authentication
 import io.bouckaert.kdav.Account
 import io.bouckaert.kdav.Authentication
 import io.bouckaert.kdav.DigestClient
+import io.bouckaert.kdav.LoginMethod
 import io.bouckaert.kdav.PasswordHash
 import io.bouckaert.kdav.User
 import io.bouckaert.kdav.WebDavTestScope
@@ -10,6 +11,7 @@ import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.HttpResponse
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -155,5 +157,45 @@ class AuthenticationTest {
         }
         assertFailsWith<IllegalArgumentException> { Authentication(listOf(alice, alice)) }
         assertFailsWith<IllegalArgumentException> { PasswordHash("password", null) }
+    }
+
+    @Test
+    fun `Basic works only where nobody can overhear it`() {
+        val basic = Account(User("bob"), PasswordHash.of("bob", "x:y"), setOf(LoginMethod.Basic))
+        fun authorization(credentials: String) =
+            "Basic " + Base64.getEncoder().encodeToString(credentials.toByteArray())
+
+        suspend fun WebDavTestScope.offers() = request(null).headers.getAll("WWW-Authenticate").orEmpty()
+        fun secureTest(vararg accounts: Account, test: suspend WebDavTestScope.() -> Unit) = webDavTest(
+            authentication = Authentication(accounts.toList(), isSecure = true, clock = { now }),
+            test = test,
+        )
+        secureTest(alice, basic) {
+            assertEquals(1, offers().count { it.startsWith("Basic ") })
+            assertEquals(207, request(authorization("bob:x:y")).status.value)
+            val wrong = listOf("bob:x", "bob", "", "nobody:x:y", "alice:s\u00e9cret").map { authorization(it) }
+            for (header in wrong + "Basic !") assertEquals(401, request(header).status.value, header)
+        }
+        secureTest(alice) { assertEquals(0, offers().count { it.startsWith("Basic ") }) }
+        test(alice, basic) {
+            assertEquals(0, offers().count { it.startsWith("Basic ") })
+            assertEquals(401, request(authorization("bob:x:y")).status.value)
+        }
+    }
+
+    @Test
+    fun `the count of a request must be a number from 1`() = test {
+        val challenge = digest.challenge(request(null))
+        for (count in listOf("0000000g", "1", "\"\"")) {
+            val header = digest.authorization(challenge, "PROPFIND", "/", changes = mapOf("nc" to count))
+            assertEquals(401, request(header).status.value, count)
+        }
+        assertEquals(401, request(digest.authorization(challenge, "PROPFIND", "/", count = 0)).status.value)
+    }
+
+    @Test
+    fun `an MD5 hash has 32 characters`() {
+        assertFailsWith<IllegalArgumentException> { PasswordHash(alice.password.sha256, "secret") }
+        assertEquals(null, PasswordHash(alice.password.sha256, null).md5)
     }
 }

@@ -17,6 +17,8 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import kotlin.io.path.inputStream
+import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,5 +102,39 @@ class SnapshotsTest {
         for (text in listOf("", SYNC_TOKEN_PREFIX, "$SYNC_TOKEN_PREFIX$time", "$SYNC_TOKEN_PREFIX../../a/22")) {
             assertNull(SyncToken.parse(text), text)
         }
+    }
+
+    @Test
+    fun `there is no snapshot of an impossible time`() {
+        val snapshots = Snapshots(snapshotPrefix(directory))
+        val dataset = assertNotNull(snapshots.datasetOf(directory))
+        val made = snapshots.create(dataset)
+        assertEquals(made.name.label, snapshots.find(dataset, made.name.time)?.name?.label)
+        assertNull(snapshots.find(dataset, "20261332T000000.000000Z"))
+        assertNull(snapshots.find(dataset, "20200101T000000.000000Z"))
+    }
+
+    @Test
+    fun `what is in a snapshot has no snapshots`() {
+        val snapshots = Snapshots(snapshotPrefix(directory))
+        val made = snapshots.create(assertNotNull(snapshots.datasetOf(directory)))
+        val old = made.path(directory)
+        assertTrue(Files.isDirectory(old)) // this mounts it
+        assertNull(snapshots.datasetOf(old))
+    }
+
+    @Test
+    fun `a snapshot that is being read is left for later`() = runBlocking {
+        directory.resolve("a").writeText("x")
+        val store = testStore(directory)
+        val name = nameAt(Duration.ofDays(8))
+        zfs("snapshot", "$dataset@$name")
+        testRoot.resolve(".zfs/snapshot/$name").resolve(testRoot.relativize(directory)).resolve("a").inputStream().use {
+            assertEquals('x'.code, it.read())
+            store.removeExpired()
+            assertEquals(listOf(name), snapshotsFor(directory))
+        }
+        store.removeExpired()
+        assertEquals(emptyList(), snapshotsFor(directory))
     }
 }

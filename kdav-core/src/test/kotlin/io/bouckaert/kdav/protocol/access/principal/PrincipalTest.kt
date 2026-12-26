@@ -3,9 +3,11 @@ package io.bouckaert.kdav.protocol.access.principal
 import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.User
 import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.childElements
 import io.bouckaert.kdav.davName
 import io.bouckaert.kdav.pretendUsersTest
 import io.bouckaert.kdav.propfindAs
+import io.bouckaert.kdav.storage.Grantee
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.SystemGroup
 import io.bouckaert.kdav.storage.SystemUser
@@ -16,6 +18,8 @@ import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PrincipalTest {
     private val alice = "/.kdav-principals/users/1001"
@@ -137,5 +141,37 @@ class PrincipalTest {
             assertEquals(principal, Principals.at(path))
             assertEquals(name, principals.name(principal))
         }
+    }
+
+    @Test
+    fun `only a URL of a principal leads to one`() {
+        for (segments in listOf(
+            emptyList(), listOf("1001"), listOf("c", "1001"), listOf(".kdav-principals", "others", "1001"),
+            listOf(".kdav-principals", "users", "01001"), listOf(".kdav-principals", "users", "4294967295"),
+            listOf(".kdav-principals", "users", "alice"),
+        )) assertNull(Principals.at(ResourcePath(segments)), "$segments")
+    }
+
+    @Test
+    fun `the current user matches themselves and their groups`() {
+        val alice = SystemUser(1, "alice", 10, listOf(SystemGroup(10, "alice"), SystemGroup(20, "staff")))
+        val bob = SystemUser(2, "bob", 20, listOf(SystemGroup(20, "staff")))
+        val principals = Principals(listOf(alice, bob), alice)
+        for (mine in listOf(Grantee.User(1), Grantee.Group(10), Grantee.Group(20))) {
+            assertTrue(principals.isCurrent(mine))
+            assertFalse(Principals(listOf(alice, bob), current = null).isCurrent(mine))
+        }
+        for (other in listOf(Grantee.User(2), Grantee.Group(1), Grantee.User(10))) {
+            assertFalse(principals.isCurrent(other))
+        }
+        assertEquals(listOf(Grantee.User(1)), principals.membersOf(Grantee.Group(10)))
+        assertEquals(listOf(Grantee.User(1), Grantee.User(2)), principals.membersOf(Grantee.Group(20)))
+    }
+
+    @Test
+    fun `a principal says which methods it supports in a property too`() = pretendUsersTest {
+        val result = propfindAs("alice", alice, "<prop><supported-method-set/></prop>")
+        val methods = result.properties(alice).getValue(davName("supported-method-set")).childElements
+        assertEquals(listOf("OPTIONS", "PROPFIND", "REPORT"), methods.map { it.getAttribute("name") })
     }
 }

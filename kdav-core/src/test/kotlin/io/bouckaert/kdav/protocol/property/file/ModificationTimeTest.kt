@@ -190,11 +190,13 @@ class ModificationTimeTest {
     @Test
     fun `removing the time changes nothing`() = webDavTest {
         upload("X-OC-Mtime" to "1700000000")
-        val answer = proppatch(
-            "/a", "<propertyupdate xmlns='DAV:'><remove><prop><lastmodified/></prop></remove></propertyupdate>",
-        )
-        assertEquals(setOf("lastmodified"), names(answer.properties("/a")))
-        assertEquals(time, modified())
+        for (name in listOf("<lastmodified/>", "<Z:Win32LastModifiedTime xmlns:Z='${windowsTime.namespaceURI}'/>")) {
+            val answer = proppatch(
+                "/a", "<propertyupdate xmlns='DAV:'><remove><prop>$name</prop></remove></propertyupdate>",
+            )
+            assertEquals(1, answer.properties("/a").size, name)
+            assertEquals(time, modified())
+        }
     }
 
     @Test

@@ -13,6 +13,7 @@ users, snapshots, and how to prepare the ZFS datasets and packages that the test
 ./gradlew :kdav-core:test --tests '*rfc4918.PutTest'                # one class
 ./gradlew :kdav-core:test --tests '*rfc4918.PutTest.9_7_1*'         # by the section that starts a test's name
 ./gradlew :kdav-server:test --tests '*LitmusTest'                   # the external litmus suite
+./gradlew :koverLog :koverHtmlReport                                # test coverage, in build/reports/kover/html
 ./gradlew :kdav-server:run --args=/absolute/path/to/config.json     # run the server
 cd kdav-web && npm install && npm run dev                           # work on the browser page, with kdav running
 ```
@@ -20,6 +21,9 @@ cd kdav-web && npm install && npm run dev                           # work on th
 - There is no lint task. Detekt runs only in IntelliJ, and `kdav-web` is only type-checked (`tsc`, part of the build).
 - Gradle does not know about the ZFS datasets or `KDAV_TEST_ROOT`. After changing those, add `--rerun` to a test task, or
   it may be skipped as up to date.
+- The build fails if the tests run less than 95% of all lines or take less than 95% of all branches (`koverVerify`).
+  Programs that tests start with `javaCommand`, such as the server of `LinuxServer`, count too. Many of the branches that
+  are left are made by the compiler and cannot be taken.
 - Storage tests fail rather than skip without a writable ZFS dataset.
 - Dependency versions are in `gradle/libs.versions.toml`, except those of npm packages, which are in
   `kdav-web/package.json`.

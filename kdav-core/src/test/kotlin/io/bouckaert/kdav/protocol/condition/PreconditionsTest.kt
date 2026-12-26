@@ -59,4 +59,25 @@ class PreconditionsTest {
         assertEquals(207, send("PROPPATCH", "/a", body) { headers["If-Match"] = etag }.status.value)
         assertEquals("n", propfind("/a").value("/a", "displayname"))
     }
+
+    @Test
+    fun `a condition on the time is ignored where there is none`() = webDavTest {
+        val old = "Sun, 06 Nov 1994 08:49:37 GMT"
+        assertEquals(201, status("PUT", "/a", "If-Unmodified-Since" to old, body = "x"))
+        val asset = Regex("""/\.kdav-listing/assets/[\w-]+\.js""").find(text("/"))!!.value
+        for (path in listOf("/", asset)) {
+            assertEquals(200, status("GET", path, "If-Unmodified-Since" to old), path)
+            assertEquals(200, status("GET", path, "If-Modified-Since" to "Fri, 31 Dec 9999 23:59:59 GMT"), path)
+        }
+        assertEquals(412, status("PUT", "/a", "If-Unmodified-Since" to old, body = "y"))
+        assertEquals("x", text("/a"))
+    }
+
+    @Test
+    fun `a request can have only one If header`() = webDavTest {
+        send("PUT", "/a", "x")
+        val response = send("PUT", "/a", "y") { repeat(2) { headers.append("If", "([\"other\"])") } }
+        assertEquals(400, response.status.value)
+        assertEquals("x", text("/a"))
+    }
 }

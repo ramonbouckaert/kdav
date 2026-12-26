@@ -2,6 +2,7 @@ package io.bouckaert.kdav.protocol.search
 
 import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.compare
+import io.bouckaert.kdav.compareTyped
 import io.bouckaert.kdav.filesWith
 import io.bouckaert.kdav.found
 import io.bouckaert.kdav.hrefs
@@ -15,6 +16,7 @@ import io.bouckaert.kdav.searchBody
 import io.bouckaert.kdav.setProperty
 import io.bouckaert.kdav.snapshotsFor
 import io.bouckaert.kdav.sorted
+import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.webDavTest
@@ -213,5 +215,64 @@ class SearchTest {
         }
         // This would take forever if every way to match it was tried.
         assertTrue(!Pattern("%a".repeat(5000) + "b", false).matches("a".repeat(30_000)))
+    }
+
+    @Test
+    fun `a search that makes no sense is refused`() = webDavTest {
+        val order = "<order><prop><x:x/></prop>%s</order>"
+        val bodies = mapOf(
+            searchBody("") to 400,
+            searchBody("<not/>") to 400,
+            searchBody("<and/>") to 400,
+            searchBody("<is-collection/><is-collection/>") to 400,
+            searchBody(compare("like", "a\\")) to 400,
+            searchBody(compare("like", "\\a")) to 400,
+            searchBody(compareTyped("eq", "xs:integer", "one")) to 422,
+            searchBody(compareTyped("eq", "xs:duration", "P1D")) to 422,
+            searchBody(order = "") to 400,
+            searchBody(order = order.format("<ascending/><descending/>")) to 400,
+            searchBody(order = "<order><score/></order>") to 422,
+            searchBody(scopes = scope("/", "2")) to 400,
+            searchBody(scopes = "<scope><href>/</href></scope>") to 400,
+        )
+        for ((body, status) in bodies) assertEquals(status, requestSearch(body).status.value, body)
+    }
+
+    @Test
+    fun `a pattern does not say anything about what is not text`() = webDavTest {
+        filesWith("/text" to "a", "/structure" to "<x:y/>", "/none" to null)
+        val matches = compare("like", "%")
+        assertEquals(listOf("/text"), found(matches))
+        assertEquals(emptyList(), found("<not>$matches</not>"))
+    }
+
+    @Test
+    fun `a value of an unknown type is only text`() = webDavTest {
+        send("PUT", "/a", "x")
+        setProperty("/a", "<x:x xsi:type='xs:duration'>P1D</x:x>")
+        assertEquals(listOf("/a"), found(compare("eq", "P1D")))
+    }
+
+    @Test
+    fun `a float is less precise than a double`() {
+        val (one, other) = "0.1" to "0.10000000001"
+        assertEquals(0, scalar("float", one)!!.compareTo(scalar("float", other)!!))
+        assertTrue(scalar("double", one)!! < scalar("double", other)!!)
+    }
+
+    @Test
+    fun `something that is deleted while results are sorted is left out`() {
+        val wrap = { store: ResourceStore ->
+            object : ResourceStore by store {
+                // Only the paths of the results are kept, so each is looked up again at the end.
+                override suspend fun find(path: ResourcePath): Resource? =
+                    store.find(path).takeUnless { path.segments == listOf("b") }
+            }
+        }
+        webDavTest(wrap = wrap) {
+            for (path in listOf("/a", "/b", "/c")) send("PUT", path, "x")
+            val body = searchBody(files, order = "<order><prop><getcontentlength/></prop></order>")
+            assertEquals(listOf("/a", "/c"), search(body).hrefs)
+        }
     }
 }

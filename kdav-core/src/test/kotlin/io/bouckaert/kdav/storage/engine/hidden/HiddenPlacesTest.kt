@@ -267,4 +267,25 @@ class HiddenPlacesTest {
         store.removeExpired()
         assertEquals("x", theirs.resolve("a").readText())
     }
+
+    @Test
+    fun `nothing is left behind in a collection that cannot be listed`() = runBlocking {
+        collection.toFile().setReadable(false)
+        assertFailsWith<IllegalStateException> {
+            store.put(path("c/a"), Upload { error("connection lost") }) {}
+        }
+        store.put(path("c/b"), Upload {}) {}
+        collection.toFile().setReadable(true)
+        assertEquals(listOf("b"), collection.listDirectoryEntries().map { it.name })
+    }
+
+    @Test
+    fun `a symlink with a hidden name is not kdav's`() = runBlocking {
+        val link = Files.createSymbolicLink(collection.resolve(".kdav-upload-1"), directory)
+        now += Duration.ofDays(2)
+        store.removeExpired()
+        assertTrue(Files.isSymbolicLink(link))
+        link.toFile().delete()
+        Unit
+    }
 }

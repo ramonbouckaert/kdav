@@ -4,11 +4,13 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.storeTest
+import io.bouckaert.kdav.withTestDirectory
 import java.io.IOException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,5 +53,11 @@ class ZfsStoreTest {
             }
         }
         assertEquals("one", directory.resolve("a").readText())
+    }
+
+    @Test
+    fun `only a directory can be served`() = withTestDirectory { directory ->
+        val file = directory.resolve("a").apply { writeText("x") }
+        assertFailsWith<IllegalArgumentException> { ZfsStore(file) }
     }
 }

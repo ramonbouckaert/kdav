@@ -4,6 +4,7 @@ import io.bouckaert.kdav.dav
 import io.bouckaert.kdav.lockRequest
 import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.storeTest
 import io.bouckaert.kdav.testStore
@@ -16,8 +17,10 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -120,5 +123,20 @@ class FileLockStoreTest {
         assertEquals(before.etag, after.etag)
         assertEquals(before.modified, after.modified)
         assertNull(attribute("kdav.locks"))
+    }
+
+    @Test
+    fun `a new lock does not replace what has just appeared`() = storeTest {
+        val target = directory.resolve("a")
+        val changes = listOf<Pair<Reason, () -> Unit>>(
+            Reason.AlreadyExists to { target.writeText("x") },
+            Reason.NameNotAllowed to { Files.createSymbolicLink(target, directory) },
+        )
+        for ((reason, change) in changes) {
+            // The check runs after the store has found nothing there.
+            val failure = assertFailsWith<StoreException> { store.lock(file, lockRequest()) { change() } }
+            assertEquals(reason, failure.reason)
+            target.deleteExisting()
+        }
     }
 }

@@ -154,4 +154,11 @@ class ExecutableTest {
         val names = propfind("/yes", body = "<propfind xmlns='DAV:'><propname/></propfind>").properties("/yes")
         assertTrue(EXECUTABLE_FILE in names)
     }
+
+    @Test
+    fun `the property cannot be removed`() = webDavTest {
+        send("PUT", "/a", "x")
+        assertEquals(409, statusOfChange("/a", set("").replace("set>", "remove>")))
+        assertEquals("F", executable("/a"))
+    }
 }

@@ -2,6 +2,7 @@ package io.bouckaert.kdav.protocol.content
 
 import io.bouckaert.kdav.Privilege.Read
 import io.bouckaert.kdav.User
+import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
@@ -14,6 +15,7 @@ import java.nio.ByteBuffer
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertNull
 
 /** When the answer to a change has the new content, which `Prefer: return=representation` asks for, and when not. */
@@ -86,6 +88,29 @@ class ContentResponsesTest {
                 assertEquals("", response.bodyAsText())
                 assertNull(response.headers["Preference-Applied"])
             }
+        }
+    }
+
+    @Test
+    fun `several Range headers are not one`() = webDavTest {
+        send("PUT", "/a", "hello")
+        assertEquals(206, status("GET", "/a", "Range" to "bytes=0-1"))
+        val response = send("GET", "/a") { for (range in listOf("0-1", "3-4")) headers.append("Range", "bytes=$range") }
+        assertEquals(200 to "hello", response.status.value to response.bodyAsText())
+    }
+
+    @Test
+    fun `a file that becomes shorter while a part of it is sent`() {
+        val wrap = { store: ResourceStore ->
+            object : ResourceStore by store {
+                override suspend fun open(path: ResourcePath): Content =
+                    store.open(path).let { Content(it.resource, "he".byteInputStream()) }
+            }
+        }
+        webDavTest(wrap = wrap) {
+            send("PUT", "/a", "hello")
+            // There is no way to send the rest, so it must not look as if this was all.
+            assertFails { send("GET", "/a") { headers["Range"] = "bytes=0-3" }.bodyAsText() }
         }
     }
 }

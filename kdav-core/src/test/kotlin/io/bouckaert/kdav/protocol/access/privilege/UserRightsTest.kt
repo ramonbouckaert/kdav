@@ -12,6 +12,7 @@ import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.lockInfo
 import io.bouckaert.kdav.place
 import io.bouckaert.kdav.webDavTest
+import kotlin.io.path.createDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -77,6 +78,15 @@ class UserRightsTest {
                 assertEquals(setup.keys + "/ref" + "/", paths)
                 assertEquals(listOf("old", "old"), listOf(text("/a"), text("/b")))
             }
+        }
+    }
+
+    @Test
+    fun `nothing can be said about a root that cannot be opened`() {
+        webDavTest(root = { it.resolve("private/root").apply { parent.createDirectory(); createDirectory() } }) {
+            assertEquals(207, status("PROPFIND", "/", "Depth" to "0"))
+            directory.resolve("private").toFile().setExecutable(false)
+            for (path in listOf("/", "/a", "/a/b")) assertEquals(403, status("GET", path), path)
         }
     }
 }

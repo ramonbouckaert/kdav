@@ -48,4 +48,10 @@ class DavXmlTest {
     fun `XML 1_1 is refused`() {
         assertFailsWith<SAXException> { parseDocument("<?xml version='1.1'?><a>&#1;</a>".toByteArray()) }
     }
+
+    @Test
+    fun `characters that XML cannot have are left out`() {
+        val text = buildString { XmlWriter(this).text("a\u0000\u0001\u000B\u001Fb\uFFFE\uFFFFc\uFFFD") }
+        assertEquals("abc\uFFFD", text)
+    }
 }

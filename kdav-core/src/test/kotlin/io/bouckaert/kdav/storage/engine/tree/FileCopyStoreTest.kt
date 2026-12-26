@@ -1,17 +1,31 @@
 package io.bouckaert.kdav.storage.engine.tree
 
+import io.bouckaert.kdav.StoreTestScope
+import io.bouckaert.kdav.changedStore
+import io.bouckaert.kdav.storage.Quota
 import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.Upload
+import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.linux.describe
 import io.bouckaert.kdav.storeTest
+import io.bouckaert.kdav.testFileSystem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.UserDefinedFileAttributeView
+import kotlin.io.path.createDirectory
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.moveTo
 import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -109,5 +123,116 @@ class FileCopyStoreTest {
             store.copy(file, path("b"), true) { _, _ -> check(++checks < 2) } // passes, then fails after copying
         }
         assertEquals(listOf("a"), directory.listDirectoryEntries().map { it.name })
+    }
+
+    @Test
+    fun `a collection can be changed where nothing can be added`() = storeTest {
+        directory.resolve("s").createDirectory().resolve("new").writeText("new")
+        val target = directory.resolve("p").createDirectory().resolve("c").createDirectory()
+        target.resolve("old").writeText("old")
+        Files.createSymbolicLink(target.resolve("link"), directory)
+        target.parent.toFile().setWritable(false)
+        val result = store.copy(path("s"), path("p/c"), true) { _, _ -> }
+        assertEquals(false to emptyList(), result.created to result.failures)
+        assertEquals(listOf("new"), target.listDirectoryEntries().map { it.name })
+    }
+
+    @Test
+    fun `a file that is gone cannot be created where nothing can be added`() = storeTest {
+        put("new")
+        val collection = directory.resolve("p").createDirectory()
+        val target = collection.resolve("b")
+        for (isReplaced in listOf(false, true)) {
+            target.writeText("old")
+            collection.toFile().setWritable(false)
+            val failure = assertFailsWith<StoreException> {
+                store.copy(file, path("p/b"), true) { _, _ ->
+                    collection.toFile().setWritable(true)
+                    if (isReplaced) target.moveTo(collection.resolve("old")) else target.deleteExisting()
+                    if (isReplaced) target.writeText("another")
+                    collection.toFile().setWritable(false)
+                }
+            }
+            assertEquals(Reason.NotPermitted, failure.reason)
+            collection.toFile().setWritable(true)
+        }
+        assertEquals("another", target.readText())
+    }
+
+    /** A store where the content of files cannot be copied because of this [failure]. */
+    private fun StoreTestScope.storeWith(failure: IOException) = testFileSystem().let { real ->
+        changedStore(directory, object : FileSystem by real {
+            override fun clone(source: FileChannel, sink: FileChannel): Long = throw failure
+        })
+    }
+
+    @Test
+    fun `a failure is reported for the side that has it`() = storeTest {
+        directory.resolve("c").createDirectory().resolve("a").writeText("x")
+        val reasons = mapOf(28 to (Reason.DiskFull to "d/a"), 5 to (Reason.Forbidden to "c/a"))
+        for ((error, expected) in reasons) {
+            val store = storeWith(FileSystemException("a", null, describe(error)))
+            val failure = store.copy(path("c"), path("d"), true) { _, _ -> }.failures.single()
+            assertEquals(expected.first to path(expected.second), failure.cause.reason to failure.path)
+        }
+    }
+
+    @Test
+    fun `a failure that is not about the file is not hidden`() = storeTest {
+        put("x")
+        assertFailsWith<IOException> { storeWith(IOException("broken")).copy(file, path("b"), true) { _, _ -> } }
+        val full = storeWith(IOException(describe(28)))
+        val failure = assertFailsWith<StoreException> { full.copy(file, path("b"), true) { _, _ -> } }
+        assertEquals(Reason.DiskFull, failure.reason)
+        assertEquals(listOf("a"), directory.listDirectoryEntries().map { it.name })
+    }
+
+    @Test
+    fun `a full disk is noticed before anything is overwritten`() = storeTest {
+        put("new")
+        val collection = directory.resolve("p").createDirectory()
+        val target = collection.resolve("b").apply { writeText("old") }
+        val real = testFileSystem()
+        val store = changedStore(directory, object : FileSystem by real {
+            override fun quota(path: Path) = Quota(available = 0, used = 0)
+        })
+        store.copy(file, path("p/b"), true) { _, _ -> } // there is room after all, as a trial shows
+        assertEquals("new", target.readText())
+        target.writeText("old")
+        collection.toFile().setWritable(false) // now there is nowhere to try
+        val failure = assertFailsWith<StoreException> { store.copy(file, path("p/b"), true) { _, _ -> } }
+        assertEquals(Reason.DiskFull, failure.reason)
+        assertEquals("old", target.readText())
+    }
+
+    @Test
+    fun `another file is not copied in place of the source`() = storeTest {
+        put("source")
+        val collection = directory.resolve("p").createDirectory()
+        val target = collection.resolve("b").apply { writeText("old") }
+        collection.toFile().setWritable(false)
+        val failure = assertFailsWith<StoreException> {
+            store.copy(file, path("p/b"), true) { _, _ ->
+                directory.resolve("a").moveTo(directory.resolve("moved"))
+                directory.resolve("a").writeText("another")
+            }
+        }
+        assertEquals(Reason.NotFound, failure.reason)
+        assertEquals("old", target.readText())
+    }
+
+    @Test
+    fun `nothing is put in place of a collection that could not be deleted`() = storeTest {
+        put("new")
+        val kept = directory.toRealPath().resolve("c").createDirectory().resolve("kept").apply { writeText("old") }
+        val real = testFileSystem()
+        val store = changedStore(directory, object : FileSystem by real {
+            // Nothing told kdav about this when it checked whether this is possible.
+            override fun deleteIfExists(path: Path) =
+                if (path == kept) throw AccessDeniedException("$path") else real.deleteIfExists(path)
+        })
+        val failure = store.copy(file, path("c"), true) { _, _ -> }.failures.single()
+        assertEquals(path("c/kept") to Reason.NotPermitted, failure.path to failure.cause.reason)
+        assertEquals("old", kept.readText())
     }
 }

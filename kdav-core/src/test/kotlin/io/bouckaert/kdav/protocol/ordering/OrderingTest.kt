@@ -34,4 +34,15 @@ class OrderingTest {
             assertEquals(403, status("PUT", "/a", "Position" to "first", body = "x"))
         }
     }
+
+    @Test
+    fun `a position is one of those that are known`() = webDavTest {
+        orderedCollection("/c", "a", "b")
+        val unknown = "<x xmlns='urn:x'/>"
+        assertEquals(400, orderpatch("/c", place("b", unknown)).status.value)
+        assertEquals(400, orderpatch("/c", place("b", "<first/><last/>")).status.value)
+        assertEquals(listOf("a", "b"), members("/c"))
+        assertEquals(200, orderpatch("/c", place("b", "$unknown<first/>")).status.value)
+        assertEquals(listOf("b", "a"), members("/c"))
+    }
 }

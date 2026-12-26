@@ -192,6 +192,16 @@ class LinuxUsersTest {
     }
 
     @Test
+    fun `the owner of a sticky directory can move and delete what others put there`() {
+        assertEquals(201, status("alice", "MKCOL", "/shared"))
+        server.chmod("1777", "shared")
+        for (path in listOf("/shared/a", "/shared/b")) assertEquals(201, status("bob", "PUT", path, body = "bob"))
+        assertEquals(201, status("alice", "MOVE", "/shared/a", "Destination" to "/shared/c"))
+        assertEquals(204, status("alice", "DELETE", "/shared/c"))
+        assertEquals(204, status("bob", "DELETE", "/shared/b"))
+    }
+
+    @Test
     fun `locks count even where a user cannot see them`() {
         assertEquals(201, status("alice", "MKCOL", "/drop"))
         server.chmod("733", "drop") // others can add to it, but not read it

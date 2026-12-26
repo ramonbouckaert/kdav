@@ -1,17 +1,25 @@
 package io.bouckaert.kdav.storage.engine.tree
 
+import io.bouckaert.kdav.changedStore
+import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storeTest
+import io.bouckaert.kdav.testFileSystem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 class FileMoveStoreTest {
@@ -52,5 +60,26 @@ class FileMoveStoreTest {
         assertFalse(store.move(file, path("b")) { _, _ -> }.created)
         assertEquals(listOf("b"), directory.listDirectoryEntries().map { it.name })
         assertEquals("x", directory.resolve("b").readText())
+    }
+
+    @Test
+    fun `a collection with another dataset in it cannot be moved`() = storeTest {
+        val collection = directory.resolve("c").createDirectory()
+        val real = testFileSystem()
+        val store = changedStore(directory, object : FileSystem by real {
+            override fun mountsWithin(directory: Path) = listOf(directory.resolve("mounted"))
+        })
+        val failure = assertFailsWith<StoreException> { store.move(path("c"), path("d")) { _, _ -> } }
+        assertEquals(Reason.Forbidden, failure.reason)
+        assertEquals(true, collection.toFile().exists())
+    }
+
+    @Test
+    fun `a collection that the user cannot change stays where it is`() = storeTest {
+        val collection = directory.resolve("c").createDirectory()
+        collection.toFile().setWritable(false)
+        val failure = assertFailsWith<StoreException> { store.move(path("c"), path("d")) { _, _ -> } }
+        assertEquals(Reason.NotPermitted, failure.reason)
+        assertEquals(true, collection.toFile().exists())
     }
 }

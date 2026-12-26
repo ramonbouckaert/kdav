@@ -1,6 +1,12 @@
 package io.bouckaert.kdav.storage.engine.file
 
 import io.bouckaert.kdav.createTestDirectory
+import io.bouckaert.kdav.storage.Redirect
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.Upload
+import io.bouckaert.kdav.storeTest
 import io.bouckaert.kdav.webDavTest
 import io.ktor.http.HttpStatusCode
 import java.nio.file.Files
@@ -8,6 +14,8 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 /** Files that are not served, whichever method a request has. */
 class ResourceFilesTest {
@@ -52,5 +60,26 @@ class ResourceFilesTest {
             assertEquals(setOf("unbind-source-exists"), conditions(changeBinding("UNBIND", "/", name)))
         }
         assertEquals("x", text("/a"))
+    }
+
+    @Test
+    fun `nothing can take the place of the root`() = storeTest {
+        val root = ResourcePath(emptyList())
+        val attempts = listOf<Pair<Reason, suspend () -> Unit>>(
+            Reason.AlreadyExists to { store.createCollection(root) },
+            Reason.IsCollection to { store.createRedirect(root, Redirect("http://example.com/", false)) },
+            Reason.IsCollection to { store.put(root, Upload {}) {} },
+            Reason.Forbidden to { store.unbind(root) },
+        )
+        for ((reason, attempt) in attempts) {
+            assertEquals(reason, assertFailsWith<StoreException> { attempt() }.reason)
+        }
+    }
+
+    @Test
+    fun `a root that is gone has nothing in it`() = storeTest {
+        put("x")
+        directory.toFile().deleteRecursively()
+        for (path in listOf(ResourcePath(emptyList()), file)) assertNull(store.find(path))
     }
 }

@@ -7,6 +7,8 @@ import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storeTest
 import java.nio.ByteBuffer
 import java.nio.file.Files
+import kotlin.io.path.createDirectory
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -89,5 +91,39 @@ class RecordedLocksTest {
             assertEquals(listOf(token), tokens())
             store.unlock(path("c"), token)
         }
+    }
+
+    @Test
+    fun `everything in a collection that joins a locked one is locked at every path`() = storeTest {
+        for (name in listOf("locked", "c")) directory.resolve(name).createDirectory()
+        for (name in listOf("c/a", "c/b")) directory.resolve(name).writeText("x")
+        Files.createLink(directory.resolve("other"), directory.resolve("c/a"))
+        val token = lock(path("locked")).token
+        store.move(path("c"), path("locked/c"), setOf(token)) { _, _ -> }
+        for (name in listOf("locked/c/a", "locked/c/b", "other")) assertEquals(listOf(token), tokens(path(name)), name)
+    }
+
+    @Test
+    fun `a lock stays at its path when something of another kind is copied or moved there`() = storeTest {
+        for (name in listOf("c", "d")) directory.resolve(name).createDirectory().resolve("b").writeText("x")
+        put("x")
+        Files.createLink(directory.resolve("other"), directory.resolve("d/b"))
+        val token = lock().token
+        assertEquals(emptyList(), store.copy(path("c"), file, true, setOf(token)) { _, _ -> }.failures)
+        assertEquals(listOf(token), tokens())
+        assertEquals(emptyList(), store.move(path("d"), file, setOf(token)) { _, _ -> }.failures)
+        assertEquals(listOf(token), tokens())
+        assertEquals(emptyList(), tokens(path("c")))
+    }
+
+    @Test
+    fun `a lock does not come back with a path that another program deleted`() = storeTest {
+        put("x")
+        val other = Files.createLink(directory.resolve("b"), directory.resolve("a"))
+        val token = lock(path("b")).token
+        assertEquals(listOf(token), tokens())
+        other.deleteExisting()
+        store.bind(file, path("b")) { _, _ -> }
+        for (path in listOf(file, path("b"))) assertEquals(emptyList(), tokens(path))
     }
 }

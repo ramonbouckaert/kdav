@@ -1,9 +1,14 @@
 package io.bouckaert.kdav.protocol.access.acl
 
+import io.bouckaert.kdav.acl
+import io.bouckaert.kdav.aclError
+import io.bouckaert.kdav.aclTest
+import io.bouckaert.kdav.grant
 import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.storage.Access
 import io.bouckaert.kdav.storage.Grantee
 import io.bouckaert.kdav.storage.Permissions
+import java.nio.file.Files
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,5 +105,25 @@ class AccessControlTest {
         val shared = entries + (Grantee.Group(11) to all) + (Grantee.User(2) to read)
         val denied = Permissions(owner, owningGroup, shared).aces().filterNot { it.isGrant }
         assertEquals(listOf(Ace(Grantee.User(2), false, setOf(Access.Write))), denied)
+    }
+
+    @Test
+    fun `an ACL that nobody is in has no ACEs`() {
+        assertEquals(emptyList(), Permissions(1, 10, emptyMap()).aces())
+    }
+
+    @Test
+    fun `an ACE can only be for a principal that can be stored`() = aclTest {
+        send("PUT", "/a", "x")
+        val group = "/.kdav-principals/groups"
+        for (principal in listOf("displayname", "$group/4000000", "authenticated")) {
+            assertEquals("allowed-principal", aclError("/a", grant(principal, "read")), principal)
+        }
+        assertEquals("recognized-principal", aclError("/a", grant("$group/none", "read")))
+        val nobody = "<ace><principal><property/></principal><grant><privilege><read/></privilege></grant></ace>"
+        assertEquals(400, acl("/a", nobody).status.value)
+        // The group of the file can be named, even if the user is not in it.
+        val own = checkNotNull(Files.getAttribute(directory.resolve("a"), "unix:gid"))
+        assertEquals(200, acl("/a", grant("$group/$own", "read")).status.value)
     }
 }

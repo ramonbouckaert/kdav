@@ -55,10 +55,7 @@ internal class LinuxServer(vararg users: String) : AutoCloseable {
     /** Prepares a program that root runs with only the powers that README.md recommends for the server. */
     private fun java(main: String, argument: Path) = asRoot(
         "setpriv", "--bounding-set=-all,+setuid,+setgid,+dac_read_search", "--inh-caps=-all", "--no-new-privs", "--",
-        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-        "--enable-native-access=ALL-UNNAMED",
-        "-cp", System.getProperty("java.class.path"),
-        main, argument.toString(),
+        *javaCommand(main, argument.toString()).toTypedArray(),
     ).redirectErrorStream(true)
 
     /** Runs a command in the [directory] with all of root's powers. */

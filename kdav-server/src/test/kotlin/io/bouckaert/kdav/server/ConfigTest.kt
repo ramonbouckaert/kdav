@@ -96,4 +96,42 @@ class ConfigTest {
         val e = assertFailsWith<ConfigException> { read(content, "rw-r--r--") }
         assertContains(e.message!!, "chmod")
     }
+
+    @Test
+    fun `everything can be set`() {
+        val user = """{
+            "name": "alice", "linuxUser": "$self", "authentication": ["digest"], "deny": [],
+            "password": { "SHA-256": "${hash.sha256}", "MD5": "${hash.md5}" }
+        }"""
+        val config = read(
+            """{ "root": "ROOT", "host": "0.0.0.0", "port": 80, "behindHttpsProxy": false, "users": [$user] }""",
+        )
+        assertEquals("0.0.0.0" to 80, config.host to config.port)
+        assertFalse(config.behindHttpsProxy)
+        assertEquals(hash.md5, config.accounts().single().password.md5)
+    }
+
+    @Test
+    fun `everything that is needed is asked for`() {
+        for (missing in listOf("name", "linuxUser", "password")) {
+            val all = mapOf(
+                "name" to "\"name\": \"alice\"",
+                "linuxUser" to "\"linuxUser\": \"$self\"",
+                "password" to password,
+            )
+            val user = (all - missing).values.joinToString()
+            val e = assertFailsWith<ConfigException>(missing) { read(users("{ $user }")) }
+            assertContains(e.message!!, "'$missing'")
+        }
+        val e = assertFailsWith<ConfigException> {
+            read(users("""{ "name": "alice", "linuxUser": "$self", "password": { "MD5": "${hash.md5}" } }"""))
+        }
+        assertContains(e.message!!, "SHA-256")
+    }
+
+    @Test
+    fun `a file that cannot be read`() {
+        val e = assertFailsWith<ConfigException> { Config.read(directory.resolve("missing.json")) }
+        assertContains(e.message!!, "README.md")
+    }
 }
