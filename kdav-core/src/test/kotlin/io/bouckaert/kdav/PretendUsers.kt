@@ -4,9 +4,10 @@ import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.SystemGroup
 import io.bouckaert.kdav.storage.SystemUser
 
+// Linux distributions give these numbers to nobody. If whoever runs the tests had one, everything would belong to them.
 private val staff = SystemGroup(500, "staff")
-private val aliceOnLinux = SystemUser(1001, "alice", 1001, listOf(SystemGroup(1001, "alice"), staff))
-private val bobOnLinux = SystemUser(1002, "bob", 500, listOf(staff))
+private val aliceOnLinux = SystemUser(61001, "alice", 61001, listOf(SystemGroup(61001, "alice"), staff))
+private val bobOnLinux = SystemUser(61002, "bob", 500, listOf(staff))
 
 /** `alice-phone` has the same Linux user as `alice`. */
 private val users = mapOf("alice" to aliceOnLinux, "alice-phone" to aliceOnLinux, "bob" to bobOnLinux)

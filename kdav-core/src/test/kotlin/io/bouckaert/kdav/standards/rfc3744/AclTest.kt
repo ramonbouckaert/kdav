@@ -213,7 +213,7 @@ class AclTest {
     fun `8_1_1 no-ace-conflict if some users would get more access than the ACEs give`() = aclTest {
         send("PUT", "/a", "x")
         // Members of staff can have an ACE of their own, or be in another group, and POSIX has no order.
-        for (principal in listOf(BOB, "owner", "group", "/.kdav-principals/groups/1001")) {
+        for (principal in listOf(BOB, "owner", "group", "/.kdav-principals/groups/61001")) {
             assertEquals("no-ace-conflict", aclError("/a", deny(STAFF, "read"), grant(principal, "read")), principal)
         }
         assertEquals("no-ace-conflict", aclError("/a", deny("group", "write"), grant(BOB, "read write")))
@@ -452,7 +452,7 @@ class AclTest {
         )) {
             assertEquals("recognized-principal", aclError("/a", grant(url, "read")), url)
         }
-        for (url in listOf("http://localhost$BOB", " $BOB ", "/.kdav-principals/users/100%32")) {
+        for (url in listOf("http://localhost$BOB", " $BOB ", "${BOB.dropLast(1)}%32")) {
             setAcl("/a", grant("owner", "read write"), grant(url, "read"))
             assertContains(aces("/a"), "$BOB grant read", url)
         }

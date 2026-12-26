@@ -14,7 +14,7 @@ class PrincipalMatchReportTest {
         val properties = mapOf(
             "/match" to href(ALICE), "/also" to "<x:x><href>::</href><href> $ALICE </href></x:x>",
             "/hidden" to href(ALICE), "/other" to href(BOB), "/root" to href("/"), "/invalid" to href("::"),
-            "/number" to href("/c/1001"), "/elsewhere" to href("http://example.com$ALICE"),
+            "/number" to href("/c/61001"), "/elsewhere" to href("http://example.com$ALICE"),
             "/text" to "<x:x>$ALICE</x:x>",
         )
         for ((path, property) in properties) {

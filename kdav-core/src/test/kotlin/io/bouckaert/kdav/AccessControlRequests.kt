@@ -6,8 +6,8 @@ import org.w3c.dom.Element
 import javax.xml.namespace.QName
 import kotlin.test.assertEquals
 
-const val ALICE = "/.kdav-principals/users/1001"
-const val BOB = "/.kdav-principals/users/1002"
+const val ALICE = "/.kdav-principals/users/61001"
+const val BOB = "/.kdav-principals/users/61002"
 const val STAFF = "/.kdav-principals/groups/500"
 
 /** Runs [test] as the pretend user alice. In Linux, everything belongs to whoever runs the tests. */

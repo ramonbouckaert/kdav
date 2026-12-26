@@ -175,7 +175,7 @@ class ReportTest {
         assertEquals(ALICE, href(user))
         assertEquals("alice", properties(user).getValue("displayname").textContent)
         val groups = properties(user).getValue("group-membership").childElements
-        assertEquals(listOf("/.kdav-principals/groups/1001", STAFF), groups.map { href(it) })
+        assertEquals(listOf("/.kdav-principals/groups/61001", STAFF), groups.map { href(it) })
         assertEquals(listOf("alice", "staff"), groups.map { properties(it).getValue("displayname").textContent })
         for (group in groups) assertEquals(setOf("nope"), properties(group, 404).keys)
     }

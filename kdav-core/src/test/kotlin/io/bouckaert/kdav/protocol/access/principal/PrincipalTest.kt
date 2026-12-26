@@ -22,8 +22,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PrincipalTest {
-    private val alice = "/.kdav-principals/users/1001"
-    private val bob = "/.kdav-principals/users/1002"
+    private val alice = "/.kdav-principals/users/61001"
+    private val bob = "/.kdav-principals/users/61002"
 
     private suspend fun WebDavTestScope.status(user: String?, method: String, path: String): Int =
         send(method, path) { if (user != null) headers["X-User"] = user }.status.value
@@ -39,10 +39,10 @@ class PrincipalTest {
         }
         val root = "/.kdav-principals"
         for (user in listOf("alice", "bob")) {
-            val users = mapOf("$root/users/1001" to "alice", "$root/users/1002" to "bob")
+            val users = mapOf("$root/users/61001" to "alice", "$root/users/61002" to "bob")
             assertEquals(users, names(user, "$root/users/"))
             assertEquals(
-                mapOf("$root/groups/1001" to "alice", "$root/groups/500" to "staff"),
+                mapOf("$root/groups/61001" to "alice", "$root/groups/500" to "staff"),
                 names(user, "$root/groups/"),
             )
         }
@@ -52,7 +52,7 @@ class PrincipalTest {
     @Test
     fun `a user or group that is not known is no more than a number`() = pretendUsersTest {
         val names = "<prop><displayname/><group-membership/><group-member-set/></prop>"
-        val unknown = mapOf("alice" to listOf("users/77", "groups/77"), null to listOf("users/1001", "groups/500"))
+        val unknown = mapOf("alice" to listOf("users/77", "groups/77"), null to listOf("users/61001", "groups/500"))
         for ((user, paths) in unknown) for (path in paths.map { "/.kdav-principals/$it" }) {
             val result = propfindAs(user, path, names)
             assertEquals(path.substringAfterLast('/'), result.value(path, "displayname"))
@@ -95,7 +95,7 @@ class PrincipalTest {
         suspend fun id(user: String, path: String) =
             propfindAs(user, path, "<prop><resource-id/></prop>").value(path, "resource-id")!!
         val groups = "/.kdav-principals/groups"
-        val paths = listOf(alice, "$groups/1001", "$groups/500")
+        val paths = listOf(alice, "$groups/61001", "$groups/500")
         assertEquals(3, (paths.map { id("alice", it) } - resourceId("/")).toSet().size)
         assertEquals(id("alice", "$groups/500"), id("bob", "$groups/500"))
         assertFalse(davName("resource-id") in propfindAs("alice", alice, "<allprop/>").properties(alice))
@@ -103,7 +103,7 @@ class PrincipalTest {
 
     @Test
     fun `a real directory cannot pretend to hold principals`() = pretendUsersTest {
-        directory.resolve(".kdav-principals/users").createDirectories().resolve("1002").writeText("x")
+        directory.resolve(".kdav-principals/users").createDirectories().resolve("61002").writeText("x")
         assertEquals(listOf("/"), propfind("/").hrefs)
         assertEquals(listOf("/"), multiStatus(send("PROPFIND", "/") { headers["Depth"] = "infinity" }).hrefs)
         assertEquals("bob", propfindAs("alice", bob, "<prop><displayname/></prop>").value(bob, "displayname"))
@@ -146,7 +146,7 @@ class PrincipalTest {
     @Test
     fun `only a URL of a principal leads to one`() {
         for (segments in listOf(
-            emptyList(), listOf("1001"), listOf("c", "1001"), listOf(".kdav-principals", "others", "1001"),
+            emptyList(), listOf("61001"), listOf("c", "61001"), listOf(".kdav-principals", "others", "61001"),
             listOf(".kdav-principals", "users", "01001"), listOf(".kdav-principals", "users", "4294967295"),
             listOf(".kdav-principals", "users", "alice"),
         )) assertNull(Principals.at(ResourcePath(segments)), "$segments")

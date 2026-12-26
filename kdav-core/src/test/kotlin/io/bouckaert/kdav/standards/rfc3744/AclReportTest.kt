@@ -183,7 +183,7 @@ class AclReportTest {
         val everywhere = "<apply-to-principal-collection-set/>"
         for (path in listOf("/", "/a", users)) {
             val result = report(path, "principal-property-search", search("alice") + name + everywhere)
-            assertEquals(listOf(ALICE, "${groups}1001"), result.hrefs)
+            assertEquals(listOf(ALICE, "${groups}61001"), result.hrefs)
         }
     }
 
