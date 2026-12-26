@@ -33,6 +33,9 @@ jobs:
           sudo apt-get install --yes --no-install-recommends \
             "linux-main-modules-zfs-$(uname -r)" zfsutils-linux litmus uidmap
           sudo modprobe zfs
+          # The package loads the module at once. If udev did not know its rules by then, only root can use ZFS.
+          sudo udevadm control --reload
+          sudo udevadm trigger --settle --name-match=/dev/zfs
           zfs version
 
       # As README.md says, but in a file instead of on a disk.
