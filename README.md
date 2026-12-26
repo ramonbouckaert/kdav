@@ -154,4 +154,6 @@ you need a range of numbers in `/etc/subuid` and `/etc/subgid`:
 sudo apt install litmus uidmap
 ```
 
-No test runs the script of `kdav-web`. The build only checks its types.
+The tests of `kdav-web` use the page in Chromium and Firefox, with a real server on the same dataset. The first run
+downloads both browsers. If they need packages that are not installed, run `npx playwright install-deps` in `kdav-web`.
+A report is in `kdav-web/build/reports/playwright`.

@@ -2,6 +2,7 @@ import com.github.gradle.node.npm.task.NpmTask
 
 plugins {
     base
+    `jvm-toolchains`
     alias(libs.plugins.node)
 }
 
@@ -24,6 +25,26 @@ val buildPage = tasks.register<NpmTask>("buildPage") {
 
 tasks.assemble {
     dependsOn(buildPage)
+}
+
+val installedServer = project(":kdav-server").layout.buildDirectory.dir("install/kdav-server")
+val java = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(27) }
+
+val test = tasks.register<NpmTask>("test") {
+    description = "Tests the page in browsers, with a real server."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    dependsOn(tasks.npmInstall, ":kdav-server:installDist")
+    args = listOf("test")
+    environment.put("JAVA_HOME", java.map { it.metadata.installationPath.asFile.path })
+    inputs.files("package.json", "package-lock.json", "tsconfig.json", "playwright.config.ts")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("tests").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(installedServer).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(layout.buildDirectory.dir("reports/playwright"))
+}
+
+tasks.check {
+    dependsOn(test)
 }
 
 // kdav-core puts these files into its resources.

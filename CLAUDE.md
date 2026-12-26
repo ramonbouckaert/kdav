@@ -13,6 +13,7 @@ users, snapshots, and how to prepare the ZFS datasets and packages that the test
 ./gradlew :kdav-core:test --tests '*rfc4918.PutTest'                # one class
 ./gradlew :kdav-core:test --tests '*rfc4918.PutTest.9_7_1*'         # by the section that starts a test's name
 ./gradlew :kdav-server:test --tests '*LitmusTest'                   # the external litmus suite
+./gradlew :kdav-web:test                                            # the browser page, in Chromium and Firefox
 ./gradlew :koverLog :koverHtmlReport                                # test coverage, in build/reports/kover/html
 ./gradlew :kdav-server:run --args=/absolute/path/to/config.json     # run the server
 cd kdav-web && npm install && npm run dev                           # work on the browser page, with kdav running
@@ -117,8 +118,7 @@ GET on a collection returns a page. `Listing` fills `{path}`, `{rows}` and `{can
 `kdav-web`, and has to work without JavaScript. The script only adds changes, which it makes with ordinary WebDAV
 requests. While the page is visible, `?action=watch` sends it an event when something has changed (`WatchStore`, with
 inotify), and it loads the list again. The events say nothing about what has changed, so they need no snapshots and no
-other check of permissions. No test runs the script, so try changes in a browser. After a change to `index.html`,
-rebuild and restart kdav.
+other check of permissions. After a change to `index.html`, rebuild and restart kdav.
 
 ## Tests
 
@@ -134,4 +134,8 @@ rebuild and restart kdav.
 - Most tests use `webDavTest { }` (`WebDavTestScope.kt`), which serves an empty directory on the test dataset with Ktor's
   test host. Those of the store alone use `storeTest { }` (`StoreTestScope.kt`).
 - Test classes run in parallel on one dataset. Make stores with `testStore(directory)`, which sees only its own snapshots.
+- `kdav-web/tests` uses the page in browsers, with Playwright. To run only some, first run
+  `./gradlew :kdav-server:installDist`, because that has the page in it and nothing notices if it is old. Then run
+  `npx playwright test list.spec.ts --project chromium` in `kdav-web`. Each test has a `folder` of its own, and any
+  error that the script does not handle fails it.
 - `LinuxServer` in `kdav-server` starts the real server in a user namespace, to test acting as several Linux users.
