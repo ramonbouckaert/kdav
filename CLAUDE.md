@@ -100,6 +100,8 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
 - Changes go through `coordinator.change(entries) { }`. It holds `changes` for reading and the mutexes, striped by
   inode, of all entries. Take all of them in one call: nesting can deadlock. Changes to WebDAV locks go through
   `changeLocks`, which holds `changes` for writing.
+- Files are overwritten in place, while clients can still be reading them. Do that only with `FileUpdates`, which first
+  tells `OpenFiles`, so that nobody gets the start of one version and the rest of another.
 - The `check` and `update` callbacks run while those are held, so preconditions are evaluated right before the change.
 - On datasets with `normalization` or `casesensitivity=insensitive`, a file is found by several names. Compare paths
   only after `ResourceFiles` has given the stored spelling.

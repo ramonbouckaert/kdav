@@ -3,6 +3,7 @@ package io.bouckaert.kdav.storage.engine.content
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
+import io.bouckaert.kdav.storage.engine.operation.OpenFiles
 import io.bouckaert.kdav.storage.engine.operation.changeIfOwner
 import io.bouckaert.kdav.storage.engine.part.FileUpdates
 import io.bouckaert.kdav.storage.engine.part.HiddenPlaces
@@ -22,6 +23,7 @@ internal class InPlaceUpdates(
     private val fileSystem: FileSystem,
     private val metadata: MetadataStore,
     private val hidden: HiddenPlaces,
+    private val openFiles: OpenFiles,
 ) : FileUpdates {
     override fun update(copy: Entry, existing: Entry) {
         if (!existing.isDirectory) fileSystem.openToRead(copy.path).use { requireRoom(it, existing) }
@@ -42,6 +44,7 @@ internal class InPlaceUpdates(
     }
 
     override fun replaceContent(content: FileChannel, target: Entry) {
+        openFiles.overwriting(target)
         fileSystem.openToWrite(target.path).use { it.truncate(fileSystem.clone(content, it)) }
         ensureNewer(target.path, target.modified) // the kernel clock is coarse, so two quick writes can tie
     }

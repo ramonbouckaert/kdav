@@ -74,7 +74,7 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
     private val leftovers = Leftovers(shared.root, session, fileSystem, shared.places, disposal, shared.clock)
 
     private val ordering: MemberOrdering = RecordedOrdering(files, fileSystem, metadata, locks)
-    private val updates: FileUpdates = InPlaceUpdates(files, fileSystem, metadata, hidden)
+    private val updates: FileUpdates = InPlaceUpdates(files, fileSystem, metadata, hidden, shared.openFiles)
 
     private val snapshotSync = SnapshotSyncStore(session, files, fileSystem, metadata, shared.snapshots)
 
@@ -88,8 +88,9 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
         files, fileSystem, coordinator, describer, locks, lockTransfer, ordering, updates, removal,
     )
 
-    val reader: ResourceReader =
-        FileResourceReader(session, files, fileSystem, coordinator, describer, locks, ordering)
+    val reader: ResourceReader = FileResourceReader(
+        session, files, fileSystem, coordinator, shared.openFiles, describer, locks, ordering,
+    )
     val content: ContentStore = FileContentStore(
         session, files, fileSystem, coordinator, describer, metadata, locks, ordering, updates, hidden,
     )

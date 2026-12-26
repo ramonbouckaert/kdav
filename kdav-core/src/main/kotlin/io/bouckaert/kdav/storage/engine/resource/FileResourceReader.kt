@@ -9,6 +9,7 @@ import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
+import io.bouckaert.kdav.storage.engine.operation.OpenFiles
 import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
 import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
@@ -21,6 +22,7 @@ internal class FileResourceReader(
     private val files: ResourceFiles,
     private val contents: FileContents,
     private val coordinator: Coordinator,
+    private val openFiles: OpenFiles,
     private val describer: ResourceDescriber,
     private val locks: ResourceLocks,
     private val ordering: MemberOrdering,
@@ -38,7 +40,9 @@ internal class FileResourceReader(
         // Held so that an overwrite cannot fall between reading the metadata and opening the file.
         coordinator.hold(path) { current ->
             if (current.isDirectory) throw StoreException(Reason.IsCollection)
-            Content(describer.describe(current), Channels.newInputStream(contents.openToRead(current.path)))
+            val resource = describer.describe(current)
+            val stream = Channels.newInputStream(contents.openToRead(current.path))
+            Content(resource, openFiles.reading(current, stream))
         }
     }
 }
