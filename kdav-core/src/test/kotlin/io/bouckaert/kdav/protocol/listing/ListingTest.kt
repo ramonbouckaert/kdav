@@ -100,7 +100,10 @@ class ListingTest {
         val expected = listOf("../" to "Parent directory/", "e/" to "e/")
         assertEquals(expected, rows("/dav/files/c%20d/").map { it.href to it.name })
         assertEquals("../", rows("/dav/files/c%20d/e/").single().href)
-        assertContains(text("/dav/files/c%20d/"), "<title>/dav/files/c d/</title>")
+        val page = text("/dav/files/c%20d/")
+        assertContains(page, "<title>/dav/files/c d/</title>")
+        val heading = page.substringAfter("<h1>").substringBefore("</h1>")
+        assertEquals("/dav/files/c d/", heading.replace(Regex("<[^>]*>"), "").trim())
     }
 
     @Test
