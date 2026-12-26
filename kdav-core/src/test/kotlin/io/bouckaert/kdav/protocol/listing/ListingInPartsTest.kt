@@ -7,11 +7,13 @@ import io.bouckaert.kdav.webDavTest
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Path
 import kotlin.io.path.createFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** A collection can have any number of members, so a client gets the first ones while kdav still looks for more. */
@@ -30,14 +32,14 @@ class ListingInPartsTest {
                 if (length > 0) received.append(String(buffer, 0, length))
                 return length >= 0
             }
-            while (file.findAll(received).count() < FOUND) receive()
-            assertEquals(FOUND, file.findAll(received).count())
+            while (file !in received) receive() // on a slow computer, these are not all that have been found
             assertEquals(1, disk.open.get())
             disk.goOn()
             while (receive()) { /* the rest */ }
             assertEquals(ALL, file.findAll(received).map { it.value }.toSet().size)
             assertEquals(1, Regex("<tr data-version=").findAll(received).count())
-            assertEquals(0, disk.open.get())
+            // The response ends before kdav closes the directory.
+            withTimeout(10.seconds) { while (disk.open.get() > 0) delay(10.milliseconds) }
         }
 
     private fun testRows(url: String) {

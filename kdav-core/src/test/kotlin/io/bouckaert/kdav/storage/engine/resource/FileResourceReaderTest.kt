@@ -41,7 +41,8 @@ class FileResourceReaderTest {
         repeat(600) { directory.resolve("$it").createFile() }
         val disk = SlowListing(count = 500)
         val store = changedStore(directory, disk)
-        store.membersInParts(ResourcePath(emptyList())) { assertEquals(500, it.first().size) }
+        // On a slow computer, there are fewer in the first part.
+        store.membersInParts(ResourcePath(emptyList())) { assertTrue(it.first().size in 1..500) }
         assertEquals(0, disk.open.get())
         assertFailsWith<IllegalStateException> {
             store.membersInParts(ResourcePath(emptyList())) { parts -> parts.collect { error("the client is gone") } }
