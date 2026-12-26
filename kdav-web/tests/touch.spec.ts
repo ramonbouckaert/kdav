@@ -98,3 +98,17 @@ test('scrolling and short touches open no menu', async ({ view, page }) => {
     await page.waitForTimeout(700);
     await expect(view.menu).toHaveCount(0);
 });
+
+test('text boxes are large enough that Safari does not zoom in on them', async ({ view, folder, page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await folder.write('a.txt');
+    await view.open();
+    const isLargeEnough = (box: Element) => parseFloat(getComputedStyle(box).fontSize) >= 16;
+    expect(await view.search.evaluate(isLargeEnough)).toBe(true);
+    const header = (await page.locator('h1').boundingBox())!;
+    const search = (await view.search.boundingBox())!;
+    expect(search.y).toBeGreaterThan(header.y);
+    expect(search.y + search.height).toBeLessThan(header.y + header.height);
+    await view.choose('Rename', 'a.txt');
+    expect(await view.dialog.getByRole('textbox').evaluate(isLargeEnough)).toBe(true);
+});
