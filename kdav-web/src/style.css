@@ -180,12 +180,6 @@ dialog,
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     font-size: var(--font-small);
 }
-dialog,
-#status {
-    -webkit-user-select: text;
-    cursor: auto;
-    user-select: text;
-}
 #list tr[aria-selected="true"] {
     background: var(--selected);
     position: relative;
@@ -306,16 +300,20 @@ button:active {
     }
 }
 dialog {
+    -webkit-user-select: none; /* browsers have another default for these */
     max-width: 30em;
     overflow-wrap: anywhere;
+    user-select: none;
 }
 dialog p,
 #status p {
     margin: 0 0 8px;
 }
 dialog input[type="text"] {
+    -webkit-user-select: text;
     box-sizing: border-box;
     font: inherit;
+    user-select: text;
     width: 100%;
 }
 dialog menu {

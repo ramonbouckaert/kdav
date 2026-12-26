@@ -387,15 +387,32 @@ test.describe('dragging', () => {
         await expect(view.selected()).toHaveCount(0);
     });
 
-    test('still selects text in a failure', async ({ view, folder, page }) => {
+    test('selects no text in a failure or a question, but some in the field for a name', async ({
+        view, folder, page,
+    }) => {
         await folder.write('a');
         await view.open();
+        const selectIn = async (place: Locator) => {
+            const { x, y, height } = (await place.boundingBox())!;
+            await drag(view, { x: x + 1, y: y + height / 2 }, { x: x + 200, y: y + height / 2 });
+            await expect(page.locator('#box')).toHaveCount(0);
+            await page.mouse.up();
+            return page.evaluate(() => getSelection()!.toString());
+        };
         await view.addFolder('a');
-        const { x, y, height } = (await view.failures.boundingBox())!;
-        await drag(view, { x: x + 1, y: y + height / 2 }, { x: x + 200, y: y + height / 2 });
-        await expect(page.locator('#box')).toHaveCount(0);
-        await page.mouse.up();
-        expect(await page.evaluate(() => getSelection()!.toString())).toContain('There is something');
+        expect(await selectIn(view.failures)).toBe('');
+
+        await view.choose('Delete', 'a');
+        expect(await selectIn(view.dialog.locator('p'))).toBe('');
+        await view.answer('Cancel');
+
+        await view.choose('Rename', 'a');
+        const input = view.dialog.getByRole('textbox');
+        await input.fill('some name');
+        await selectIn(input);
+        const selected = await input.evaluate((it: HTMLInputElement) =>
+            it.value.slice(it.selectionStart!, it.selectionEnd!));
+        expect(selected).toBe('some name');
     });
 });
 

@@ -63,7 +63,7 @@ addEventListener('contextmenu', (event) => {
     const target = event.target as Element;
     const isFromMouse = event.button === 2;
     if (isFromMouse && event.shiftKey) return; // a way to the browser's own menu, which Firefox has anyway
-    if (target.closest('dialog, #status, #search')) return; // where people may want to paste or copy text
+    if (target.closest('dialog, #status, #search')) return; // not in the list, and people may want to paste text
     if (target.closest('#menu')) return event.preventDefault();
     // Some browsers make this a PointerEvent, which knows about fingers.
     const isFromKeyboard = !isFromMouse && (event as PointerEvent).pointerType !== 'touch';
