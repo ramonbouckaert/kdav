@@ -11,8 +11,14 @@ import { decodedNames, pathOf, send } from './webdav';
 /** In milliseconds. Nobody needs the results for what they have typed only a part of. */
 const DELAY = 200;
 
-/** How many results there can be. More would be slow to show, and nobody would read them. */
-const LIMIT = 1000;
+/** How many results there are at first. Most people type more instead of reading so many. */
+const FEW = 200;
+
+/** How many there can be if somebody wants more. Others would be slow to show, and nobody would read them. */
+const MANY = 1000;
+
+/** How long results are good enough to look for more words in them, in milliseconds. */
+const FRESH = 10_000;
 
 const DAV = 'DAV:';
 
@@ -24,6 +30,7 @@ const columns: Record<string, string> = { N: NAME, S: '<getcontentlength/>', M: 
 
 /** What the list has the results for. */
 let text = '';
+let limit = FEW;
 let timer: number | undefined;
 
 export const isSearching = () => text !== '';
@@ -41,17 +48,27 @@ const clear = element('button', {
 });
 const box = element('span', { id: 'search' }, input, clear);
 
+const more = element('button', {
+    type: 'button',
+    textContent: 'Show more',
+    onclick: () => {
+        limit = MANY;
+        void refresh();
+    },
+});
+
 /** Says what the list does not. */
 const note = element('p', { id: 'note', role: 'status', hidden: true });
 
-function say(message: string) {
-    note.textContent = message;
+function say(message: string, ...others: Node[]) {
+    note.replaceChildren(message, ...others);
     note.hidden = message === '';
 }
 
 /** Without the characters that XML cannot have, which no key types but which can be pasted. */
-const escape = (some: string) => some.replace(/[\u0000-\u001f\ufffe\uffff]/g, '')
-    .replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+const wordsIn = (some: string) => some.replace(/[\u0000-\u001f\ufffe\uffff]/g, '').split(/\s+/);
+
+const escape = (some: string) => some.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
 
 const condition = (word: string) => '<like caseless="yes">'
     + `<prop>${NAME}</prop><literal>%${escape(word.replace(/[\\%_]/g, '\\$&'))}%</literal></like>`;
@@ -65,13 +82,13 @@ function order(): string {
         + `<order caseless="yes"><prop>${NAME}</prop></order>`;
 }
 
-/** Asks for more than the [LIMIT], to find out whether there are more. One can be the folder itself. */
+/** Asks for more than the [limit], to find out whether there are more. One can be the folder itself. */
 const query = (words: string[]) => '<?xml version="1.0" encoding="UTF-8"?><searchrequest xmlns="DAV:"><basicsearch>'
     + '<select><prop><getcontentlength/><getlastmodified/></prop></select>'
     + `<from><scope><href>${escape(pathOf([]))}</href><depth>infinity</depth></scope></from>`
     + `<where><and>${words.map(condition).join('')}</and></where>`
     + `<orderby>${order()}</orderby>`
-    + `<limit><nresults>${LIMIT + 2}</nresults></limit></basicsearch></searchrequest>`;
+    + `<limit><nresults>${limit + 2}</nresults></limit></basicsearch></searchrequest>`;
 
 /** Like `944 B` or `53.7 KiB`, as the server writes it. */
 function sizeText(bytes: number): string {
@@ -111,29 +128,56 @@ function rowFor(response: Element): HTMLTableRowElement | null {
     );
 }
 
-/** The rows of the last results, by their HTML before anything has changed that. */
+/** The last results of the server, by their HTML before anything has changed that. */
 let known = new Map<string, HTMLTableRowElement>();
 
-/** Finds everything whose name has all of the words in [text]. Folders come first, as always. */
+/** What the last results were for, if they were all that there are. */
+let complete: { words: string[]; order: string; time: number } | null = null;
+
+/** Makes texts the same that differ only by case. The server does the same (`foldCase`). */
+const fold = (some: string) => [...some].map((it) => {
+    if (it === 'ı') return it;
+    if (it === 'ẞ') return 'ss';
+    return [...it.toUpperCase()].map((upper) => upper.toLowerCase()).join('');
+}).join('');
+
+const hasAll = (name: string, words: string[]) => words.every((it) => fold(name).includes(fold(it)));
+
+/** The results for these words, if they must all be among the last ones. */
+function narrowed(words: string[]): HTMLTableRowElement[] | null {
+    if (complete === null || complete.order !== order() || performance.now() - complete.time > FRESH) return null;
+    if (!complete.words.every((old) => words.some((it) => hasAll(it, [old])))) return null;
+    const rows = [...known.values()].filter((row) => hasAll(row.querySelector('a')!.title, words));
+    return rows.length <= FEW ? rows : null; // the last ones can be more
+}
+
+function sayCount(count: number) {
+    if (count === 0) say(`Nothing here has “${text}” in its name.`);
+    else if (count <= limit) say('');
+    else say(`There are more than these ${limit}. `, ...limit < MANY ? [more] : []);
+}
+
+/** Has the server find everything whose name has all of the words in [text]. Folders come first, as always. */
 const results: Rows = async (signal) => {
     const isSlow = setTimeout(() => say('Searching…'), 500);
+    complete = null;
+    const request = { words: wordsIn(text), order: order(), time: performance.now() };
     try {
         const response = await send('SEARCH', pathOf([]), { 'Content-Type': 'application/xml' }, {
-            body: query(text.split(/\s+/)), signal,
+            body: query(request.words), signal,
         });
         const found = new DOMParser().parseFromString(await response.text(), 'text/xml');
         const rows = [...found.getElementsByTagNameNS(DAV, 'response')].map(rowFor).filter((it) => it !== null);
-        if (!signal.aborted) {
-            if (rows.length === 0) say(`Nothing here has “${text}” in its name.`);
-            else say(rows.length > LIMIT ? `There are more than these ${LIMIT}.` : '');
-        }
+        if (signal.aborted) return [];
+        sayCount(rows.length);
+        if (rows.length <= limit) complete = request;
         const isFolder = (row: HTMLTableRowElement) => row.querySelector('a.folder') !== null;
-        known = new Map(rows.slice(0, LIMIT).map((row) => {
+        const shown = rows.slice(0, limit);
+        known = new Map([...shown.filter(isFolder), ...shown.filter((it) => !isFolder(it))].map((row) => {
             const html = row.outerHTML;
             return [html, known.get(html) ?? row];
         }));
-        const shown = [...known.values()];
-        return [...shown.filter(isFolder), ...shown.filter((it) => !isFolder(it))];
+        return [...known.values()];
     } finally {
         clearTimeout(isSlow);
     }
@@ -147,9 +191,15 @@ function update() {
     if (!isChanged) return;
     // So that it is still there after opening one of the results and coming back.
     history.replaceState({ search: text }, '');
-    if (isSearching()) return void showOther(results);
-    say('');
-    void showFolder();
+    limit = FEW;
+    if (!isSearching()) {
+        say('');
+        return void showFolder();
+    }
+    const rows = narrowed(wordsIn(text));
+    if (rows === null) return void showOther(results);
+    sayCount(rows.length);
+    void showOther(results, rows);
 }
 
 function clearSearch() {

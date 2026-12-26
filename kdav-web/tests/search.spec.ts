@@ -106,6 +106,9 @@ test.describe('searching', () => {
         await Promise.all(Array.from({ length: 1001 }, (_, it) => folder.write(`many/x${it}`)));
         await view.open();
         await view.search.fill('x');
+        await expect(view.note).toHaveText('There are more than these 200. Show more');
+        await expect(view.rows).toHaveCount(200);
+        await view.button('Show more').click();
         await expect(view.note).toHaveText('There are more than these 1000.');
         await expect(view.rows).toHaveCount(1000);
         await folder.delete('many/x0');
@@ -113,8 +116,63 @@ test.describe('searching', () => {
         await view.search.fill('many');
         await expect(view.names()).toHaveText(['many/']);
         await view.search.fill('x');
+        await expect(view.rows).toHaveCount(200); // few again
+        await view.button('Show more').click();
         await expect(view.rows).toHaveCount(1000);
         await expect(view.note).toBeHidden();
+    });
+
+    test('does not ask the server for a part of what it has', async ({ view, folder, page }) => {
+        const names = ['Report A', 'sub/report b', 'rest', 'Straße r', 'x'];
+        for (const [index, name] of names.entries()) {
+            await folder.write(name, 'x', new Date(Date.UTC(2026, 0, 9 - index)));
+        }
+        await view.open();
+        const requests = view.requests('SEARCH');
+        const found = {
+            r: ['Report A', 'report b', 'rest', 'Straße r'],
+            re: ['Report A', 'report b', 'rest'],
+            'REP': ['Report A', 'report b'],
+            'rep b': ['report b'],
+            'r strasse': ['Straße r'],
+            'r nothing': [],
+        };
+        for (const [text, names] of Object.entries(found)) {
+            await view.search.fill(text);
+            await expect(view.names()).toHaveText(names);
+            if (names.length === 0) await expect(view.note).toHaveText(`Nothing here has “${text}” in its name.`);
+            else await expect(view.note).toBeHidden();
+        }
+        expect(requests).toHaveLength(1);
+        await expect(view.status).toBeHidden();
+
+        await view.search.fill('x'); // which can be somewhere else
+        await expect(view.names()).toHaveText(['x']);
+        expect(requests).toHaveLength(2);
+        await view.search.fill('r');
+        await expect(view.names()).toHaveCount(4);
+        await view.search.fill('re');
+        await expect(view.names()).toHaveCount(3);
+        await view.remove('rest'); // which must not come back from what it had
+        await expect(view.names()).toHaveText(['Report A', 'report b']);
+        await view.search.fill('res');
+        await expect(view.note).toBeVisible();
+        await expect(view.rows).toHaveCount(0);
+        await page.clock.install();
+        await page.clock.fastForward(60_000);
+        const count = requests.length;
+        await view.search.fill('rest');
+        await expect.poll(() => requests.length).toBe(count + 1); // that was too long ago
+    });
+
+    test('asks the server if there was too much before', async ({ view, folder }) => {
+        await Promise.all(Array.from({ length: 201 }, (_, it) => folder.write(`many/x${it}`)));
+        await folder.write('old/x last', 'x', new Date('2020-01-01'));
+        await view.open();
+        await view.search.fill('x');
+        await expect(view.rows).toHaveCount(200);
+        await view.search.fill('x last');
+        await expect(view.names()).toHaveText(['x last']);
     });
 
     test('says that it takes long', async ({ view, folder }) => {
@@ -213,6 +271,35 @@ test.describe('the results', () => {
         await folder.write('a2');
         await folder.write('b');
         await expect(view.names()).toHaveText(['a1', 'a2']);
+    });
+
+    test('are not loaded all the time while others change the folder', async ({ view, folder, page }) => {
+        await folder.write('a1');
+        await folder.write('b');
+        await view.open('?C=N&O=A');
+        await view.search.fill('a');
+        await expect(view.names()).toHaveText(['a1']);
+        const requests = view.requests('SEARCH');
+        for (const name of ['a2', 'a3', 'a4']) {
+            await folder.write(name);
+            await page.waitForTimeout(1200); // so that each is a change of its own
+        }
+        expect(requests).toHaveLength(1);
+        await expect(view.names()).toHaveText(['a1', 'a2', 'a3', 'a4'], { timeout: 12_000 }); // but in the end
+        expect(requests).toHaveLength(2);
+    });
+
+    test('make way for the folder, which is followed at once', async ({ view, folder }) => {
+        await folder.write('a1');
+        await folder.write('c');
+        await view.open('?C=N&O=A');
+        await view.search.fill('a');
+        await expect(view.names()).toHaveText(['a1']);
+        await folder.write('a2');
+        await expect(view.names()).toHaveText(['a1', 'a2']);
+        await view.search.fill('');
+        await folder.write('b');
+        await expect(view.names()).toHaveText(['a1', 'a2', 'b', 'c']);
     });
 
     test('can be renamed, downloaded and deleted where they are', async ({ view, folder, page }) => {

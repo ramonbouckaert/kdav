@@ -120,13 +120,18 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
 ### The browser page
 
 GET on a collection returns a page. `Listing` fills `{path}`, `{rows}`, `{version}` and `{can}` in the built
-`index.html` of `kdav-web`, and has to work without JavaScript. The script only adds changes and a search, for which it makes ordinary
-WebDAV requests. It makes the rows of search results itself (`search.ts`), and they have to be like those of `Listing`.
+`index.html` of `kdav-web`, and has to work without JavaScript. The script only adds changes and a search, for which it
+makes ordinary WebDAV requests. It makes the rows of search results itself (`search.ts`), and they have to be like those
+of `Listing`. If somebody types more, it looks for that in the results that it has, so it has to compare names like the
+server (`foldCase`).
+
 While the page is visible, `?action=watch` sends it an event when something has changed (`WatchStore`, with inotify),
 and it asks for the list again. The events say nothing about what has changed, so they need no snapshots and no other
 check of permissions. `?action=rows` is only the rows, with an entity tag, so that a list is not sent if it is the same.
 The page itself must not have one (see `sendListing`). `ListingVersions` remembers which rows there were in the last
-lists, and then the answer has only what is different (226, RFC 3229), which `list.ts` puts together. After a change to `index.html`, rebuild and restart kdav.
+lists, and then the answer has only what is different (226, RFC 3229), which `list.ts` puts together.
+
+After a change to `index.html`, rebuild and restart kdav.
 
 ## Tests
 

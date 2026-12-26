@@ -1,13 +1,13 @@
 /* Keeps the list up to date while others change the folder. The server only says when to load it again. */
 
-import { refresh } from './list';
+import { refreshAfterChange } from './list';
 import { isInProgress } from './status';
 import { pathOf, urlOf } from './webdav';
 
 let changes: EventSource | null = null;
 
 function update() {
-    if (!isInProgress()) void refresh(); // uploads do this themselves at the end
+    if (!isInProgress()) refreshAfterChange(); // uploads do this themselves at the end
 }
 
 function connect() {

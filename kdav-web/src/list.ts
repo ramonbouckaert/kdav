@@ -13,6 +13,13 @@ let refreshing: Promise<void> | null = null;
 /** Whether something can have changed since that has asked the server. */
 let isOutdated = false;
 
+/** How long rows from elsewhere stay until another change loads them again, because that takes much more. In ms. */
+const PAUSE = 10_000;
+/** When they were last loaded because of a change. */
+let refreshed = -Infinity;
+/** What loads them again after the pause. */
+let timer: number | undefined;
+
 export const mayAdd = allowed.includes('add');
 export const mayRemove = allowed.includes('remove');
 
@@ -60,20 +67,39 @@ const members: Rows = async (signal) => {
 let source = members;
 let loading = new AbortController();
 
-/** Shows other rows in the list, until [showFolder]. */
-export function showOther(rows: Rows): Promise<void> {
+/** Shows other rows in the list, until [showFolder]. If they are [loaded] already, it does not load them now. */
+export function showOther(rows: Rows, loaded?: HTMLTableRowElement[]): Promise<void> {
     source = rows;
     loading.abort();
-    return refresh();
+    if (loaded !== undefined) {
+        show(loaded);
+        return Promise.resolve();
+    }
+    const isDone = refresh();
+    refreshed = -Infinity; // this was no change, so the next one shows at once
+    return isDone;
 }
 
 export const showFolder = () => showOther(members);
 
 /** Shows what is there now. Only one request at a time does this, so that no older answer comes last. */
 export function refresh(): Promise<void> {
+    clearTimeout(timer);
+    timer = undefined;
+    refreshed = performance.now();
     isOutdated = true;
     refreshing ??= loadUntilCurrent();
     return refreshing;
+}
+
+/** Shows what is there after somebody may have changed the folder, but does not load other rows all the time. */
+export function refreshAfterChange() {
+    const pause = source === members ? 0 : refreshed + PAUSE - performance.now();
+    if (pause <= 0) void refresh();
+    else timer ??= window.setTimeout(() => {
+        timer = undefined;
+        if (document.visibilityState === 'visible') refreshAfterChange(); // or it is loaded when somebody comes back
+    }, pause);
 }
 
 async function loadUntilCurrent() {
