@@ -12,6 +12,7 @@ import java.nio.file.FileSystemException
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -74,5 +75,18 @@ class ZfsFileSystemTest {
         val program = directory.resolve("a").apply { writeText("x") }.also { it.toFile().setExecutable(true) }
         assertTrue(assertNotNull(fileSystem.entry(program)).isExecutable)
         assertFalse(assertNotNull(fileSystem.entry(directory)).isExecutable)
+    }
+
+    @Test
+    fun `a file that has less in it than it said is copied up to its end`() = withTestDirectory { directory ->
+        // This is what it looks like if another program truncates a file: Linux says that these have a whole page.
+        val source = Path.of("/sys/devices/system/cpu/online")
+        val copy = directory.resolve("a")
+        val size = fileSystem.openToRead(source).use { from ->
+            assertTrue(from.size() > source.readText().length)
+            fileSystem.create(copy).use { fileSystem.clone(from, it) }
+        }
+        assertEquals(source.readText(), copy.readText())
+        assertEquals(copy.toFile().length(), size)
     }
 }

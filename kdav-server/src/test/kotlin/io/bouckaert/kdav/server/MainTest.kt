@@ -4,6 +4,10 @@ import io.bouckaert.kdav.PasswordHash
 import org.junit.jupiter.api.io.TempDir
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpRequest.BodyPublishers
+import java.net.http.HttpResponse.BodyHandlers
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -77,6 +81,9 @@ class MainTest {
         assertContains(output, "\"SHA-256\": \"${hash.sha256}\"")
         assertContains(output, "\"MD5\": \"${hash.md5}\"")
         assertRefuses("The password is empty", kdav("password", "alice"), "\n")
+        // Java can also have no console at all, instead of one that is not a terminal.
+        val command = kdav("password", "alice")
+        assertEquals(code to output, run(command.take(1) + "-Djdk.console=java.base" + command.drop(1), "secret\n"))
     }
 
     /** Runs the command for a password in a terminal, and types [answers] when it asks. */
@@ -133,9 +140,10 @@ class MainTest {
     }
 
     /** Starts the server, which picks a free port and logs it, and runs [test] with its URL. */
-    private fun serve(config: Path, test: (URI) -> Unit) {
+    private fun serve(config: Path, prepare: ProcessBuilder.() -> Unit = {}, test: (URI) -> Unit) {
         val log = directory.resolve("log")
-        val process = ProcessBuilder(kdav("$config")).redirectErrorStream(true).redirectOutput(log.toFile()).start()
+        val process = ProcessBuilder(kdav("$config")).redirectErrorStream(true).redirectOutput(log.toFile())
+            .apply(prepare).start()
         try {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
             val address = Regex("""http://127\.0\.0\.1:\d+\b(?=\s)""")
@@ -163,5 +171,42 @@ class MainTest {
             val connection = url.toURL().openConnection() as HttpURLConnection
             assertEquals(401, connection.responseCode)
         }
+    }
+
+    /** Sends a request with a [body], and returns the status and the answer. */
+    private fun send(method: String, url: URI, body: String): Pair<Int, String> {
+        val request = HttpRequest.newBuilder(url).method(method, BodyPublishers.ofString(body)).build()
+        return HttpClient.newHttpClient().use { client ->
+            client.send(request, BodyHandlers.ofString()).run { statusCode() to body() }
+        }
+    }
+
+    /** Puts a program in place of `zfs` that does this. */
+    private fun ProcessBuilder.replaceZfs(script: String) {
+        val programs = directory.resolve("bin").createDirectory()
+        programs.resolve("zfs").apply { writeText("#!/bin/sh\n$script\n") }.toFile().setExecutable(true)
+        environment()["PATH"] = "$programs:${System.getenv("PATH")}"
+    }
+
+    private fun canSync(url: URI): Boolean {
+        val body = "<propfind xmlns='DAV:'><prop><supported-report-set/></prop></propfind>"
+        val (status, answer) = send("PROPFIND", url.resolve("/"), body)
+        assertEquals(207, status)
+        return "sync-collection" in answer
+    }
+
+    @Test
+    fun `there is no sync if snapshots cannot be seen`() {
+        serve(config(served), prepare = { replaceZfs("exit 0") }) { url ->
+            repeat(2) { assertFalse(canSync(url)) }
+            val warnings = directory.resolve("log").readText().lines().filter { "No sync on" in it }
+            assertContains(warnings.single(), "does not show snapshots")
+        }
+    }
+
+    @Test
+    fun `a snapshot that is still busy after the trial does not prevent sync`() {
+        val script = "[ \"$1\" != destroy ] || { echo \"cannot destroy snapshot \$2: dataset is busy\"; exit 1; }"
+        serve(config(served), prepare = { replaceZfs(script) }) { url -> assertTrue(canSync(url)) }
     }
 }

@@ -566,4 +566,11 @@ class LinuxUsersTest {
         @JvmStatic
         fun stop() = server.close()
     }
+
+    @Test
+    fun `nothing is done as a user that is only half right`() {
+        val explanation = "Could not switch to Linux user 5000000"
+        assertEquals(listOf(explanation, explanation), server.tryUnknownUsers().trim().lines())
+        assertEquals(emptyList(), server.directory.listDirectoryEntries())
+    }
 }

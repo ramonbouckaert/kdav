@@ -11,6 +11,7 @@ import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.response.header
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.delay
+import java.io.IOException
 import java.time.Duration
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -60,6 +61,23 @@ class ServingTest {
             install(createApplicationPlugin("Dates") { onCall { it.response.header("Date", "set already") } })
             routing { webDav(testStore(directory)) }
             assertEquals(listOf("set already"), client.get("/").headers.getAll("Date"))
+        }
+    }
+
+    @Test
+    fun `requests are answered even if old files cannot be removed`() {
+        var attempts = 0
+        val wrap = { store: ResourceStore ->
+            object : ResourceStore by store {
+                override suspend fun removeExpired() {
+                    attempts++
+                    throw IOException("broken")
+                }
+            }
+        }
+        webDavTest(wrap = wrap) {
+            assertEquals(201, send("PUT", "/a", "x").status.value)
+            assertEquals(1, attempts) // the next is in an hour
         }
     }
 }

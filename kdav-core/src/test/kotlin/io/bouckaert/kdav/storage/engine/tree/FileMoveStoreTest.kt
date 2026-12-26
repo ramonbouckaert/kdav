@@ -82,4 +82,14 @@ class FileMoveStoreTest {
         assertEquals(Reason.NotPermitted, failure.reason)
         assertEquals(true, collection.toFile().exists())
     }
+
+    @Test
+    fun `nothing leaves a collection that the user cannot change`() = storeTest {
+        val collection = directory.resolve("c").createDirectory()
+        collection.resolve("a").writeText("x")
+        collection.toFile().setWritable(false)
+        val failure = assertFailsWith<StoreException> { store.move(path("c/a"), path("b")) { _, _ -> } }
+        assertEquals(Reason.NotPermitted, failure.reason)
+        assertEquals("x", collection.resolve("a").readText())
+    }
 }

@@ -21,7 +21,7 @@ kover {
     reports {
         verify {
             rule("Lines that the tests run") {
-                minBound(95)
+                minBound(98)
             }
             rule("Branches that the tests take") {
                 minBound(95, CoverageUnit.BRANCH)

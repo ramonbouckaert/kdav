@@ -69,9 +69,17 @@ internal class LinuxServer(vararg users: String) : AutoCloseable {
 
     /** Runs [HousekeepingAhead]. */
     fun keepHouseAhead() {
-        val process = java(HousekeepingAhead::class.java.name, directory).start()
+        run(HousekeepingAhead::class.java.name)
+    }
+
+    /** Runs [UnknownUsers], and returns what it prints. */
+    fun tryUnknownUsers(): String = run(UnknownUsers::class.java.name)
+
+    private fun run(main: String): String {
+        val process = java(main, directory).start()
         val output = process.inputReader().readText()
         check(process.waitFor() == 0) { output }
+        return output
     }
 
     /**

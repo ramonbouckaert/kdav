@@ -1,12 +1,17 @@
 package io.bouckaert.kdav.storage.engine.lock
 
 import io.bouckaert.kdav.StoreTestScope
+import io.bouckaert.kdav.changedStore
 import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.MemberException
 import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storeTest
+import io.bouckaert.kdav.testFileSystem
 import java.nio.ByteBuffer
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.io.path.createDirectory
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
@@ -125,5 +130,19 @@ class RecordedLocksTest {
         other.deleteExisting()
         store.bind(file, path("b")) { _, _ -> }
         for (path in listOf(file, path("b"))) assertEquals(emptyList(), tokens(path))
+    }
+
+    @Test
+    fun `a path that could not be removed is still locked`() = storeTest {
+        put("x")
+        Files.createLink(directory.resolve("b"), directory.resolve("a"))
+        val token = lock().token
+        val real = testFileSystem()
+        val broken = changedStore(directory, object : FileSystem by real {
+            override fun delete(path: Path) = throw AccessDeniedException("$path")
+        })
+        assertFailsWith<StoreException> { broken.unbind(file, setOf(token)) }
+        assertEquals(listOf(token), tokens())
+        assertEquals(listOf(token), tokens(path("b")))
     }
 }

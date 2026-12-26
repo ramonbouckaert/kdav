@@ -6,9 +6,11 @@ import io.bouckaert.kdav.compareTyped
 import io.bouckaert.kdav.filesWith
 import io.bouckaert.kdav.found
 import io.bouckaert.kdav.hrefs
+import io.bouckaert.kdav.parseXml
 import io.bouckaert.kdav.pretendUsersTest
 import io.bouckaert.kdav.protocol.property.value.scalar
 import io.bouckaert.kdav.protocol.search.condition.Pattern
+import io.bouckaert.kdav.qName
 import io.bouckaert.kdav.requestSearch
 import io.bouckaert.kdav.scope
 import io.bouckaert.kdav.search
@@ -19,6 +21,9 @@ import io.bouckaert.kdav.sorted
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
+import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.testStore
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsText
 import java.nio.file.Files
@@ -273,6 +278,37 @@ class SearchTest {
             for (path in listOf("/a", "/b", "/c")) send("PUT", path, "x")
             val body = searchBody(files, order = "<order><prop><getcontentlength/></prop></order>")
             assertEquals(listOf("/a", "/c"), search(body).hrefs)
+        }
+    }
+
+    @Test
+    fun `a value that is not of its own type is only text`() = webDavTest {
+        send("PUT", "/a", "x")
+        // PROPPATCH refuses this, but another program can store anything.
+        val property = parseXml(
+            ("<x xmlns='urn:x' xmlns:xs='http://www.w3.org/2001/XMLSchema' xsi:type='xs:integer' " +
+                "xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'>many</x>").toByteArray(),
+        )
+        testStore(directory).updateProperties(ResourcePath(listOf("a"))) { mapOf(property.qName to property) }
+        assertEquals(listOf("/a"), found(compare("gt", "5"))) // although 5 could be an integer
+        assertEquals(listOf("/a"), found(compare("eq", "many")))
+    }
+
+    @Test
+    fun `a scope that cannot be looked at is reported`() {
+        val wrap = { store: ResourceStore ->
+            object : ResourceStore by store {
+                override suspend fun members(path: ResourcePath) =
+                    if (path.isRoot) store.members(path) else throw StoreException(Reason.NotPermitted)
+            }
+        }
+        webDavTest(wrap = wrap) {
+            send("MKCOL", "/c")
+            val response = requestSearch(searchBody(scopes = scope("/", "1") + scope("/c", "1")))
+            assertEquals(409, response.status.value)
+            val body = response.bodyAsText()
+            val problems = Regex("HTTP/1.1 [^<]*").findAll(body).map { it.value }
+            assertEquals(listOf("HTTP/1.1 403 Forbidden"), problems.toList())
         }
     }
 }
