@@ -154,6 +154,32 @@ test('failures stay until somebody closes them or makes another change', async (
     await expect(view.status).toBeHidden();
 });
 
+test('failures cover no row for good', async ({ view, folder, page }) => {
+    for (let index = 0; index < 100; index++) await folder.write(`${index}`);
+    await view.open('?C=N&O=A');
+    const height = () => page.evaluate(() => document.documentElement.scrollHeight);
+    const before = await height();
+    await view.addFolder('0');
+    await expect(view.failures).toHaveCount(1);
+    const bottomOf = async (name: string) => {
+        const { y, height } = (await view.row(name).boundingBox())!;
+        return y + height;
+    };
+    const top = (await view.status.boundingBox())!.y;
+    await expect.poll(height).toBeGreaterThan(before);
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    expect(await bottomOf('99')).toBeLessThanOrEqual(top);
+
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.locator('h1').click({ position: { x: 2, y: 2 } }); // away from the box, whose keys are its own
+    await page.keyboard.press('ArrowUp'); // to the last one
+    await expect(view.selected()).toHaveText(['99']);
+    await expect.poll(() => bottomOf('99')).toBeLessThanOrEqual(top);
+
+    await view.button('Close').click();
+    await expect.poll(height).toBe(before);
+});
+
 test('names in questions and failures are not HTML', async ({ view, folder, page }) => {
     const name = '<img src=x onerror=document.title="hacked">';
     await folder.write(name);

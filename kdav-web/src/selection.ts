@@ -83,7 +83,7 @@ const outermost = (direction: Direction) => selectedLinks().at(direction === 'ab
 /** Gives an entry the keyboard focus, so that the Enter key opens it. */
 function focus(link: HTMLAnchorElement | undefined) {
     link?.focus({ preventScroll: true });
-    link?.scrollIntoView({ block: 'nearest' });
+    link?.closest('tr')!.scrollIntoView({ block: 'nearest' });
 }
 
 /** Selects only the next entry in this [direction]. If there is none, the last one before that stays. */

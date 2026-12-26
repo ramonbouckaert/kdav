@@ -68,6 +68,24 @@ test('a touch beside the menu only closes it', async ({ view, folder, page }) =>
     await expect(page).toHaveURL(/\/a\.txt$/);
 });
 
+test('a touch selects what it opens', async ({ view, folder, page }) => {
+    for (const name of ['a.txt', 'b.txt']) await folder.write(name);
+    await view.open('?C=N&O=A');
+    const opened: string[] = [];
+    await page.route(/\.txt$/, async (route) => {
+        opened.push(route.request().url().split('/').at(-1)!);
+        await route.fulfill({ status: 204 }); // with this, browsers stay on the page
+    });
+    for (const name of ['a.txt', 'b.txt']) {
+        await view.row(name).locator('a').tap();
+        await expect(view.selected()).toHaveText([name]);
+        await expect.poll(() => opened.at(-1)).toBe(name);
+    }
+    expect(opened).toHaveLength(2);
+    await page.touchscreen.tap(100, 400); // beside the list
+    await expect(view.selected()).toHaveCount(0);
+});
+
 test('scrolling and short touches open no menu', async ({ view, page }) => {
     await withoutEvent(page); // which has its own idea of what a long press is
     await view.open();

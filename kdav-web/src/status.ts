@@ -10,6 +10,13 @@ const button = element('button', { type: 'button', onclick: () => cancel === nul
 
 export const statusBox = element('section', { id: 'status', hidden: true }, message, progress, failures, button);
 
+/** Leaves as much room below the list as the box takes up, so that people can scroll every row out from behind it. */
+new ResizeObserver(() => {
+    const height = `${statusBox.offsetHeight}px`; // 0 while it is hidden
+    document.body.style.paddingBottom = height;
+    document.documentElement.style.scrollPaddingBottom = height; // for the arrow keys
+}).observe(statusBox);
+
 /** Stops what is in progress. If nothing is, this is null. */
 let cancel: (() => void) | null = null;
 

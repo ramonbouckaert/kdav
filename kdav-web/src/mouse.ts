@@ -112,7 +112,11 @@ export function followMouse() {
         const target = event.target as Element;
         if (event.detail === 0 || isEnter || isApart(target)) return; // the first is from a script
         if (wasDrawn) return event.preventDefault();
-        if (isFinger && target.closest('a')) return;
+        if (isFinger && target.closest('a')) {
+            const link = linkAt(target);
+            if (link) selectOnly(link); // so that people see what they have touched until it is open
+            return;
+        }
         if (target.closest('#list tbody')) event.preventDefault();
         const link = isFinger ? null : linkAt(target);
         if (link === null) {
