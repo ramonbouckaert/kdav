@@ -92,6 +92,19 @@ class ContentResponsesTest {
     }
 
     @Test
+    fun `a file cannot do anything as the user who looks at it`() = webDavTest {
+        for (type in listOf("text/html; charset=utf-8", "image/svg+xml", "text/xml", "text/plain", "application/pdf")) {
+            send("PUT", "/a", "<script/>") { headers["Content-Type"] = type }
+            val part = arrayOf("Range" to "bytes=0-1")
+            for ((method, headers) in listOf("GET" to arrayOf(), "HEAD" to arrayOf(), "GET" to part)) {
+                val response = send(method, "/a") { headers.forEach { (name, value) -> this.headers[name] = value } }
+                assertEquals("nosniff", response.headers["X-Content-Type-Options"], "$method $type")
+                assertEquals("sandbox allow-scripts", response.headers["Content-Security-Policy"], "$method $type")
+            }
+        }
+    }
+
+    @Test
     fun `several Range headers are not one`() = webDavTest {
         send("PUT", "/a", "hello")
         assertEquals(206, status("GET", "/a", "Range" to "bytes=0-1"))

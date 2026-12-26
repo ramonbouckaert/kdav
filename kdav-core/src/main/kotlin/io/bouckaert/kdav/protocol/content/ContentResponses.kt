@@ -99,11 +99,22 @@ private fun ApplicationCall.validators(resource: Resource, isResumed: Boolean = 
     if (!isResumed) response.header(HttpHeaders.LastModified, resource.lastModified)
 }
 
+/**
+ * Keeps a file from doing anything in a browser with the login of whoever looks at it. It has the same origin as the
+ * page for a folder, so a script in it could otherwise change whatever that user can. In a sandbox it still runs, but
+ * with an origin of its own. Never add `allow-same-origin`, which takes that away again.
+ */
+private fun ApplicationCall.restrictFile() {
+    response.header("X-Content-Type-Options", "nosniff") // or a text could be taken for a script
+    response.header("Content-Security-Policy", "sandbox allow-scripts")
+}
+
 /** Sends [content], or for a HEAD request only what describes it. */
 private suspend fun ApplicationCall.respondContent(status: HttpStatusCode, path: ResourcePath, content: Content) {
     val resource = content.resource
     resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
     val type = resource.contentTypeAt(path)
+    restrictFile()
     if (request.httpMethod == HttpMethod.Head) {
         respondHead(status, type, resource.length)
     } else {
@@ -136,6 +147,7 @@ private suspend fun ApplicationCall.respondPart(
     }
     response.header(HttpHeaders.ContentRange, "bytes ${range.first}-${range.last}/${resource.length}")
     if (!isResumed) resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
+    restrictFile()
     val type = if (isResumed) null else resource.contentTypeAt(path)
     respond(FileContent(content, range, type, HttpStatusCode.PartialContent))
 }

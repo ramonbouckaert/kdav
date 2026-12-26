@@ -24,6 +24,9 @@ In a browser, the URL of a folder shows a page with its files, newest first. A c
 files or folders onto the page to upload them. There are also buttons to upload files, to create a folder, and to rename
 and delete things, for users who may do that. Without JavaScript the page only shows the folder.
 
+Browsers also show the files themselves. Scripts in those run, but kdav tells browsers to treat them like those of
+another website. A script in a file that somebody else has uploaded could otherwise do everything that you can.
+
 The page follows what happens in the folder, even if another program on the same computer does it. It does not notice
 when the date of a folder in the list changes because of something in there, or when a file that has several paths is
 changed through one in another folder. For this, the page keeps a request open while its tab is visible. A proxy must
