@@ -125,7 +125,8 @@ WebDAV requests. It makes the rows of search results itself (`search.ts`), and t
 While the page is visible, `?action=watch` sends it an event when something has changed (`WatchStore`, with inotify),
 and it asks for the list again. The events say nothing about what has changed, so they need no snapshots and no other
 check of permissions. `?action=rows` is only the rows, with an entity tag, so that a list is not sent if it is the same.
-The page itself must not have one (see `sendListing`). After a change to `index.html`, rebuild and restart kdav.
+The page itself must not have one (see `sendListing`). `ListingVersions` remembers which rows there were in the last
+lists, and then the answer has only what is different (226, RFC 3229), which `list.ts` puts together. After a change to `index.html`, rebuild and restart kdav.
 
 ## Tests
 

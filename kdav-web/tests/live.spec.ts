@@ -151,6 +151,61 @@ test('only one request at a time loads the list, and the last answer is current'
     expect(refreshes()).toBe(2);
 });
 
+test('only the rows that have changed are sent, and the list is the same as a new one', async ({
+    view, folder, page,
+}) => {
+    const day = (it: number) => new Date(Date.UTC(2026, 0, it));
+    for (let it = 1; it <= 20; it++) await folder.write(`file ${it}`, 'x', day(it));
+    const answers: Promise<{ status: number; size: number }>[] = [];
+    page.on('response', (it) => {
+        if (!isRefresh(it.request()) || ![200, 226].includes(it.status())) return; // it can also be gone at the end
+        answers.push(it.text().then((text) => ({ status: it.status(), size: text.length })));
+    });
+    await view.open();
+    const all = await page.locator('#list tbody').innerHTML();
+    const rows = () => view.rows.evaluateAll((all) => all.map((it) => it.outerHTML));
+    await view.names().nth(9).focus();
+    const focused = await view.names().nth(9).textContent();
+    for (const row of await view.rows.all()) await row.evaluate((it) => Object.assign(it, { isOld: true }));
+
+    const changes = [
+        () => folder.write('new', 'x', day(10)), // in the middle
+        () => folder.write('file 1', 'longer', day(30)), // from the end to the start
+        () => folder.write('file 20', 'longer', day(1)), // and the other way
+        () => folder.delete('file 5'),
+        () => folder.create('folder'),
+    ];
+    for (const change of changes) {
+        const count = answers.length;
+        await change();
+        await expect.poll(() => answers.length).toBeGreaterThan(count);
+        await page.waitForTimeout(1200); // until everything about that has been said
+    }
+    for (const { status, size } of await Promise.all(answers)) {
+        expect(status).toBe(226);
+        expect(size).toBeLessThan(all.length / 4);
+    }
+    const isOld = await view.rows.evaluateAll((all) => all.map((it) => 'isOld' in it));
+    expect(isOld.filter((it) => it)).toHaveLength(17); // all but the two that were replaced and the one that is gone
+    await expect(view.names().filter({ hasText: new RegExp(`^${focused}$`) })).toBeFocused();
+    const shown = await rows();
+    await view.open();
+    expect(shown).toEqual(await rows());
+});
+
+test('the whole list comes if the server does not know the old one', async ({ view, folder, page }) => {
+    await folder.write('a');
+    await page.route((url) => url.search.includes('action=rows'), (route) => route.fallback({
+        headers: { ...route.request().headers(), 'if-none-match': '"0"' },
+    }));
+    const statuses: number[] = [];
+    page.on('response', (it) => isRefresh(it.request()) && statuses.push(it.status()));
+    await view.open('?C=N&O=A');
+    await folder.write('b');
+    await expect(view.names()).toHaveText(['a', 'b']);
+    expect(new Set(statuses)).toEqual(new Set([200]));
+});
+
 function isScript({ pathname }: URL) {
     return pathname.includes('/.kdav-listing/') && pathname.endsWith('.js');
 }

@@ -315,4 +315,49 @@ class ListingTest {
         assertEquals(403, status("GET", "/c/?action=rows"))
         assertEquals(403, status("GET", "/c/?action=rows", "If-None-Match" to version))
     }
+
+    @Test
+    fun `the script gets only the rows that have changed since a version that kdav remembers`() = webDavTest {
+        send("MKCOL", "/c")
+        for (name in listOf("a", "b", "c", "d", "e")) send("PUT", "/c/$name", name)
+        val page = "/c/?C=N&O=A"
+        val (old, version) = pageRows(page)
+        send("PUT", "/c/b", "longer")
+        send("DELETE", "/c/d")
+        val (new, newVersion) = pageRows(page)
+        val response = send("GET", "$page&action=rows") {
+            headers["If-None-Match"] = "\"other\", $version"
+            headers["A-IM"] = "vcdiff, kdav-rows"
+        }
+        assertEquals(226, response.status.value)
+        assertEquals("kdav-rows", response.headers["IM"])
+        assertEquals(version, response.headers["Delta-Base"])
+        assertEquals(newVersion, response.headers["ETag"])
+        val changes = response.bodyAsText().lines()
+        assertEquals("""<tr data-keep="0-1"></tr>""", changes[0]) // the parent, and a
+        assertContains(changes[1], "6 B")
+        assertEquals(listOf("""<tr data-keep="3-3"></tr>""", """<tr data-keep="5-5"></tr>""", ""), changes.drop(2))
+        val rows = old.lines()
+        assertEquals(new, listOf(rows[0], rows[1], changes[1], rows[3], rows[5], "").joinToString("\n"))
+    }
+
+    @Test
+    fun `the script gets all rows if it cannot use anything else`() = webDavTest {
+        send("PUT", "/a", "x")
+        val (_, version) = pageRows("/")
+        send("PUT", "/b", "x")
+        val (rows, _) = pageRows("/")
+        val requests = listOf(
+            mapOf("If-None-Match" to version), mapOf("A-IM" to "kdav-rows"),
+            mapOf("If-None-Match" to version, "A-IM" to "vcdiff"),
+            mapOf("If-None-Match" to version, "A-IM" to "kdav-rows;q=0"),
+            mapOf("If-None-Match" to "\"other\"", "A-IM" to "kdav-rows"),
+        )
+        for (request in requests) {
+            val response = send("GET", "/?action=rows") { request.forEach { (name, value) -> headers[name] = value } }
+            assertEquals(200, response.status.value, "$request")
+            assertNull(response.headers["IM"])
+            assertEquals(rows, response.bodyAsText())
+        }
+    }
 }

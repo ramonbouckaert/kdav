@@ -39,15 +39,21 @@ export type Rows = (signal: AbortSignal) => Promise<HTMLTableRowElement[]>;
 /** What was in the folder when the server was last asked, and the entity tag that it has given that. */
 let known = { rows: [...list.rows], etag: `"${table.dataset.version}"` };
 
-/** What is in the folder. The server sends that only if it has changed. */
+/** What is in the folder. The server sends only what has changed, or everything if it does not know any more. */
 const members: Rows = async (signal) => {
     const query = new URLSearchParams(location.search); // which has the order
     query.set('action', 'rows');
-    const response = await send('GET', `${location.pathname}?${query}`, { 'If-None-Match': known.etag }, { signal });
+    const headers = { 'If-None-Match': known.etag, 'A-IM': 'kdav-rows' };
+    const response = await send('GET', `${location.pathname}?${query}`, headers, { signal });
     if (response.status === 304) return known.rows;
     const page = new DOMParser().parseFromString(`<table>${await response.text()}</table>`, 'text/html');
-    known = { rows: [...page.querySelectorAll('tr')], etag: response.headers.get('ETag') ?? '' };
-    return known.rows;
+    const rows = [...page.querySelectorAll('tr')].flatMap((row) => {
+        if (row.dataset.keep === undefined) return [row];
+        const [first, last] = row.dataset.keep.split('-').map(Number);
+        return known.rows.slice(first, last + 1); // the rows that the server says are the same
+    });
+    known = { rows, etag: response.headers.get('ETag') ?? '' };
+    return rows;
 };
 
 /** What the list shows. */
