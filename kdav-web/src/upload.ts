@@ -82,8 +82,9 @@ async function uploadFile(names: string[], source: File | FileSystemEntry, isNew
     const path = pathOf(names);
     showProgress(`Uploading ${name}`);
     const file = source instanceof File ? source : await fileOf(source as FileSystemFileEntry);
-    // Fails if it cannot be read. To a request, that looks the same as a lost connection.
-    await file.slice(0, 1).arrayBuffer();
+    // Fails if it cannot be read. To a request, that looks the same as a lost connection. In Chrome, a file that is
+    // gone has the size 0, and so a part of it can be read.
+    await (file.size > 0 ? file.slice(0, 1) : file).arrayBuffer();
 
     // Asked first, because browsers send the whole file before they look at what the server says.
     const headers: Record<string, string> = { 'X-OC-Mtime': `${Math.floor(file.lastModified / 1000)}` };
