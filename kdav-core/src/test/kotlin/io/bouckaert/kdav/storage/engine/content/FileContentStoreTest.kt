@@ -139,16 +139,16 @@ class FileContentStoreTest {
             { target.deleteExisting() },
             { Files.delete(target); target.writeText("another") },
         )
-        for (change in changes) {
+        for (change in changes) for (isBefore in listOf(true, false)) {
             target.writeText("one")
             var isChanged = false
             val fileSystem = object : FileSystem by real {
                 // This is the last thing that is done before other changes are held off.
-                override fun quota(path: Path): Quota = real.quota(path).also {
-                    if (path == target && !isChanged) {
-                        isChanged = true
-                        change()
-                    }
+                override fun quota(path: Path): Quota {
+                    if (isChanged) return real.quota(path)
+                    isChanged = true
+                    if (isBefore) change()
+                    return real.quota(path).also { if (!isBefore) change() }
                 }
             }
             changedStore(directory, fileSystem).put(file, Upload { it.write(ByteBuffer.wrap("new".toByteArray())) }) {}

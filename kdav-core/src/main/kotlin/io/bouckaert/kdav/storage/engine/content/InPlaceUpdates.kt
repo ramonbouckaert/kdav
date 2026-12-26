@@ -32,9 +32,9 @@ internal class InPlaceUpdates(
 
     /** If space is short, this tries with a spare file. */
     override fun requireRoom(content: FileChannel, target: Entry) {
+        val directory = target.path.parent // the target itself may have just been deleted
         // Half, because the space that the content itself takes may not be counted yet.
-        if (fileSystem.quota(target.path).available / 2 > content.size()) return
-        val directory = target.path.parent
+        if (fileSystem.quota(directory).available / 2 > content.size()) return
         if (!fileSystem.permissions.canChange(directory)) throw StoreException(Reason.DiskFull) // nowhere to try
         hidden.within(directory).use { spare ->
             fileSystem.create(spare.path).use { fileSystem.clone(content, it) }
