@@ -75,7 +75,7 @@ To let people open a folder in their WebDAV client from a web page, link to the 
 | `host` | `127.0.0.1` | The address to listen on |
 | `port` | `8080` | |
 | `behindHttpsProxy` | `false` | Say `true` only if clients can reach kdav in no other way than through a proxy that uses HTTPS. The proxy must pass on the `Host` header. kdav then sends clients on to `https` URLs |
-| `users` | none | Without any, nobody has to log in, and kdav listens only on its own computer |
+| `users` | none | Without any, nobody has to log in, and kdav listens only on its own computer. Unless `behindHttpsProxy` is set, it then answers only at `localhost` or an IP address, so that no website can reach it through your browser |
 
 Each user has:
 

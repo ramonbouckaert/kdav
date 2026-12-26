@@ -69,6 +69,7 @@ internal fun server(
     responseWriteTimeoutSeconds = WRITE_TIMEOUT
 }) {
     install(fullUrls)
+    if (authentication == null && !isSecure) install(localNamesOnly)
     routing { if (authentication == null) webDav(store, isSecure = isSecure) else webDav(store, authentication) }
 }
 
@@ -79,7 +80,7 @@ internal fun server(
  */
 private const val WRITE_TIMEOUT = 5 * 60
 
-private val serverPart = Regex("^https?://[^/?]*", RegexOption.IGNORE_CASE)
+internal val serverPart = Regex("^https?://[^/?]*", RegexOption.IGNORE_CASE)
 
 /**
  * Lets clients put a whole URL in the request line, as they do for a proxy (RFC 9112 section 3.2.2). Ktor would take
