@@ -119,12 +119,13 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
 
 ### The browser page
 
-GET on a collection returns a page. `Listing` fills `{path}`, `{rows}` and `{can}` in the built `index.html` of
-`kdav-web`, and has to work without JavaScript. The script only adds changes and a search, for which it makes ordinary
+GET on a collection returns a page. `Listing` fills `{path}`, `{rows}`, `{version}` and `{can}` in the built
+`index.html` of `kdav-web`, and has to work without JavaScript. The script only adds changes and a search, for which it makes ordinary
 WebDAV requests. It makes the rows of search results itself (`search.ts`), and they have to be like those of `Listing`.
 While the page is visible, `?action=watch` sends it an event when something has changed (`WatchStore`, with inotify),
-and it loads the list again. The events say nothing about what has changed, so they need no snapshots and no other check
-of permissions. After a change to `index.html`, rebuild and restart kdav.
+and it asks for the list again. The events say nothing about what has changed, so they need no snapshots and no other
+check of permissions. `?action=rows` is only the rows, with an entity tag, so that a list is not sent if it is the same.
+The page itself must not have one (see `sendListing`). After a change to `index.html`, rebuild and restart kdav.
 
 ## Tests
 

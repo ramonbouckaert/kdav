@@ -111,6 +111,9 @@ function rowFor(response: Element): HTMLTableRowElement | null {
     );
 }
 
+/** The rows of the last results, by their HTML before anything has changed that. */
+let known = new Map<string, HTMLTableRowElement>();
+
 /** Finds everything whose name has all of the words in [text]. Folders come first, as always. */
 const results: Rows = async (signal) => {
     const isSlow = setTimeout(() => say('Searching…'), 500);
@@ -125,8 +128,12 @@ const results: Rows = async (signal) => {
             else say(rows.length > LIMIT ? `There are more than these ${LIMIT}.` : '');
         }
         const isFolder = (row: HTMLTableRowElement) => row.querySelector('a.folder') !== null;
-        const shown = rows.slice(0, LIMIT);
-        return element('tbody', {}, ...shown.filter(isFolder), ...shown.filter((it) => !isFolder(it)));
+        known = new Map(rows.slice(0, LIMIT).map((row) => {
+            const html = row.outerHTML;
+            return [html, known.get(html) ?? row];
+        }));
+        const shown = [...known.values()];
+        return [...shown.filter(isFolder), ...shown.filter((it) => !isFolder(it))];
     } finally {
         clearTimeout(isSlow);
     }

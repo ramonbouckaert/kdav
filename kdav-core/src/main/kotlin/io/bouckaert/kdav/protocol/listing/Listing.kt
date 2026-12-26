@@ -16,7 +16,8 @@ import java.time.Instant
 
 /**
  * A page on which people can look through the [collection] at [path] with a browser, and change it. In the page from
- * `kdav-web`, `{path}` stands for the path of the collection, `{rows}` for its members, and `{can}` for what to offer.
+ * `kdav-web`, `{path}` stands for the path of the collection, `{rows}` for its members, `{version}` for the version of
+ * those, and `{can}` for what to offer.
  */
 internal class Listing(
     private val urls: Urls,
@@ -27,20 +28,28 @@ internal class Listing(
     parameters: Parameters,
 ) {
     private val order = Order.of(parameters)
-    private val rows = members.map { Row(it, isReadable = user.has(Privilege.Read, it.resource)) }
 
+    val rows: ListingRows = ListingRows(
+        listOfNotNull(if (path.isRoot) null else parentRow()) +
+            members.map { Row(it, isReadable = user.has(Privilege.Read, it.resource)) }
+                .sortedWith(order.comparator).map { line(link(it), it.size, it.modified) },
+    )
+
+    /** Writes the whole page. */
     fun writeTo(out: Appendable) {
         val title = urls.href(path, isCollection = true).decodeURLPart().escapeHTML()
         val (start, end) = ListingFiles.page.split("{rows}")
         val files = urls.href(ListingFiles.ROOT, isCollection = true)
         val urlOfFiles = Regex.escapeReplacement(files)
-        out.append(start.replace(fileUrl, urlOfFiles).replace("{can}", can).replace("{path}", title))
-        if (!path.isRoot) {
-            val parent = urls.href(path.parent, isCollection = true) + order.query
-            out.row("""<a href="${parent.escapeHTML()}">Parent directory/</a>""", null, null, " class=\"parent\"")
-        }
-        for (row in rows.sortedWith(order.comparator)) out.row(link(row), row.size, row.modified)
+        val head = start.replace(fileUrl, urlOfFiles).replace("{can}", can).replace("{version}", rows.version)
+        out.append(head.replace("{path}", title))
+        rows.writeTo(out)
         out.append(end)
+    }
+
+    private fun parentRow(): String {
+        val parent = urls.href(path.parent, isCollection = true) + order.query
+        return line("""<a href="${parent.escapeHTML()}">Parent directory/</a>""", null, null, " class=\"parent\"")
     }
 
     /** What the page should offer. Whether it is really possible turns out when somebody tries. */
@@ -92,10 +101,9 @@ internal class Listing(
         /** Where the page has the relative URL of one of the [ListingFiles]. */
         val fileUrl = Regex("""(?<= (?:href|src)=")\./""")
 
-        fun Appendable.row(link: String, size: Long?, modified: Instant?, attributes: String = "") {
-            append("<tr$attributes><td class=\"link\">$link</td>")
-            append("<td class=\"size\">${size?.let(::sizeText) ?: "-"}</td>")
-            append("<td class=\"date\">${modified?.let(::timeElement) ?: "-"}</td></tr>\n")
-        }
+        fun line(link: String, size: Long?, modified: Instant?, attributes: String = ""): String =
+            "<tr$attributes><td class=\"link\">$link</td>" +
+                "<td class=\"size\">${size?.let(::sizeText) ?: "-"}</td>" +
+                "<td class=\"date\">${modified?.let(::timeElement) ?: "-"}</td></tr>\n"
     }
 }

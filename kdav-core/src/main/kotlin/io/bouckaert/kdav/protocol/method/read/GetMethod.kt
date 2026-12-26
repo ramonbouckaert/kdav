@@ -7,6 +7,7 @@ import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.forbidden
 import io.bouckaert.kdav.protocol.listing.sendListing
 import io.bouckaert.kdav.protocol.listing.sendMountDocument
+import io.bouckaert.kdav.protocol.listing.sendRows
 import io.bouckaert.kdav.protocol.listing.sendUpdates
 import io.bouckaert.kdav.protocol.method.DavMethod
 import io.ktor.http.HttpMethod
@@ -18,6 +19,7 @@ internal class GetMethod(override val name: HttpMethod) : DavMethod {
         if (resource.isCollection) {
             when (call.request.queryParameters["action"]) {
                 "davmount" -> return sendMountDocument()
+                "rows" -> return sendRows(resource)
                 "watch" -> return sendUpdates()
             }
             call.checkPreconditions(resource, isRead = true)

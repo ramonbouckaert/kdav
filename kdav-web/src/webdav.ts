@@ -57,6 +57,7 @@ export async function send(
     } catch {
         throw new Failure(0);
     }
+    if (response.status === 304) return response; // only if the headers ask for it
     // As the answer to a change, 207 means that a part of it has failed.
     if (!response.ok || (response.status === 207 && method !== 'SEARCH')) throw new Failure(response.status);
     return response;

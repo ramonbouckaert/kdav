@@ -99,9 +99,37 @@ test('rows that are the same are not replaced', async ({ view, folder, page }) =
     await (await refreshed).finished();
     await page.waitForTimeout(500); // the rest of what kdav says about that
     await expect(view.row('a')).toHaveClass('marked');
-    await folder.write('b');
-    await expect(view.row('b')).toBeVisible();
-    await expect(view.row('a')).not.toHaveClass('marked');
+});
+
+test('the list is sent only if it has changed', async ({ view, folder, page }) => {
+    await folder.write('a', 'old', new Date('2026-01-01'));
+    const statuses: number[] = [];
+    page.on('response', (it) => isRefresh(it.request()) && statuses.push(it.status()));
+    await view.open('?C=N&O=A');
+    expect(statuses).toEqual([304]);
+
+    await folder.write('a', 'new', new Date('2026-01-01')); // which looks the same
+    await expect.poll(() => statuses.length).toBeGreaterThan(1);
+    await page.waitForTimeout(1500); // until everything about that has been said
+    expect(new Set(statuses)).toEqual(new Set([304]));
+
+    await view.setVisible(false);
+    await view.setVisible(true);
+    statuses.length = 0;
+    await expect.poll(() => statuses).toEqual([304]);
+
+    statuses.length = 0;
+    await view.addFolder('b'); // the page asks after its own change, and when it hears of that
+    await expect(view.names()).toHaveText(['b/', 'a']);
+    await page.waitForTimeout(1500);
+    expect(statuses.filter((it) => it !== 304)).toHaveLength(1);
+
+    statuses.length = 0;
+    await view.search.fill('b');
+    await expect(view.names()).toHaveText(['b/']);
+    await view.search.fill('');
+    await expect(view.names()).toHaveText(['b/', 'a']);
+    expect(statuses).toEqual([304]);
 });
 
 test('only one request at a time loads the list, and the last answer is current', async ({ view, folder, page }) => {

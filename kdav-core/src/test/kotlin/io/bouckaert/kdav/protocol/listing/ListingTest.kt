@@ -263,4 +263,56 @@ class ListingTest {
         file.modifiedAt(LocalDateTime.now().year + 2, 1, 1)
         assertContains(rows("/").single().date, LocalDateTime.now().year.toString())
     }
+
+    /** What the page has of a list, and the version of that. */
+    private suspend fun WebDavTestScope.pageRows(url: String): Pair<String, String> {
+        val page = text(url)
+        val version = Regex(""" data-version="([0-9a-f]{32})"""").find(page)!!.groupValues[1]
+        return page.substringAfter("<tbody>\n").substringBefore("</tbody>") to "\"$version\""
+    }
+
+    @Test
+    fun `the script can load the rows alone, and only if they have changed`() = webDavTest {
+        send("MKCOL", "/c")
+        send("PUT", "/c/b", "x")
+        send("PUT", "/c/a", "xy")
+        for ((page, url) in mapOf("/c/" to "/c/?action=rows", "/c/?C=N&O=A" to "/c/?C=N&O=A&action=rows")) {
+            val (rows, version) = pageRows(page)
+            val (get, head) = listOf("GET", "HEAD").map { send(it, url) }
+            assertEquals(rows, get.bodyAsText())
+            for (response in listOf(get, head)) {
+                assertEquals(200, response.status.value)
+                assertEquals("text/html; charset=UTF-8", response.headers["Content-Type"])
+                assertEquals("no-store", response.headers["Cache-Control"])
+                assertEquals("frame-ancestors 'self'", response.headers["Content-Security-Policy"])
+                assertEquals(version, response.headers["ETag"])
+            }
+            val same = send("GET", url) { headers["If-None-Match"] = version }
+            assertEquals(304, same.status.value)
+            assertEquals(version, same.headers["ETag"])
+            assertEquals(304, status("GET", url, "If-None-Match" to "W/$version")) // proxies can do that
+        }
+        val (_, version) = pageRows("/c/?C=N&O=A")
+        assertEquals(200, status("GET", "/c/?C=N&O=D&action=rows", "If-None-Match" to version))
+        send("PUT", "/c/a", "xyz")
+        assertEquals(200, status("GET", "/c/?C=N&O=A&action=rows", "If-None-Match" to version))
+    }
+
+    /** RFC 4918 section 15.6 would want it as a property too. */
+    @Test
+    fun `the page itself has no entity tag`() = webDavTest {
+        assertNull(send("GET", "/").headers["ETag"])
+    }
+
+    @Test
+    fun `the rows alone show no more than the page`() = webDavTest {
+        send("MKCOL", "/c")
+        send("PUT", "/c/a", "x")
+        assertEquals("x", text("/c/a?action=rows"))
+        assertEquals(404, status("GET", "/missing/?action=rows"))
+        val (_, version) = pageRows("/c/")
+        Files.setPosixFilePermissions(directory.resolve("c"), PosixFilePermissions.fromString("-wx------"))
+        assertEquals(403, status("GET", "/c/?action=rows"))
+        assertEquals(403, status("GET", "/c/?action=rows", "If-None-Match" to version))
+    }
 }
