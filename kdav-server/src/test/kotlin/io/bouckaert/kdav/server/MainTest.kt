@@ -209,4 +209,21 @@ class MainTest {
         val script = "[ \"$1\" != destroy ] || { echo \"cannot destroy snapshot \$2: dataset is busy\"; exit 1; }"
         serve(config(served), prepare = { replaceZfs(script) }) { url -> assertTrue(canSync(url)) }
     }
+
+    @Test
+    fun `most of it works without native access`() {
+        val withoutAccess: ProcessBuilder.() -> Unit = {
+            command().replaceAll { if ("native-access" in it) "--illegal-native-access=deny" else it }
+        }
+        serve(config(served), withoutAccess) { url ->
+            assertEquals(201, send("PUT", url, "x").first, directory.resolve("log").readText())
+            val executable = "<a:executable xmlns:a='http://apache.org/dav/props/'>T</a:executable>"
+            val change = "<propertyupdate xmlns='DAV:'><set><prop>$executable</prop></set></propertyupdate>"
+            val (status, answer) = send("PROPPATCH", url, change)
+            assertEquals(207, status)
+            assertContains(answer, "200 OK")
+            assertTrue(Files.isExecutable(served.resolve("a")))
+            assertEquals("x", url.toURL().readText())
+        }
+    }
 }

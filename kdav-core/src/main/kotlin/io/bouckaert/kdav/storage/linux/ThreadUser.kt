@@ -21,13 +21,16 @@ internal object ThreadUser {
 
     private val current = ThreadLocal.withInitial { SystemUser.process }
 
-    private val setUser = nativeFunction("setfsuid", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
-    private val setGroup = nativeFunction("setfsgid", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
-    private val systemCall = nativeFunction(
-        "syscall",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS),
-        Linker.Option.firstVariadicArg(1),
-    )
+    // Not before they are needed: without other users, kdav also works if the application does not allow native calls.
+    private val setUser by lazy { nativeFunction("setfsuid", FunctionDescriptor.of(JAVA_INT, JAVA_INT)) }
+    private val setGroup by lazy { nativeFunction("setfsgid", FunctionDescriptor.of(JAVA_INT, JAVA_INT)) }
+    private val systemCall by lazy {
+        nativeFunction(
+            "syscall",
+            FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS),
+            Linker.Option.firstVariadicArg(1),
+        )
+    }
 
     /** The C library's `setgroups` changes every thread, so this calls the kernel directly. */
     private val setGroupsNumber = when (val architecture = System.getProperty("os.arch")) {
