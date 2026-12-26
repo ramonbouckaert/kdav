@@ -131,6 +131,10 @@ check of permissions. `?action=rows` is only the rows, with an entity tag, so th
 The page itself must not have one (see `sendListing`). `ListingVersions` remembers which rows there were in the last
 lists, and then the answer has only what is different (226, RFC 3229), which `list.ts` puts together.
 
+Without compression, rows are nearly all that is sent, so they have nothing twice: no end tags, classes or titles, and
+only relative URLs. The style finds the picture for a file by the end of its `href`, and the script takes the name from
+there too. Times are in UTC, until the script changes them.
+
 After a change to `index.html`, rebuild and restart kdav.
 
 ## Tests

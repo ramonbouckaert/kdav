@@ -44,7 +44,7 @@ test('entries do not look like links, but like selected ones after a click', asy
 test('one line is around selected entries that are next to each other', async ({ view, folder }) => {
     await openWithFiles(view, folder);
     for (const name of ['a.txt', 'b.txt', 'd.txt']) await view.row(name).click({ modifiers: ['ControlOrMeta'] });
-    const lines = (name: string) => view.row(name).locator('td.link').evaluate((it) => {
+    const lines = (name: string) => view.row(name).locator('td:first-child').evaluate((it) => {
         const { borderTopWidth, borderBottomWidth, borderTopStyle } = getComputedStyle(it, '::after');
         return [borderTopWidth, borderBottomWidth, borderTopStyle];
     });
@@ -56,7 +56,7 @@ test('one line is around selected entries that are next to each other', async ({
 test.describe('clicks', () => {
     test('select one entry, wherever they are in its row', async ({ view, folder, page }) => {
         await openWithFiles(view, folder);
-        await view.row('b.txt').locator('.date').click();
+        await view.date('b.txt').click();
         await expect(view.selected()).toHaveText(['b.txt']);
         await view.names().first().click();
         await expect(view.selected()).toHaveText(['a.txt']);
@@ -90,11 +90,11 @@ test.describe('clicks', () => {
     test('open things if there are two', async ({ view, folder, page }) => {
         await folder.write('folder/a.txt', 'content');
         await view.open();
-        await view.row('folder').locator('.date').dblclick();
+        await view.date('folder').dblclick();
         await expect(view.names()).toHaveText(['a.txt']);
         await page.locator('#list tr.parent').click();
         await expect(view.selected()).toHaveText([PARENT]); // one selects this too
-        await page.locator('#list tr.parent td.link').dblclick();
+        await page.locator('#list tr.parent td:first-child').dblclick();
         await expect(view.names()).toHaveText(['folder/']);
     });
 });
@@ -285,7 +285,7 @@ test.describe('dragging', () => {
         await openWithFiles(view, folder);
         const box = page.locator('#box');
         const from = await middleOf(view.row('b.txt').locator('a')); // which browsers would drag
-        const to = await middleOf(view.row('d.txt').locator('.date'));
+        const to = await middleOf(view.date('d.txt'));
         await drag(view, from, to);
         await expect(view.selected()).toHaveText(['b.txt', 'c.txt', 'd.txt']);
         const drawn = (await box.boundingBox())!;

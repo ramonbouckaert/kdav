@@ -84,7 +84,7 @@ tr.parent a::after {
     content: "../";
     font-size: var(--font-small);
 }
-tr.parent td.link a::before {
+tr.parent td:first-child a::before {
     display: none;
 }
 #drive-img {
@@ -92,8 +92,20 @@ tr.parent td.link a::before {
     width: auto;
 }
 
-/* File icon styling */
-td.link a::before {
+/* The script shows other times, so nobody should see those before. They appear without it too if it takes too long. */
+@media (scripting: enabled) {
+    #list:not(.local) td:nth-child(3) {
+        animation: hidden 2s step-end;
+    }
+}
+@keyframes hidden {
+    from {
+        color: transparent; /* not visibility, with which Chrome forgets the background of the row */
+    }
+}
+
+/* File icon styling. Only the URL of a folder has a slash, which can be followed by the order of the list. */
+td:first-child a::before {
     background-size: contain;
     background-repeat: no-repeat;
     background-position: right;
@@ -104,55 +116,56 @@ td.link a::before {
     margin-right: 3px;
     vertical-align: middle;
 }
-td.link a[title$=".zip" i]::before,
-td.link a[title$=".tar" i]::before,
-td.link a[title$=".tgz" i]::before,
-td.link a[title$=".7z" i]::before,
-td.link a[title$=".gz" i]::before {
+td:first-child a[href$=".zip" i]::before,
+td:first-child a[href$=".tar" i]::before,
+td:first-child a[href$=".tgz" i]::before,
+td:first-child a[href$=".7z" i]::before,
+td:first-child a[href$=".gz" i]::before {
     background-image: url("images/archive.webp");
 }
-td.link a[title$=".png" i]::before,
-td.link a[title$=".jpg" i]::before,
-td.link a[title$=".jpeg" i]::before,
-td.link a[title$=".webp" i]::before,
-td.link a[title$=".heic" i]::before,
-td.link a[title$=".avif" i]::before,
-td.link a[title$=".gif" i]::before {
+td:first-child a[href$=".png" i]::before,
+td:first-child a[href$=".jpg" i]::before,
+td:first-child a[href$=".jpeg" i]::before,
+td:first-child a[href$=".webp" i]::before,
+td:first-child a[href$=".heic" i]::before,
+td:first-child a[href$=".avif" i]::before,
+td:first-child a[href$=".gif" i]::before {
     background-image: url("images/picture.webp");
 }
-td.link a[title$=".mp4" i]::before,
-td.link a[title$=".mkv" i]::before,
-td.link a[title$=".mov" i]::before,
-td.link a[title$=".webm" i]::before {
+td:first-child a[href$=".mp4" i]::before,
+td:first-child a[href$=".mkv" i]::before,
+td:first-child a[href$=".mov" i]::before,
+td:first-child a[href$=".webm" i]::before {
     background-image: url("images/video.webp");
 }
-td.link a[title$=".mp3" i]::before,
-td.link a[title$=".wav" i]::before,
-td.link a[title$=".aac" i]::before,
-td.link a[title$=".m4a" i]::before,
-td.link a[title$=".ogg" i]::before,
-td.link a[title$=".wma" i]::before,
-td.link a[title$=".flac" i]::before,
-td.link a[title$=".alac" i]::before,
-td.link a[title$=".aiff" i]::before,
-td.link a[title$=".aif" i]::before {
+td:first-child a[href$=".mp3" i]::before,
+td:first-child a[href$=".wav" i]::before,
+td:first-child a[href$=".aac" i]::before,
+td:first-child a[href$=".m4a" i]::before,
+td:first-child a[href$=".ogg" i]::before,
+td:first-child a[href$=".wma" i]::before,
+td:first-child a[href$=".flac" i]::before,
+td:first-child a[href$=".alac" i]::before,
+td:first-child a[href$=".aiff" i]::before,
+td:first-child a[href$=".aif" i]::before {
     background-image: url("images/audio.webp");
 }
-td.link a[title$=".html" i]::before {
+td:first-child a[href$=".html" i]::before {
     background-image: url("images/web.webp");
 }
-td.link a[title$=".doc" i]::before,
-td.link a[title$=".docx" i]::before,
-td.link a[title$=".pdf" i]::before {
+td:first-child a[href$=".doc" i]::before,
+td:first-child a[href$=".docx" i]::before,
+td:first-child a[href$=".pdf" i]::before {
     background-image: url("images/document.webp");
 }
-td.link a[title$=".exe" i]::before {
+td:first-child a[href$=".exe" i]::before {
     background-image: url("images/program.webp");
 }
-td.link a.folder::before {
+td:first-child a[href$="/"]::before,
+td:first-child a[href*="/?"]::before {
     background-image: url("images/folder.webp");
 }
-td.link a::before {
+td:first-child a::before {
     background-image: url("images/file.webp");
 }
 

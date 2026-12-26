@@ -14,6 +14,7 @@ import { addSearch, isSearching } from './search';
 import { isParent, isSelected, linkAt, select, selectedLinks, selectOnly } from './selection';
 import { isInProgress, statusBox } from './status';
 import { uploadDropped, uploadFiles } from './upload';
+import { isFolder } from './webdav';
 
 const picker = element('input', {
     type: 'file',
@@ -31,7 +32,7 @@ function itemsFor(links: HTMLAnchorElement[]): MenuItem[] {
     const items: MenuItem[] = [];
     if (links.length === 1) {
         const [link] = links;
-        if (!link.pathname.endsWith('/')) items.push({ name: 'Download', run: () => download(link) });
+        if (!isFolder(link)) items.push({ name: 'Download', run: () => download(link) });
         // Renaming removes the old name and adds the new one, so it needs both.
         if (mayAdd && mayRemove) items.push({ name: 'Rename', keys: ['r'], run: () => rename(link) });
     }

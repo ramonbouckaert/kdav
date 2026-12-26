@@ -27,14 +27,17 @@ const timeFormat = new Intl.DateTimeFormat('en-US', {
     year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
-/** The server writes times as they are where it is. This shows those in [rows] as they are here, in the same way. */
+/** The server writes times like `2026-12-26 16:27Z`. This shows those in [rows] as they are here. */
 export function showLocalTimes(rows: Iterable<HTMLTableRowElement> = list.rows) {
-    for (const time of [...rows].flatMap((row) => [...row.querySelectorAll('time')])) {
+    for (const { cells: [, , cell] } of rows) {
+        const [, date, time] = /^(\S+) (\S+Z)$/.exec(cell.textContent) ?? [];
+        if (date === undefined) continue; // there is none, or it has been changed already
         const parts = Object.fromEntries(
-            timeFormat.formatToParts(new Date(time.dateTime)).map((it) => [it.type, it.value]),
+            timeFormat.formatToParts(new Date(`${date}T${time}`)).map((it) => [it.type, it.value]),
         );
-        time.textContent = `${parts.day} ${parts.month} ${parts.year} ${parts.hour}:${parts.minute}`;
+        cell.textContent = `${parts.day} ${parts.month} ${parts.year} ${parts.hour}:${parts.minute}`;
     }
+    table.classList.add('local');
 }
 
 /**

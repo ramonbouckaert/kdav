@@ -38,12 +38,18 @@ export class FolderPage {
     }
 
     /** The names in the list, from top to bottom. */
-    names = () => this.rows.locator('td.link a');
+    names = () => this.rows.locator('td:first-child a');
 
     /** The names of the selected entries, from top to bottom. */
-    selected = () => this.page.locator('#list tr[aria-selected="true"] td.link a');
+    selected = () => this.page.locator('#list tr[aria-selected="true"] td:first-child a');
 
-    row = (name: string) => this.rows.filter({ has: this.page.locator(`a[title=${JSON.stringify(name)}]`) });
+    row = (name: string) => this.rows.filter({
+        has: this.page.locator('a').filter({ hasText: new RegExp(`^${RegExp.escape(name)}/?$`) }),
+    });
+
+    size = (name: string) => this.row(name).locator('td').nth(1);
+
+    date = (name: string) => this.row(name).locator('td').nth(2);
 
     button = (name: string) => this.page.getByRole('button', { name, exact: true });
 

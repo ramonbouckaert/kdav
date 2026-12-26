@@ -30,7 +30,7 @@ test.describe('choosing files', () => {
         await expect(view.names()).toHaveCount(2);
         expect(await folder.read('empty')).toBe('');
         expect(await folder.read('bytes')).toBe(bytes.toString('utf8'));
-        await expect(view.row('bytes').locator('.size')).toHaveText('256 B');
+        await expect(view.size('bytes')).toHaveText('256 B');
     });
 
     test('works again with the same file', async ({ view, folder, disk }) => {
@@ -41,7 +41,7 @@ test.describe('choosing files', () => {
         await disk.write('a', 'another');
         await view.picker.setInputFiles(disk.at('a'));
         await view.answer('Replace');
-        await expect(view.row('a').locator('.size')).toHaveText('7 B');
+        await expect(view.size('a')).toHaveText('7 B');
         expect(await folder.read('a')).toBe('another');
     });
 });

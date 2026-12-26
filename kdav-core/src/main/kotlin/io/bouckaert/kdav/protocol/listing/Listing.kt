@@ -11,6 +11,7 @@ import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.ktor.http.Parameters
 import io.ktor.http.decodeURLPart
+import io.ktor.http.encodeURLPathPart
 import io.ktor.util.escapeHTML
 import java.time.Instant
 
@@ -18,12 +19,16 @@ import java.time.Instant
  * A page on which people can look through the [collection] at [path] with a browser, and change it. In the page from
  * `kdav-web`, `{path}` stands for the path of the collection, `{rows}` for its members, `{version}` for the version of
  * those, and `{can}` for what to offer.
+ *
+ * There can be thousands of rows, so they have nothing twice, nor anything that the style and the script can do without:
+ * no end tags that HTML makes optional, no classes, and only the last part of each URL.
  */
 internal class Listing(
     private val urls: Urls,
     private val user: User?,
     private val path: ResourcePath,
     private val collection: Resource,
+    private val hasTrailingSlash: Boolean,
     members: List<Member>,
     parameters: Parameters,
 ) {
@@ -42,14 +47,16 @@ internal class Listing(
         val files = urls.href(ListingFiles.ROOT, isCollection = true)
         val urlOfFiles = Regex.escapeReplacement(files)
         val head = start.replace(fileUrl, urlOfFiles).replace("{can}", can).replace("{version}", rows.version)
-        out.append(head.replace("{path}", title))
+        // Without a slash at the end of its own URL, the relative ones would lead to the wrong place.
+        val base = "<head><base href=\"${urls.href(path, isCollection = true).escapeHTML()}\">"
+        out.append((if (hasTrailingSlash) head else head.replace("<head>", base)).replace("{path}", title))
         rows.writeTo(out)
         out.append(end)
     }
 
     private fun parentRow(): String {
-        val parent = urls.href(path.parent, isCollection = true) + order.query
-        return line("""<a href="${parent.escapeHTML()}">Parent directory/</a>""", null, null, " class=\"parent\"")
+        val parent = "../" + order.query
+        return line("""<a href="${parent.escapeHTML()}">Parent directory/</a>""", null, null, " class=parent")
     }
 
     /** What the page should offer. Whether it is really possible turns out when somebody tries. */
@@ -58,13 +65,10 @@ internal class Listing(
             .filterKeys { user.has(it, collection) }.values.joinToString(" ")
 
     private fun link(row: Row): String {
-        val href = urls.href(path / row.name, row.isCollection)
-        val name = row.name.escapeHTML()
-        return if (row.isCollection) {
-            """<a class="folder" href="${(href + order.query).escapeHTML()}" title="$name">$name/</a>"""
-        } else {
-            """<a href="${href.escapeHTML()}" title="$name">$name</a>"""
-        }
+        val end = if (row.isCollection) "/" else ""
+        // What is before a colon would be the scheme of the URL.
+        val href = row.name.encodeURLPathPart().replace(":", "%3A") + end + if (row.isCollection) order.query else ""
+        return """<a href="${href.escapeHTML()}">${row.name.escapeHTML()}$end</a>"""
     }
 
     /** The [query] is empty if the page was opened without one. Links to other collections repeat it. */
@@ -102,8 +106,6 @@ internal class Listing(
         val fileUrl = Regex("""(?<= (?:href|src)=")\./""")
 
         fun line(link: String, size: Long?, modified: Instant?, attributes: String = ""): String =
-            "<tr$attributes><td class=\"link\">$link</td>" +
-                "<td class=\"size\">${size?.let(::sizeText) ?: "-"}</td>" +
-                "<td class=\"date\">${modified?.let(::timeElement) ?: "-"}</td></tr>\n"
+            "<tr$attributes><td>$link<td>${size?.let(::sizeText) ?: "-"}<td>${modified?.let(::timeText) ?: "-"}"
     }
 }

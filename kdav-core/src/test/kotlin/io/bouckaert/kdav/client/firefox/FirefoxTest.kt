@@ -77,7 +77,7 @@ class FirefoxTest {
         val page = expect(200, "GET $folder", "Authorization: ${alice.authorization(challenge, "GET", folder)}")
         assertEquals("text/html; charset=UTF-8", page["Content-Type"])
         val file = "/c%20d/%C3%A9%20%231%3F.txt"
-        assertContains(page.text, """<a href="$file" title="é #1?.txt">é #1?.txt</a>""")
+        assertContains(page.text, """<a href="%C3%A9%20%231%3F.txt">é #1?.txt</a>""")
 
         val authorization = alice.authorization(challenge, "GET", file, count = 2)
         assertEquals("hello", expect(200, "GET $file", "Authorization: $authorization").text)

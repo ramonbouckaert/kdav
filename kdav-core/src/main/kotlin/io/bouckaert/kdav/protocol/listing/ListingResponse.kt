@@ -80,7 +80,8 @@ private fun Exchange.restrictFrames() = call.response.header("Content-Security-P
 private suspend fun <T> Exchange.list(collection: Resource, use: (Listing) -> T): T {
     val members = store.members(target.path)
     return withContext(Dispatchers.IO) {
-        val listing = Listing(urls, user, target.path, collection, members, call.request.queryParameters)
+        val parameters = call.request.queryParameters
+        val listing = Listing(urls, user, target.path, collection, target.hasTrailingSlash, members, parameters)
         versions.remember(listing.rows)
         use(listing)
     }

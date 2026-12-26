@@ -6,9 +6,11 @@
 
 import { element } from './dom';
 import {
-    extendSelection, linkAt, linksBetween, select, selectAll, selectedLinks, selectNext, selectOnly, selectUpTo, toggle,
+    extendSelection, isParent, linkAt, linksBetween, select, selectAll, selectedLinks, selectNext, selectOnly,
+    selectUpTo, toggle,
 } from './selection';
 import { statusBox } from './status';
+import { nameOf } from './webdav';
 
 /** How many pixels the mouse can move during a click. */
 const TOLERANCE = 4;
@@ -103,6 +105,12 @@ export function followMouse() {
     });
 
     for (const type of ['pointerup', 'pointercancel', 'contextmenu']) addEventListener(type, endDrag);
+
+    // The column can be too narrow for a name. The server does not send them twice only for this.
+    addEventListener('pointerover', ({ target }) => {
+        const link = (target as Element).closest?.<HTMLAnchorElement>('#list tbody a');
+        if (link && !isParent(link)) link.title = nameOf(link);
+    });
 
     addEventListener('dragstart', (event) => {
         if (!isApart(event.target)) event.preventDefault(); // or the browser would drag the link

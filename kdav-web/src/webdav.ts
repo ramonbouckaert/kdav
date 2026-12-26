@@ -38,6 +38,11 @@ export const pathOf = (names: string[]) => folder + names.map(encodeURIComponent
 /** The names in a path, from the outermost folder to what it leads to. */
 export const decodedNames = (path: string) => path.split('/').filter((it) => it !== '').map(decodeURIComponent);
 
+/** The name of what a link in the list leads to. */
+export const nameOf = ({ pathname }: HTMLAnchorElement) => decodedNames(pathname).at(-1)!;
+
+export const isFolder = ({ pathname }: HTMLAnchorElement) => pathname.endsWith('/');
+
 /** The path of something with another name in the same folder as this [path], which is not always that of the page. */
 export const siblingOf = (path: string, name: string) =>
     path.replace(/[^/]*\/?$/, '') + encodeURIComponent(name) + (path.endsWith('/') ? '/' : '');
@@ -82,13 +87,13 @@ export async function createFolder(path: string): Promise<boolean> {
         await send('MKCOL', path);
         return true;
     } catch (failure) {
-        if (hasStatus(failure, 405) && await isFolder(path)) return false;
+        if (hasStatus(failure, 405) && await isFolderAt(path)) return false;
         throw failure;
     }
 }
 
 /** Whether there is a folder at this [path], which ends with a slash. With that, kdav does not find a file. */
-async function isFolder(path: string): Promise<boolean> {
+async function isFolderAt(path: string): Promise<boolean> {
     try {
         await send('HEAD', path);
         return true;

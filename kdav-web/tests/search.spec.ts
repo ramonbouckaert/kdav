@@ -14,7 +14,7 @@ test.describe('searching', () => {
         await expect(view.row('reports').locator('.place')).toHaveText('a/b/');
         await expect(view.row('My Report.pdf').locator('.place')).toHaveText('a/');
         await expect(view.row('report.txt').locator('.place')).toHaveCount(0);
-        await expect(view.row('My Report.pdf').locator('.size')).toHaveText('1.5 KiB');
+        await expect(view.size('My Report.pdf')).toHaveText('1.5 KiB');
         expect(await view.row('report.txt').evaluate((it) => it.outerHTML)).toBe(before); // the same as in the folder
         await expect(view.page.locator('#list tr.parent')).toHaveCount(0);
         await expect(view.note).toBeHidden();

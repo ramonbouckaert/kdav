@@ -14,7 +14,7 @@ import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Instant
 import java.time.LocalDateTime
-import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.io.path.createDirectory
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -29,10 +29,7 @@ class ListingTest {
     /** One line of the page, as a browser shows it. */
     private data class Row(val href: String, val name: String, val size: String, val date: String)
 
-    private val row = Regex(
-        """<tr[^>]*><td class="link"><a[^>]* href="([^"]*)"[^>]*>([^<]*)</a></td>""" +
-            """<td class="size">([^<]*)</td><td class="date">(?:<time[^>]*>)?([^<]*)(?:</time>)?</td></tr>""",
-    )
+    private val row = Regex("""<tr[^>]*><td><a href="([^"]*)">([^<]*)</a><td>([^<]*)<td>([^<]*?)(?=<|\n|$)""")
 
     private fun String.unescaped() =
         replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#x27;", "'").replace("&amp;", "&")
@@ -48,7 +45,7 @@ class ListingTest {
     private suspend fun WebDavTestScope.rows(path: String) = rows(send("GET", path))
 
     private fun Path.modifiedAt(year: Int, month: Int, day: Int) {
-        val time = LocalDateTime.of(year, month, day, 9, 5).atZone(ZoneId.systemDefault()).toInstant()
+        val time = LocalDateTime.of(year, month, day, 9, 5).toInstant(ZoneOffset.UTC)
         Files.setLastModifiedTime(this, FileTime.from(time))
     }
 
@@ -62,10 +59,10 @@ class ListingTest {
         directory.resolve("old").createDirectory().modifiedAt(2024, 1, 2)
         directory.resolve("new").createDirectory().modifiedAt(2025, 1, 2)
         val expected = listOf(
-            Row("/new/", "new/", "-", "02 Jan 2025 09:05"),
-            Row("/old/", "old/", "-", "02 Jan 2024 09:05"),
-            Row("/A.zip", "A.zip", "1.2 MiB", "30 Nov 2026 09:05"),
-            Row("/b.txt", "b.txt", "5 B", "01 Sep 2026 09:05"),
+            Row("new/", "new/", "-", "2025-01-02 09:05Z"),
+            Row("old/", "old/", "-", "2024-01-02 09:05Z"),
+            Row("A.zip", "A.zip", "1.2 MiB", "2026-11-30 09:05Z"),
+            Row("b.txt", "b.txt", "5 B", "2026-09-01 09:05Z"),
         )
         assertEquals(expected, rows("/"))
     }
@@ -84,10 +81,10 @@ class ListingTest {
         for ((query, names) in expected) {
             val rows = rows("/?$query")
             assertEquals("c/ $names", rows.joinToString(" ") { it.name }, query)
-            assertEquals("/c/?" + if ("O" in query) query else "$query&O=A", rows.first().href)
-            assertEquals("/b", rows.single { it.name == "b" }.href)
+            assertEquals("c/?" + if ("O" in query) query else "$query&O=A", rows.first().href)
+            assertEquals("b", rows.single { it.name == "b" }.href)
         }
-        assertEquals("/?C=S&O=D", rows("/c/?C=S&O=D").single().href)
+        assertEquals("../?C=S&O=D", rows("/c/?C=S&O=D").single().href)
         for (query in listOf("C=X&O=A", "O=A", "C=", "x")) {
             assertEquals(rows("/"), rows("/?$query"), query)
         }
@@ -97,10 +94,10 @@ class ListingTest {
     fun `the first line leads to the parent, except in the root`() = webDavTest("/dav/files") {
         send("MKCOL", "/dav/files/c%20d")
         send("MKCOL", "/dav/files/c%20d/e")
-        assertEquals(listOf("/dav/files/c%20d/"), rows("/dav/files/").map { it.href })
-        val expected = listOf("/dav/files/" to "Parent directory/", "/dav/files/c%20d/e/" to "e/")
+        assertEquals(listOf("c%20d/"), rows("/dav/files/").map { it.href })
+        val expected = listOf("../" to "Parent directory/", "e/" to "e/")
         assertEquals(expected, rows("/dav/files/c%20d/").map { it.href to it.name })
-        assertEquals("/dav/files/c%20d/", rows("/dav/files/c%20d/e/").single().href)
+        assertEquals("../", rows("/dav/files/c%20d/e/").single().href)
         assertContains(text("/dav/files/c%20d/"), "<title>/dav/files/c d/</title>")
     }
 
@@ -111,6 +108,9 @@ class ListingTest {
         val response = send("GET", "/c")
         assertEquals("/c/", response.headers["Content-Location"])
         assertEquals(rows("/c/"), rows(response))
+        // Or the browser would look for them next to the folder.
+        assertContains(response.bodyAsText(), """<head><base href="/c/">""")
+        assertFalse("<base" in text("/c/"))
         assertNull(send("GET", "/c/").headers["Content-Location"])
     }
 
@@ -123,13 +123,15 @@ class ListingTest {
         for (name in names) directory.resolve(name).writeText(name)
         val rows = rows("/?C=N&O=A")
         assertEquals(names.sortedWith(String.CASE_INSENSITIVE_ORDER), rows.map { it.name })
-        for (row in rows) assertEquals(row.name, text(row.href), row.href)
+        for (row in rows) assertEquals(row.name, text("/${row.href}"), row.href)
+        assertEquals("a%3Ab", rows.single { it.name == "a:b" }.href) // without the scheme a
 
         directory.resolve("<b>").createDirectory().resolve("<i> & {rows}").createDirectory().resolve("x").writeText("x")
         val folder = rows("/").first { it.name == "<b>/" }
-        val inner = rows(folder.href).single { it.name == "<i> & {rows}/" }
-        assertEquals("x", text(rows(inner.href).last().href))
-        assertFalse("<i>" in text(inner.href))
+        val inner = rows("/${folder.href}").single { it.name == "<i> & {rows}/" }
+        val innerUrl = "/${folder.href}${inner.href}"
+        assertEquals("x", text(innerUrl + rows(innerUrl).last().href))
+        assertFalse("<i>" in text(innerUrl))
     }
 
     /** The files that the page at [url] and its style use. Their names have a hash of what is in them. */
@@ -210,12 +212,12 @@ class ListingTest {
         assertEquals("frame-ancestors 'self'", send("GET", "/").headers["Content-Security-Policy"])
     }
 
-    /** The page shows the time where the server is. From this, the script knows the time where the user is. */
+    /** The script shows the time where the user is instead. */
     @Test
-    fun `times are there for the script too`() = webDavTest {
+    fun `times are in UTC`() = webDavTest {
         val time = Instant.parse("2026-02-03T04:05:06Z")
         Files.setLastModifiedTime(directory.resolve("a").apply { writeText("x") }, FileTime.from(time))
-        assertContains(text("/"), """<time datetime="2026-02-03T04:05:06Z">""")
+        assertEquals("2026-02-03 04:05Z", rows("/").single().date)
     }
 
     @Test
@@ -333,12 +335,12 @@ class ListingTest {
         assertEquals("kdav-rows", response.headers["IM"])
         assertEquals(version, response.headers["Delta-Base"])
         assertEquals(newVersion, response.headers["ETag"])
-        val changes = response.bodyAsText().lines()
-        assertEquals("""<tr data-keep="0-1"></tr>""", changes[0]) // the parent, and a
+        val changes = response.bodyAsText().split("<tr").drop(1)
+        assertEquals(" data-keep=0-1>", changes[0]) // the parent, and a
         assertContains(changes[1], "6 B")
-        assertEquals(listOf("""<tr data-keep="3-3"></tr>""", """<tr data-keep="5-5"></tr>""", ""), changes.drop(2))
-        val rows = old.lines()
-        assertEquals(new, listOf(rows[0], rows[1], changes[1], rows[3], rows[5], "").joinToString("\n"))
+        assertEquals(listOf(" data-keep=3-3>", " data-keep=5-5>"), changes.drop(2))
+        val rows = old.split("<tr").drop(1)
+        assertEquals(new, listOf(rows[0], rows[1], changes[1], rows[3], rows[5]).joinToString("") { "<tr$it" })
     }
 
     @Test

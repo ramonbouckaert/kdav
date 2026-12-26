@@ -5,9 +5,9 @@ test('the list follows what others do', async ({ view, folder }) => {
     await view.open();
     await folder.write('a', 'x');
     await expect(view.names()).toHaveText(['a']);
-    await expect(view.row('a').locator('.size')).toHaveText('1 B');
+    await expect(view.size('a')).toHaveText('1 B');
     await folder.write('a', 'xyz');
-    await expect(view.row('a').locator('.size')).toHaveText('3 B');
+    await expect(view.size('a')).toHaveText('3 B');
     await folder.create('b');
     await expect(view.names()).toHaveText(['b/', 'a']);
     await folder.delete('a');

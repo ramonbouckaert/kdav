@@ -6,7 +6,7 @@
 import { element } from './dom';
 import { type Rows, refresh, showFolder, showOther } from './list';
 import { selectNext } from './selection';
-import { decodedNames, pathOf, send } from './webdav';
+import { decodedNames, isFolder, nameOf, pathOf, send } from './webdav';
 
 /** In milliseconds. Nobody needs the results for what they have typed only a part of. */
 const DELAY = 200;
@@ -103,28 +103,27 @@ function sizeText(bytes: number): string {
 function rowFor(response: Element): HTMLTableRowElement | null {
     const valueOf = (name: string) => response.getElementsByTagNameNS(DAV, name)[0]?.textContent ?? '';
     const path = valueOf('href');
-    const isFolder = path.endsWith('/');
+    const isForFolder = path.endsWith('/');
     const names = decodedNames(path).slice(decodedNames(location.pathname).length);
     const name = names.pop();
     if (name === undefined) return null;
+    const suffix = isForFolder ? '/' : '';
+    // What the server would write too: relative, but without a colon, which would end the scheme of a URL.
+    const relative = path.split('/').slice(-names.length - 1 - suffix.length).join('/').replaceAll(':', '%3A');
     const link = element('a', {
-        ...isFolder ? { className: 'folder' } : {},
-        href: isFolder ? path + location.search : path,
-        title: name,
-        textContent: isFolder ? `${name}/` : name,
+        href: isForFolder ? relative + location.search : relative,
+        textContent: name + suffix,
     });
     const size = valueOf('getcontentlength');
     const time = valueOf('getlastmodified');
     return element(
         'tr',
         {},
-        element('td', { className: 'link' }, link, ...names.length === 0 ? [] : [
+        element('td', {}, link, ...names.length === 0 ? [] : [
             element('span', { className: 'place', textContent: `${names.join('/')}/` }),
         ]),
-        element('td', { className: 'size', textContent: size === '' ? '-' : sizeText(Number(size)) }),
-        element('td', { className: 'date' }, time === '' ? '-' : element('time', {
-            dateTime: new Date(time).toISOString().replace('.000', ''),
-        })),
+        element('td', {}, size === '' ? '-' : sizeText(Number(size))),
+        element('td', {}, time === '' ? '-' : new Date(time).toISOString().replace(/T(.{5}).*/, ' $1Z')),
     );
 }
 
@@ -147,7 +146,7 @@ const hasAll = (name: string, words: string[]) => words.every((it) => fold(name)
 function narrowed(words: string[]): HTMLTableRowElement[] | null {
     if (complete === null || complete.order !== order() || performance.now() - complete.time > FRESH) return null;
     if (!complete.words.every((old) => words.some((it) => hasAll(it, [old])))) return null;
-    const rows = [...known.values()].filter((row) => hasAll(row.querySelector('a')!.title, words));
+    const rows = [...known.values()].filter((row) => hasAll(nameOf(row.querySelector('a')!), words));
     return rows.length <= FEW ? rows : null; // the last ones can be more
 }
 
@@ -171,9 +170,9 @@ const results: Rows = async (signal) => {
         if (signal.aborted) return [];
         sayCount(rows.length);
         if (rows.length <= limit) complete = request;
-        const isFolder = (row: HTMLTableRowElement) => row.querySelector('a.folder') !== null;
+        const isForFolder = (row: HTMLTableRowElement) => isFolder(row.querySelector('a')!);
         const shown = rows.slice(0, limit);
-        known = new Map([...shown.filter(isFolder), ...shown.filter((it) => !isFolder(it))].map((row) => {
+        known = new Map([...shown.filter(isForFolder), ...shown.filter((it) => !isForFolder(it))].map((row) => {
             const html = row.outerHTML;
             return [html, known.get(html) ?? row];
         }));
