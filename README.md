@@ -157,3 +157,6 @@ sudo apt install litmus uidmap
 The tests of `kdav-web` use the page in Chromium and Firefox, with a real server on the same dataset. The first run
 downloads both browsers. If they need packages that are not installed, run `npx playwright install-deps` in `kdav-web`.
 A report is in `kdav-web/build/reports/playwright`.
+
+GitHub runs all of this for every pull request and for every push to `master`. `.github/workflows/build.yml` has the
+commands that prepare a new Ubuntu 26.04 for it.
