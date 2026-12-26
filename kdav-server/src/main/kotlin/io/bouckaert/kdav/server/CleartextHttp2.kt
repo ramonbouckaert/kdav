@@ -25,7 +25,9 @@ import java.io.IOException
 internal fun NettyApplicationEngine.Configuration.cleartextHttp2() {
     enableH2c = true
     channelPipelineConfig = {
-        addBefore(context(HttpServerUpgradeHandler::class.java).name(), null, NoUpgrade)
+        val upgrade = context(HttpServerUpgradeHandler::class.java).name()
+        addBefore(upgrade, null, NoUpgrade)
+        addBefore(upgrade, null, Http1Bodies())
         addLast(Http2Start(responseWriteTimeoutSeconds))
     }
 }
@@ -47,6 +49,7 @@ private class Http2Start(private val writeTimeout: Int) : ChannelInboundHandlerA
     override fun userEventTriggered(context: ChannelHandlerContext, event: Any) {
         if (event is PriorKnowledgeUpgradeEvent) {
             val pipeline = context.pipeline()
+            @Suppress("DEPRECATION") // Ktor uses it.
             val decoder = pipeline.get(Http2MultiplexCodec::class.java).decoder()
             decoder.frameListener(HostFromAuthority(decoder.frameListener()))
             // Ktor does this only for HTTP/1.1.
