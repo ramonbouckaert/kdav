@@ -61,13 +61,25 @@ export async function isFile(path: string): Promise<boolean> {
     return true;
 }
 
-/** Creates a folder unless it exists already, and says whether it did. */
+/** Creates a folder unless it exists already, and says whether it did. If there is a file, that is a failure. */
 export async function createFolder(path: string): Promise<boolean> {
     try {
         await send('MKCOL', path);
         return true;
     } catch (failure) {
-        if (hasStatus(failure, 405)) return false;
+        if (hasStatus(failure, 405) && await isFolder(path)) return false;
+        throw failure;
+    }
+}
+
+/** Whether there is a folder at this [path], which ends with a slash. With that, kdav does not find a file. */
+async function isFolder(path: string): Promise<boolean> {
+    try {
+        await send('HEAD', path);
+        return true;
+    } catch (failure) {
+        if (hasStatus(failure, 404)) return false;
+        if (hasStatus(failure, 403)) return true; // people can add files even to a folder that they cannot read
         throw failure;
     }
 }

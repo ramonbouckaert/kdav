@@ -1,3 +1,4 @@
+import { chmod } from 'node:fs/promises';
 import { expect, test } from './support/test';
 
 test('dropped files are uploaded', async ({ view, folder }) => {
@@ -93,13 +94,34 @@ test.describe('dropped folders', () => {
         expect(await Promise.all(['a/old', 'a/both'].map(folder.read))).toEqual(['old', 'new']);
     });
 
-    test('do not replace a file', async ({ view, folder, disk }) => {
-        await folder.write('a', 'file');
-        await disk.write('a/b');
+    test('do not replace a file, whether there is something in them or not', async ({ view, folder, disk }) => {
+        for (const name of ['empty', 'full']) await folder.write(name, 'file');
+        await disk.create('empty');
+        await disk.write('full/a/b');
+        await disk.write('other');
         await view.open();
+        const uploads = view.requests('PUT');
+        await view.dropFromDisk(...['empty', 'full', 'other'].map(disk.at));
+        await expect(view.names()).toHaveCount(3);
+        await expect(view.failures).toHaveText([
+            'empty There is something with this name already.',
+            'full There is something with this name already.',
+        ]);
+        expect(uploads).toHaveLength(1); // nothing that is in the folder, because that would fail too
+        expect(await folder.content()).toEqual(['empty', 'full', 'other']);
+    });
+
+    test('are added to those that nobody can look into', async ({ view, folder, disk }) => {
+        await folder.create('a');
+        await chmod(folder.at('a'), 0o333);
+        await disk.write('a/b', 'content');
+        await view.open();
+        const uploads = view.requests('PUT');
         await view.dropFromDisk(disk.at('a'));
-        await expect(view.failures).toHaveText(['a/b The folder that it belongs in is not there any more.']);
-        expect(await folder.content()).toEqual(['a']);
+        await expect.poll(() => uploads.length).toBe(1);
+        await expect(view.status).toBeHidden();
+        await chmod(folder.at('a'), 0o755);
+        expect(await folder.read('a/b')).toBe('content');
     });
 
     test('can be cancelled before what is in them', async ({ view, folder, disk }) => {
