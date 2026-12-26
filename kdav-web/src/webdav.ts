@@ -14,6 +14,7 @@ const reasons: Record<number, string> = {
     405: TAKEN,
     409: 'The folder that it belongs in is not there any more.',
     412: TAKEN,
+    414: 'The name is too long.',
     423: 'Somebody has locked it.',
     507: 'There is not enough space.',
 };

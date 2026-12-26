@@ -28,6 +28,24 @@ test.describe('kdav refuses', () => {
         expect(await folder.content()).toEqual(['a/']);
     });
 
+    test('a name that is too long', async ({ view, folder }) => {
+        await folder.write('a');
+        await view.open();
+        const longest = 'x'.repeat(255);
+        await view.addFolder(longest);
+        await expect(view.row(longest)).toBeVisible();
+        const reason = 'The name is too long.';
+        for (const name of ['x'.repeat(256), 'ü'.repeat(128)]) { // which has as many bytes
+            await view.addFolder(name);
+            await expect(view.failures).toHaveText([`${name} ${reason}`]);
+            await view.rename('a', name);
+            await expect(view.failures).toHaveText([`a ${reason}`]);
+            await view.picker.setInputFiles({ name, mimeType: '', buffer: Buffer.from('') });
+            await expect(view.failures).toHaveText([`${name} ${reason}`]);
+        }
+        expect(await folder.content()).toEqual(['a', `${longest}/`]);
+    });
+
     test('changes in a folder that has become read-only', async ({ view, folder }) => {
         await folder.write('a');
         await view.open();
