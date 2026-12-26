@@ -92,15 +92,15 @@ tr.parent td:first-child a::before {
     width: auto;
 }
 
-/* The script shows other times, so nobody should see those before. They appear without it too if it takes too long. */
+/* The script puts the rows in order. They appear without it too if it takes too long. */
 @media (scripting: enabled) {
-    #list:not(.local) td:nth-child(3) {
+    #list:not(.scripted) tbody {
         animation: hidden 2s step-end;
     }
 }
 @keyframes hidden {
     from {
-        color: transparent; /* not visibility, with which Chrome forgets the background of the row */
+        opacity: 0;
     }
 }
 

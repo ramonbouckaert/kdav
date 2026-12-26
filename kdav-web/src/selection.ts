@@ -1,5 +1,8 @@
 /* Which entries of the list are selected. Rows are replaced when the list changes, so this remembers their URLs. */
 
+import { list } from './page';
+import { linkOf } from './rows';
+
 let selected = new Set<string>();
 /** Where a selection with the Shift key starts. */
 let anchor: string | null = null;
@@ -9,12 +12,10 @@ type Direction = 'above' | 'below';
 /** What the arrow keys have added to the selection since it was made, all in one direction. */
 let added: { direction: Direction; urls: string[] } = { direction: 'below', urls: [] };
 
-const urlIn = (link: HTMLAnchorElement) => link.getAttribute('href')!;
+const urlIn = (link: HTMLAnchorElement) => link.pathname; // the rest is the order of the list, which can change
 
 /** The rows of all entries. The parent directory is one of them. */
-const rows = () => [...document.querySelectorAll<HTMLTableRowElement>('#list tbody tr')];
-
-const linkOf = (row: HTMLTableRowElement) => row.querySelector('a')!;
+const rows = () => [...list.rows];
 
 /** The link of the entry that [target] is in, if it is in one. */
 export function linkAt(target: Element): HTMLAnchorElement | null {

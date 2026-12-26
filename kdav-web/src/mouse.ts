@@ -9,6 +9,7 @@ import {
     extendSelection, isParent, linkAt, linksBetween, select, selectAll, selectedLinks, selectNext, selectOnly,
     selectUpTo, toggle,
 } from './selection';
+import { header } from './page';
 import { statusBox } from './status';
 import { nameOf } from './webdav';
 
@@ -31,9 +32,6 @@ interface Drag {
     /** Null until the mouse has moved far enough. */
     box: HTMLElement | null;
 }
-
-/** The header of the page. No box can be drawn over this, or over the status at the bottom. */
-const header = document.querySelector('h1')!;
 
 let drag: Drag | null = null;
 /** Whether a box was drawn since the button was pressed. The browser takes that for a click too. */
@@ -60,6 +58,7 @@ function endDrag() {
 function draw() {
     if (!drag?.box) return;
     const { start, end, others, box } = drag;
+    // No box can be drawn over the header, or over the status at the bottom.
     const ceiling = header.getBoundingClientRect().bottom;
     const floor = statusBox.hidden ? Infinity : statusBox.getBoundingClientRect().top;
     if (end.y < EDGE) scrollBy(0, -SPEED);

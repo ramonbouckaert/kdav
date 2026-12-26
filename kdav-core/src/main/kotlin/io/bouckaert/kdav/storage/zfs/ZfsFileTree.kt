@@ -3,6 +3,7 @@ package io.bouckaert.kdav.storage.zfs
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileTree
 import io.bouckaert.kdav.storage.filesystem.OpenDirectory
+import io.bouckaert.kdav.storage.filesystem.OpenListing
 import io.bouckaert.kdav.storage.filesystem.SNAPSHOT_DIRECTORY
 import io.bouckaert.kdav.storage.linux.Mount
 import io.bouckaert.kdav.storage.linux.NativeCalls
@@ -51,11 +52,10 @@ internal class ZfsFileTree(private val names: StoredNames) : FileTree {
 
     override fun exists(path: Path): Boolean = Files.exists(path, NOFOLLOW_LINKS)
 
-    override fun list(directory: Path): List<Path> = try {
-        Files.newDirectoryStream(directory).use { it.toList() }
-    } catch (e: DirectoryIteratorException) {
-        throw e.cause!! // the IOException that it is about
-    }
+    override fun list(directory: Path): List<Path> =
+        read(directory).use { listing -> generateSequence { listing.next() }.toList() }
+
+    override fun read(directory: Path): OpenListing = ZfsListing(directory)
 
     override fun open(directory: Path): OpenDirectory = ZfsDirectory(directory)
 
@@ -90,6 +90,19 @@ internal class ZfsFileTree(private val names: StoredNames) : FileTree {
 
     override fun deleteIfExists(path: Path) {
         Files.deleteIfExists(path)
+    }
+
+    private class ZfsListing(directory: Path) : OpenListing {
+        private val stream = Files.newDirectoryStream(directory)
+        private val paths = stream.iterator()
+
+        override fun next(): Path? = try {
+            if (paths.hasNext()) paths.next() else null
+        } catch (e: DirectoryIteratorException) {
+            throw e.cause!! // the IOException that it is about
+        }
+
+        override fun close() = stream.close()
     }
 
     /** The directory that was at [path] when it was opened. After that, Linux knows it by a file descriptor. */

@@ -101,35 +101,35 @@ test('rows that are the same are not replaced', async ({ view, folder, page }) =
     await expect(view.row('a')).toHaveClass('marked');
 });
 
-test('the list is sent only if it has changed', async ({ view, folder, page }) => {
+test('rows are sent only if they have changed', async ({ view, folder, page }) => {
     await folder.write('a', 'old', new Date('2026-01-01'));
-    const statuses: number[] = [];
-    page.on('response', (it) => isRefresh(it.request()) && statuses.push(it.status()));
+    const answers: Promise<string>[] = [];
+    page.on('response', (it) => isRefresh(it.request()) && answers.push(it.text()));
+    /** The rows that have come since the last time. */
+    const newRows = async () => (await Promise.all(answers.splice(0))).flatMap((it) => it.split('<tr').slice(1))
+        .filter((it) => !/^ data-(keep=\d+-\d+|version=[0-9a-f]{32})>$/.test(it));
     await view.open('?C=N&O=A');
-    expect(statuses).toEqual([304]);
+    expect(answers).toHaveLength(1);
+    expect(await newRows()).toEqual([]);
 
     await folder.write('a', 'new', new Date('2026-01-01')); // which looks the same
-    await expect.poll(() => statuses.length).toBeGreaterThan(1);
+    await expect.poll(() => answers.length).toBeGreaterThan(0);
     await page.waitForTimeout(1500); // until everything about that has been said
-    expect(new Set(statuses)).toEqual(new Set([304]));
+    // Between writing the file and setting its time, it looked different.
+    expect((await newRows()).every((it) => it.includes('>a<'))).toBe(true);
 
-    await view.setVisible(false);
-    await view.setVisible(true);
-    statuses.length = 0;
-    await expect.poll(() => statuses).toEqual([304]);
-
-    statuses.length = 0;
     await view.addFolder('b'); // the page asks after its own change, and when it hears of that
     await expect(view.names()).toHaveText(['b/', 'a']);
     await page.waitForTimeout(1500);
-    expect(statuses.filter((it) => it !== 304)).toHaveLength(1);
+    const rows = await newRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain('>b/<');
 
-    statuses.length = 0;
     await view.search.fill('b');
     await expect(view.names()).toHaveText(['b/']);
     await view.search.fill('');
     await expect(view.names()).toHaveText(['b/', 'a']);
-    expect(statuses).toEqual([304]);
+    expect(await newRows()).toEqual([]);
 });
 
 test('only one request at a time loads the list, and the last answer is current', async ({ view, folder, page }) => {
@@ -156,10 +156,9 @@ test('only the rows that have changed are sent, and the list is the same as a ne
 }) => {
     const day = (it: number) => new Date(Date.UTC(2026, 0, it));
     for (let it = 1; it <= 20; it++) await folder.write(`file ${it}`, 'x', day(it));
-    const answers: Promise<{ status: number; size: number }>[] = [];
+    const answers: Promise<number>[] = [];
     page.on('response', (it) => {
-        if (!isRefresh(it.request()) || ![200, 226].includes(it.status())) return; // it can also be gone at the end
-        answers.push(it.text().then((text) => ({ status: it.status(), size: text.length })));
+        if (isRefresh(it.request()) && it.ok()) answers.push(it.text().then((text) => text.length));
     });
     await view.open();
     const all = await page.locator('#list tbody').innerHTML();
@@ -181,10 +180,7 @@ test('only the rows that have changed are sent, and the list is the same as a ne
         await expect.poll(() => answers.length).toBeGreaterThan(count);
         await page.waitForTimeout(1200); // until everything about that has been said
     }
-    for (const { status, size } of await Promise.all(answers)) {
-        expect(status).toBe(226);
-        expect(size).toBeLessThan(all.length / 4);
-    }
+    for (const size of await Promise.all(answers)) expect(size).toBeLessThan(all.length / 4);
     const isOld = await view.rows.evaluateAll((all) => all.map((it) => 'isOld' in it));
     expect(isOld.filter((it) => it)).toHaveLength(17); // all but the two that were replaced and the one that is gone
     await expect(view.names().filter({ hasText: new RegExp(`^${focused}$`) })).toBeFocused();
@@ -196,14 +192,14 @@ test('only the rows that have changed are sent, and the list is the same as a ne
 test('the whole list comes if the server does not know the old one', async ({ view, folder, page }) => {
     await folder.write('a');
     await page.route((url) => url.search.includes('action=rows'), (route) => route.fallback({
-        headers: { ...route.request().headers(), 'if-none-match': '"0"' },
+        url: route.request().url().replace(/since=.*/, 'since=0'),
     }));
-    const statuses: number[] = [];
-    page.on('response', (it) => isRefresh(it.request()) && statuses.push(it.status()));
+    const answers: Promise<string>[] = [];
+    page.on('response', (it) => isRefresh(it.request()) && answers.push(it.text()));
     await view.open('?C=N&O=A');
     await folder.write('b');
     await expect(view.names()).toHaveText(['a', 'b']);
-    expect(new Set(statuses)).toEqual(new Set([200]));
+    expect((await Promise.all(answers)).some((it) => it.includes('data-keep'))).toBe(false);
 });
 
 function isScript({ pathname }: URL) {

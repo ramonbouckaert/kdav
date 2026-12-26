@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { createServer, request, type Server } from 'node:http';
+import { createServer, type IncomingMessage, request, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 /**
@@ -11,6 +11,8 @@ export class SlowServer {
     private readonly server: Server;
     private resume: (() => void) | null = null;
     private stopped: Promise<void> | null = null;
+    /** How much of a page passes before the rest has to wait. */
+    private limit = Infinity;
 
     private constructor(server: Server) {
         this.server = server;
@@ -23,7 +25,8 @@ export class SlowServer {
             const forwarded = request(target + url, { method, headers }, (response) => {
                 outgoing.writeHead(response.statusCode!, response.headers);
                 outgoing.flushHeaders();
-                response.pipe(outgoing);
+                if (response.headers['content-type']?.startsWith('text/html')) void slow.passOn(response, outgoing);
+                else response.pipe(outgoing);
             });
             forwarded.on('error', () => outgoing.destroy());
             outgoing.on('close', () => forwarded.destroy());
@@ -34,6 +37,34 @@ export class SlowServer {
         await once(server, 'listening');
         const slow = new SlowServer(server);
         return slow;
+    }
+
+    /** Passes on only the first [limit] bytes of a page. */
+    stopPages(limit: number) {
+        this.limit = limit;
+        this.stopUploads();
+    }
+
+    resumePages() {
+        this.limit = Infinity;
+        this.resumeUploads();
+    }
+
+    private async passOn(page: IncomingMessage, outgoing: ServerResponse) {
+        let length = 0;
+        try {
+            for await (const some of page as AsyncIterable<Buffer>) {
+                const start = Math.max(0, this.limit - length);
+                length += some.length;
+                outgoing.write(some.subarray(0, start));
+                if (start >= some.length) continue;
+                await this.stopped;
+                outgoing.write(some.subarray(start));
+            }
+            outgoing.end();
+        } catch {
+            outgoing.destroy(); // one side has lost the connection
+        }
     }
 
     /** Takes no more of any upload than what fits into the buffers of the connection. */

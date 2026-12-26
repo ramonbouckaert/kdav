@@ -119,21 +119,28 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
 
 ### The browser page
 
-GET on a collection returns a page. `Listing` fills `{path}`, `{rows}`, `{version}` and `{can}` in the built
-`index.html` of `kdav-web`, and has to work without JavaScript. The script only adds changes and a search, for which it
-makes ordinary WebDAV requests. It makes the rows of search results itself (`search.ts`), and they have to be like those
-of `Listing`. If somebody types more, it looks for that in the results that it has, so it has to compare names like the
-server (`foldCase`).
+GET on a collection returns a page. `Listing` fills `{path}`, `{rows}` and `{can}` in the built `index.html` of
+`kdav-web`. The script adds changes and a search, for which it makes ordinary WebDAV requests. It makes the rows of
+search results itself (`search.ts`), and they have to be like those of `Listing`. If somebody types more, it looks for
+that in the results that it has, so it has to compare names like the server (`foldCase`).
+
+A folder can have any number of files, so nothing between the disk and the browser may wait for all of them. The store
+gives members in parts (`membersInParts`), each in a `session.io` of its own, and their rows are sent before the next
+part is read. That is why they are in no order, with sizes in bytes and times to the second: `rows.ts` puts them in
+order while they arrive, and shows them for people. The script is `async`, so the end of the page is not there yet when
+it starts. Chromium does not match `:last-child` in a table that is still arriving, nor does it tell the script if the
+connection is lost. Without JavaScript, `<noscript>` leads to `?action=sorted`, which the server puts in order, and for
+which it does need all members first. The two orders have to agree (`Listing.Order` and `rows.ts`).
 
 While the page is visible, `?action=watch` sends it an event when something has changed (`WatchStore`, with inotify),
 and it asks for the list again. The events say nothing about what has changed, so they need no snapshots and no other
-check of permissions. `?action=rows` is only the rows, with an entity tag, so that a list is not sent if it is the same.
-The page itself must not have one (see `sendListing`). `ListingVersions` remembers which rows there were in the last
-lists, and then the answer has only what is different (226, RFC 3229), which `list.ts` puts together.
+check of permissions. `?action=rows` is only the rows. The last one always has the version of the list, which is known
+only then, and without it the list is not complete. `ListingVersions` remembers which rows there were in the last lists.
+If the script says which one it has (`since`), the answer has only what is different, which `list.ts` puts together.
 
 Without compression, rows are nearly all that is sent, so they have nothing twice: no end tags, classes or titles, and
 only relative URLs. The style finds the picture for a file by the end of its `href`, and the script takes the name from
-there too. Times are in UTC, until the script changes them.
+there too.
 
 After a change to `index.html`, rebuild and restart kdav.
 

@@ -5,6 +5,7 @@ import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.filesystem.OpenListing
 import io.bouckaert.kdav.storage.metadata.ReservedNames
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
@@ -87,6 +88,13 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
         if (pathOf(source).isWithin(stored(path))) throw StoreException(Reason.Forbidden)
         return newMember(path)
     }
+
+    /** Reads what is in [directory] one by one. [nextMember] says what that is. */
+    fun read(directory: Entry): OpenListing = files.read(directory.path)
+
+    /** The next member of the collection that this [listing] is of, or null if that was all. */
+    fun nextMember(listing: OpenListing): Entry? =
+        generateSequence { listing.next() }.filterNot { it in ReservedNames }.firstNotNullOfOrNull { files.entry(it) }
 
     fun membersOf(directory: Entry): List<Entry> =
         files.list(directory.path)

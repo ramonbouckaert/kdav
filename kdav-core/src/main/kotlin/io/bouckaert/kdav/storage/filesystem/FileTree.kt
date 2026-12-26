@@ -14,6 +14,9 @@ internal interface FileTree {
     /** The paths of everything in [directory]. */
     fun list(directory: Path): List<Path>
 
+    /** The same one by one, without waiting for all of them. */
+    fun read(directory: Path): OpenListing
+
     /** Opens [directory], for as long as something in it is needed. */
     fun open(directory: Path): OpenDirectory
 

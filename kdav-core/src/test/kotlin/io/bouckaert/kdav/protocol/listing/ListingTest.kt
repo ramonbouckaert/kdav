@@ -42,7 +42,9 @@ class ListingTest {
         }.toList()
     }
 
-    private suspend fun WebDavTestScope.rows(path: String) = rows(send("GET", path))
+    /** The rows of the page for browsers without JavaScript. The other one has them in any order. */
+    private suspend fun WebDavTestScope.rows(path: String) =
+        rows(send("GET", path + (if ('?' in path) "&" else "?") + "action=sorted"))
 
     private fun Path.modifiedAt(year: Int, month: Int, day: Int) {
         val time = LocalDateTime.of(year, month, day, 9, 5).toInstant(ZoneOffset.UTC)
@@ -107,7 +109,7 @@ class ListingTest {
         send("PUT", "/c/a", "x")
         val response = send("GET", "/c")
         assertEquals("/c/", response.headers["Content-Location"])
-        assertEquals(rows("/c/"), rows(response))
+        assertEquals(rows(send("GET", "/c/")), rows(response))
         // Or the browser would look for them next to the folder.
         assertContains(response.bodyAsText(), """<head><base href="/c/">""")
         assertFalse("<base" in text("/c/"))
@@ -212,7 +214,6 @@ class ListingTest {
         assertEquals("frame-ancestors 'self'", send("GET", "/").headers["Content-Security-Policy"])
     }
 
-    /** The script shows the time where the user is instead. */
     @Test
     fun `times are in UTC`() = webDavTest {
         val time = Instant.parse("2026-02-03T04:05:06Z")
@@ -256,7 +257,7 @@ class ListingTest {
         assertEquals("private, no-cache", response.headers["Cache-Control"])
         file.writeText("longer")
         val since = propfind("/").value("/", "getlastmodified")!!
-        assertEquals("6 B", rows(send("GET", "/") { headers["If-Modified-Since"] = since }).single().size)
+        assertEquals("6", rows(send("GET", "/") { headers["If-Modified-Since"] = since }).single().size)
     }
 
     @Test
@@ -266,38 +267,47 @@ class ListingTest {
         assertContains(rows("/").single().date, LocalDateTime.now().year.toString())
     }
 
+    /** What the script gets: sizes in bytes, and times to the second, so that it can put rows in order. */
+    @Test
+    fun `the page has the rows as they are, and says where they are in order`() = webDavTest {
+        send("MKCOL", "/c")
+        val file = directory.resolve("c/a").apply { withLength(55_000) }
+        Files.setLastModifiedTime(file, FileTime.from(Instant.parse("2026-02-03T04:05:06Z")))
+        send("MKCOL", "/c/d")
+        val rows = rows(send("GET", "/c/?C=N&O=A"))
+        assertEquals(listOf("../", "a", "d/"), rows.map { it.href }.sorted())
+        assertEquals("../", rows.first().href)
+        assertEquals(Row("a", "a", "55000", "2026-02-03 04:05:06Z"), rows.single { it.name == "a" })
+        val refresh = """<noscript><meta http-equiv="refresh" content="0;url=%s"></noscript>"""
+        assertContains(text("/c/?C=N&O=A"), refresh.format("?C=N&amp;O=A&amp;action=sorted"))
+        assertContains(text("/c/"), refresh.format("?action=sorted"))
+        assertFalse("<noscript>" in text("/c/?action=sorted"))
+    }
+
     /** What the page has of a list, and the version of that. */
-    private suspend fun WebDavTestScope.pageRows(url: String): Pair<String, String> {
-        val page = text(url)
-        val version = Regex(""" data-version="([0-9a-f]{32})"""").find(page)!!.groupValues[1]
-        return page.substringAfter("<tbody>\n").substringBefore("</tbody>") to "\"$version\""
+    private suspend fun WebDavTestScope.pageRows(url: String): Pair<List<String>, String> =
+        listOfRows(text(url).substringAfter("<tbody>\n").substringBefore("</tbody>"))
+
+    private fun listOfRows(html: String): Pair<List<String>, String> {
+        val rows = html.split("<tr").drop(1)
+        val version = Regex(""" data-version=([0-9a-f]{32})>""").matchEntire(rows.last())!!.groupValues[1]
+        return rows.dropLast(1) to version
     }
 
     @Test
-    fun `the script can load the rows alone, and only if they have changed`() = webDavTest {
+    fun `the script can load the rows alone`() = webDavTest {
         send("MKCOL", "/c")
         send("PUT", "/c/b", "x")
         send("PUT", "/c/a", "xy")
-        for ((page, url) in mapOf("/c/" to "/c/?action=rows", "/c/?C=N&O=A" to "/c/?C=N&O=A&action=rows")) {
-            val (rows, version) = pageRows(page)
-            val (get, head) = listOf("GET", "HEAD").map { send(it, url) }
-            assertEquals(rows, get.bodyAsText())
-            for (response in listOf(get, head)) {
-                assertEquals(200, response.status.value)
-                assertEquals("text/html; charset=UTF-8", response.headers["Content-Type"])
-                assertEquals("no-store", response.headers["Cache-Control"])
-                assertEquals("frame-ancestors 'self'", response.headers["Content-Security-Policy"])
-                assertEquals(version, response.headers["ETag"])
-            }
-            val same = send("GET", url) { headers["If-None-Match"] = version }
-            assertEquals(304, same.status.value)
-            assertEquals(version, same.headers["ETag"])
-            assertEquals(304, status("GET", url, "If-None-Match" to "W/$version")) // proxies can do that
+        val (get, head) = listOf("GET", "HEAD").map { send(it, "/c/?action=rows") }
+        assertEquals(pageRows("/c/"), listOfRows(get.bodyAsText()))
+        for (response in listOf(get, head)) {
+            assertEquals(200, response.status.value)
+            assertEquals("text/html; charset=UTF-8", response.headers["Content-Type"])
+            assertEquals("no-store", response.headers["Cache-Control"])
+            assertEquals("frame-ancestors 'self'", response.headers["Content-Security-Policy"])
         }
-        val (_, version) = pageRows("/c/?C=N&O=A")
-        assertEquals(200, status("GET", "/c/?C=N&O=D&action=rows", "If-None-Match" to version))
-        send("PUT", "/c/a", "xyz")
-        assertEquals(200, status("GET", "/c/?C=N&O=A&action=rows", "If-None-Match" to version))
+        assertEquals("", head.bodyAsText())
     }
 
     /** RFC 4918 section 15.6 would want it as a property too. */
@@ -314,52 +324,36 @@ class ListingTest {
         assertEquals(404, status("GET", "/missing/?action=rows"))
         val (_, version) = pageRows("/c/")
         Files.setPosixFilePermissions(directory.resolve("c"), PosixFilePermissions.fromString("-wx------"))
-        assertEquals(403, status("GET", "/c/?action=rows"))
-        assertEquals(403, status("GET", "/c/?action=rows", "If-None-Match" to version))
+        for (query in listOf("", "?action=sorted", "?action=rows", "?action=rows&since=$version")) {
+            assertEquals(403, status("GET", "/c/$query"), query)
+        }
     }
 
     @Test
     fun `the script gets only the rows that have changed since a version that kdav remembers`() = webDavTest {
         send("MKCOL", "/c")
         for (name in listOf("a", "b", "c", "d", "e")) send("PUT", "/c/$name", name)
-        val page = "/c/?C=N&O=A"
-        val (old, version) = pageRows(page)
+        val (old, version) = pageRows("/c/")
+        val same = listOfRows(text("/c/?action=rows&since=$version"))
+        assertEquals(listOf(" data-keep=0-5>") to version, same)
+
         send("PUT", "/c/b", "longer")
         send("DELETE", "/c/d")
-        val (new, newVersion) = pageRows(page)
-        val response = send("GET", "$page&action=rows") {
-            headers["If-None-Match"] = "\"other\", $version"
-            headers["A-IM"] = "vcdiff, kdav-rows"
+        val (changes, newVersion) = listOfRows(text("/c/?action=rows&since=$version"))
+        assertContains(changes.single { "data-keep" !in it }, "<td>6<td>")
+        val rows = changes.flatMap { row ->
+            val kept = Regex(" data-keep=(\\d+)-(\\d+)>").matchEntire(row) ?: return@flatMap listOf(row)
+            val (first, last) = kept.destructured
+            old.slice(first.toInt()..last.toInt())
         }
-        assertEquals(226, response.status.value)
-        assertEquals("kdav-rows", response.headers["IM"])
-        assertEquals(version, response.headers["Delta-Base"])
-        assertEquals(newVersion, response.headers["ETag"])
-        val changes = response.bodyAsText().split("<tr").drop(1)
-        assertEquals(" data-keep=0-1>", changes[0]) // the parent, and a
-        assertContains(changes[1], "6 B")
-        assertEquals(listOf(" data-keep=3-3>", " data-keep=5-5>"), changes.drop(2))
-        val rows = old.split("<tr").drop(1)
-        assertEquals(new, listOf(rows[0], rows[1], changes[1], rows[3], rows[5]).joinToString("") { "<tr$it" })
+        assertEquals(pageRows("/c/"), rows to newVersion)
     }
 
     @Test
-    fun `the script gets all rows if it cannot use anything else`() = webDavTest {
+    fun `the script gets all rows if kdav does not know its version`() = webDavTest {
         send("PUT", "/a", "x")
-        val (_, version) = pageRows("/")
-        send("PUT", "/b", "x")
-        val (rows, _) = pageRows("/")
-        val requests = listOf(
-            mapOf("If-None-Match" to version), mapOf("A-IM" to "kdav-rows"),
-            mapOf("If-None-Match" to version, "A-IM" to "vcdiff"),
-            mapOf("If-None-Match" to version, "A-IM" to "kdav-rows;q=0"),
-            mapOf("If-None-Match" to "\"other\"", "A-IM" to "kdav-rows"),
-        )
-        for (request in requests) {
-            val response = send("GET", "/?action=rows") { request.forEach { (name, value) -> headers[name] = value } }
-            assertEquals(200, response.status.value, "$request")
-            assertNull(response.headers["IM"])
-            assertEquals(rows, response.bodyAsText())
+        for (since in listOf("", "0", "x&since=")) {
+            assertEquals(pageRows("/"), listOfRows(text("/?action=rows&since=$since")), since)
         }
     }
 }

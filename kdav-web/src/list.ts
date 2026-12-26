@@ -1,11 +1,11 @@
-/* The list of what is in the folder. The server writes it, and this keeps it current. */
+/* The list of what is in the folder. The server sends it, and this puts it in order and keeps it current. */
 
+import { arrivals, list, table } from './page';
+import { inOrder, linkOf, prepare, type Row, updateLinks } from './rows';
 import { restoreSelection } from './selection';
 import { report } from './status';
-import { send } from './webdav';
+import { Failure, send } from './webdav';
 
-const table = document.querySelector<HTMLTableElement>('#list')!;
-const list = table.tBodies[0];
 const allowed = table.dataset.can!.split(' ');
 
 /** What loads the list at the moment, if anything does. */
@@ -23,59 +23,52 @@ let timer: number | undefined;
 export const mayAdd = allowed.includes('add');
 export const mayRemove = allowed.includes('remove');
 
-const timeFormat = new Intl.DateTimeFormat('en-US', {
-    year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-});
-
-/** The server writes times like `2026-12-26 16:27Z`. This shows those in [rows] as they are here. */
-export function showLocalTimes(rows: Iterable<HTMLTableRowElement> = list.rows) {
-    for (const { cells: [, , cell] } of rows) {
-        const [, date, time] = /^(\S+) (\S+Z)$/.exec(cell.textContent) ?? [];
-        if (date === undefined) continue; // there is none, or it has been changed already
-        const parts = Object.fromEntries(
-            timeFormat.formatToParts(new Date(`${date}T${time}`)).map((it) => [it.type, it.value]),
-        );
-        cell.textContent = `${parts.day} ${parts.month} ${parts.year} ${parts.hour}:${parts.minute}`;
-    }
-    table.classList.add('local');
-}
-
 /**
  * Loads the rows of the list, unless the signal says that nobody needs them any more. Rows that are the same as before
  * should be the same elements, which then stay where they are.
  */
-export type Rows = (signal: AbortSignal) => Promise<HTMLTableRowElement[]>;
+export type Rows = (signal: AbortSignal) => Promise<Row[]>;
 
-/** What was in the folder when the server was last asked, and the entity tag that it has given that. */
-let known = { rows: [...list.rows], etag: `"${table.dataset.version}"` };
+/** What was in the folder when the server was last asked, in the order in which it came, and the version. */
+let known: { rows: Row[]; version: string } = { rows: [], version: '' };
+
+/** Takes the version from the end of what has come. Without that, the connection was lost before everything was there. */
+function takeVersion(rows: Row[]): string | undefined {
+    const version = rows.at(-1)?.dataset.version;
+    if (version !== undefined) rows.pop();
+    return version;
+}
 
 /** What is in the folder. The server sends only what has changed, or everything if it does not know any more. */
 const members: Rows = async (signal) => {
-    const query = new URLSearchParams(location.search); // which has the order
-    query.set('action', 'rows');
-    const headers = { 'If-None-Match': known.etag, 'A-IM': 'kdav-rows' };
-    const response = await send('GET', `${location.pathname}?${query}`, headers, { signal });
-    if (response.status === 304) return known.rows;
+    await loaded;
+    const response = await send('GET', `${location.pathname}?action=rows&since=${known.version}`, {}, { signal });
     const page = new DOMParser().parseFromString(`<table>${await response.text()}</table>`, 'text/html');
-    const rows = [...page.querySelectorAll('tr')].flatMap((row) => {
-        if (row.dataset.keep === undefined) return [row];
+    const answer = [...page.querySelectorAll('tr')];
+    const version = takeVersion(answer);
+    if (version === undefined) throw new Failure(0);
+    const rows = answer.flatMap((row) => {
+        if (row.dataset.keep === undefined) {
+            prepare(row);
+            return [row];
+        }
         const [first, last] = row.dataset.keep.split('-').map(Number);
         return known.rows.slice(first, last + 1); // the rows that the server says are the same
     });
-    known = { rows, etag: response.headers.get('ETag') ?? '' };
-    return rows;
+    known = { rows, version };
+    return inOrder(rows);
 };
 
 /** What the list shows. */
 let source = members;
 let loading = new AbortController();
 
-/** Shows other rows in the list, until [showFolder]. If they are [loaded] already, it does not load them now. */
-export function showOther(rows: Rows, loaded?: HTMLTableRowElement[]): Promise<void> {
+/** Shows other rows in the list, until [showFolder]. If they have been [found] already, it does not load them. */
+export function showOther(rows: Rows, found?: Row[]): Promise<void> {
     source = rows;
     loading.abort();
-    if (loaded !== undefined) {
-        show(loaded);
+    if (found !== undefined) {
+        show(found);
         return Promise.resolve();
     }
     const isDone = refresh();
@@ -120,22 +113,74 @@ async function loadUntilCurrent() {
     refreshing = null;
 }
 
+/** In milliseconds. People see that the list grows, but showing it takes time too. */
+const STEP = 1000;
+
+/** If nothing comes for this long, the connection is lost. Chromium does not say so. In milliseconds. */
+const SILENCE = 10_000;
+
+/**
+ * Shows what comes with the page, before all of it is there. Every step has as much as all before it together, or else
+ * a long list would be laid out again and again. If the server is slower than that, there is a step every second. If
+ * the end is missing, there is no version, and then the next refresh loads everything.
+ */
+export const loaded = new Promise<void>((resolve) => {
+    let nextStep: number | undefined;
+    let silence: number | undefined;
+
+    const take = (isEnd: boolean) => {
+        clearTimeout(nextStep);
+        nextStep = undefined;
+        const rows = [...arrivals.rows];
+        const version = isEnd ? takeVersion(rows) : undefined;
+        if (version === undefined) rows.pop(); // it can be incomplete
+        for (const row of rows) {
+            row.remove();
+            prepare(row);
+        }
+        known = { rows: known.rows.concat(rows), version: version ?? '' };
+        if (source === members) show(inOrder(known.rows));
+        if (!isEnd) return;
+        clearTimeout(silence);
+        observer.disconnect();
+        arrivals.remove();
+        resolve();
+    };
+
+    const check = () => {
+        clearTimeout(silence);
+        silence = window.setTimeout(() => take(true), SILENCE);
+        const isEnd = document.readyState !== 'loading'
+            || (arrivals.lastElementChild as Row | null)?.dataset.version !== undefined;
+        if (isEnd || arrivals.childElementCount > Math.max(known.rows.length, 1)) take(isEnd);
+        else nextStep ??= window.setTimeout(() => take(false), STEP);
+    };
+
+    const observer = new MutationObserver(check);
+    observer.observe(arrivals, { childList: true });
+    document.addEventListener('DOMContentLoaded', () => arrivals.isConnected && check());
+    check();
+});
+
+/** Puts the list in the order that the address says now. */
+export function reorder() {
+    if (source === members) show(inOrder(known.rows));
+    else void refresh();
+}
+
 /** Changes the list to these rows. A link that has the keyboard focus keeps it, if it is still there. */
-function show(rows: HTMLTableRowElement[]) {
-    const old = new Set(list.rows);
-    const added = rows.filter((it) => !old.has(it));
-    const href = document.activeElement?.closest('#list tbody a')?.getAttribute('href');
+function show(rows: Row[]) {
+    updateLinks(rows);
+    const path = document.activeElement?.closest<HTMLAnchorElement>('#list tbody a')?.pathname;
     const current = new Set(rows);
-    for (const row of old) if (!current.has(row)) row.remove();
+    for (const row of [...list.rows]) if (!current.has(row)) row.remove();
     // What is in the right place already is not touched.
     let next: Element | null = list.rows[0] ?? null;
     for (const row of rows) {
         if (row === next) next = row.nextElementSibling;
         else list.insertBefore(row, next);
     }
-    showLocalTimes(added);
     restoreSelection();
-    if (!href || document.activeElement?.closest('#list tbody a')) return;
-    rows.map((it) => it.querySelector('a')!).find((it) => it.getAttribute('href') === href)
-        ?.focus({ preventScroll: true });
+    if (!path || document.activeElement?.closest('#list tbody a')) return;
+    rows.map(linkOf).find((it) => it.pathname === path)?.focus({ preventScroll: true });
 }

@@ -5,7 +5,7 @@
 
 import { addFolder, download, remove, rename } from './changes';
 import { element } from './dom';
-import { mayAdd, mayRemove, showLocalTimes } from './list';
+import { loaded, mayAdd, mayRemove, reorder } from './list';
 import { followChanges } from './live';
 import { type MenuItem, showMenu } from './menu';
 import { followMouse, isForList } from './mouse';
@@ -53,8 +53,7 @@ const itemsForFolder = (): MenuItem[] => !mayAdd || isSearching() ? [] : [
 
 document.body.append(statusBox);
 if (mayAdd) document.body.append(picker);
-showLocalTimes();
-followChanges();
+void loaded.then(followChanges); // which asks for what has changed since then
 followMouse();
 followLongPresses();
 addSearch();
@@ -83,6 +82,15 @@ addEventListener('keydown', (event) => {
     if (item === undefined) return;
     event.preventDefault(); // or the letter would be typed into the question
     item.run();
+});
+
+// The links that sort the list would load the page again.
+addEventListener('click', (event) => {
+    const link = (event.target as Element).closest<HTMLAnchorElement>('#list thead a');
+    if (link === null || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    history.replaceState(history.state, '', link.search);
+    reorder();
 });
 
 const hasFiles = (data: DataTransfer | null): data is DataTransfer => data !== null && data.types.includes('Files');

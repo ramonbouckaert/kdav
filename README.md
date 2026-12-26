@@ -37,6 +37,9 @@ delete what is selected too, and R asks for a new name. With the Shift key, a ri
 instead. On phones and tablets, a tap opens a file or folder, and a long press opens the menu. Without JavaScript the
 page only shows the folder.
 
+A long list appears while kdav is still reading the folder, and the page puts it in order as it grows. Without
+JavaScript, it appears when kdav has read all of it.
+
 Browsers also show the files themselves. Scripts in those run, but kdav tells browsers to treat them like those of
 another website. A script in a file that somebody else has uploaded could otherwise do everything that you can.
 

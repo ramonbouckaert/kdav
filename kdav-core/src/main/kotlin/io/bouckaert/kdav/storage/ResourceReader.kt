@@ -1,11 +1,20 @@
 package io.bouckaert.kdav.storage
 
+import kotlinx.coroutines.flow.Flow
+
 /** Finds resources, and reads their content. */
 public interface ResourceReader {
     public suspend fun find(path: ResourcePath): Resource?
 
     /** The members of a collection, in order if it is ordered. */
     public suspend fun members(path: ResourcePath): List<Member>
+
+    /**
+     * Runs [use] with the members of a collection, in parts and in no particular order. Each part comes as soon as it
+     * is known, so there can be any number of members. If the collection cannot be read, this fails before [use].
+     * Members that are added or removed in the meantime can be among them or not.
+     */
+    public suspend fun membersInParts(path: ResourcePath, use: suspend (parts: Flow<List<Member>>) -> Unit)
 
     public suspend fun open(path: ResourcePath): Content
 }

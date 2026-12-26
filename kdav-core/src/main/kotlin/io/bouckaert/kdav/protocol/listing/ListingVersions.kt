@@ -15,9 +15,9 @@ internal class ListingVersions(private val capacity: Int = 1_000_000) {
     fun find(version: String): LongArray? = lists[version]
 
     @Synchronized
-    fun remember(rows: ListingRows) {
-        if (rows.hashes.cost > capacity) return // or it would take the place of all others
-        if (lists.put(rows.version, rows.hashes) == null) total += rows.hashes.cost
+    fun remember(version: String, hashes: LongArray) {
+        if (hashes.cost > capacity) return // or it would take the place of all others
+        if (lists.put(version, hashes) == null) total += hashes.cost
         val oldest = lists.values.iterator()
         while (total > capacity) {
             total -= oldest.next().cost

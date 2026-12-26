@@ -5,6 +5,8 @@
 
 import { element } from './dom';
 import { type Rows, refresh, showFolder, showOther } from './list';
+import { header, table } from './page';
+import { currentOrder, fold, linkOf, prepare } from './rows';
 import { selectNext } from './selection';
 import { decodedNames, isFolder, nameOf, pathOf, send } from './webdav';
 
@@ -73,12 +75,10 @@ const escape = (some: string) => some.replaceAll('&', '&amp;').replaceAll('<', '
 const condition = (word: string) => '<like caseless="yes">'
     + `<prop>${NAME}</prop><literal>%${escape(word.replace(/[\\%_]/g, '\\$&'))}%</literal></like>`;
 
-/** Like the server puts a folder in order: the newest come first, unless the address says something else. */
+/** The same order as in the folder. The server needs it, because it sends only the first results. */
 function order(): string {
-    const parameters = new URLSearchParams(location.search);
-    const column = columns[parameters.get('C') ?? ''];
-    const isDescending = column === undefined || parameters.get('O') === 'D';
-    return `<order caseless="yes"><prop>${column ?? columns.M}</prop>${isDescending ? '<descending/>' : ''}</order>`
+    const { column, isDescending } = currentOrder();
+    return `<order caseless="yes"><prop>${columns[column]}</prop>${isDescending ? '<descending/>' : ''}</order>`
         + `<order caseless="yes"><prop>${NAME}</prop></order>`;
 }
 
@@ -89,15 +89,6 @@ const query = (words: string[]) => '<?xml version="1.0" encoding="UTF-8"?><searc
     + `<where><and>${words.map(condition).join('')}</and></where>`
     + `<orderby>${order()}</orderby>`
     + `<limit><nresults>${limit + 2}</nresults></limit></basicsearch></searchrequest>`;
-
-/** Like `944 B` or `53.7 KiB`, as the server writes it. */
-function sizeText(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    let size = bytes / 1024;
-    let unit = 0;
-    for (; size >= 1024 - 0.05; unit++) size /= 1024; // it would be rounded to 1024.0
-    return `${size.toFixed(1)} ${'KMGTPE'[unit]}iB`;
-}
 
 /** The same row that the server writes for a folder, with the folder that this is in. Null for the searched one. */
 function rowFor(response: Element): HTMLTableRowElement | null {
@@ -111,20 +102,22 @@ function rowFor(response: Element): HTMLTableRowElement | null {
     // What the server would write too: relative, but without a colon, which would end the scheme of a URL.
     const relative = path.split('/').slice(-names.length - 1 - suffix.length).join('/').replaceAll(':', '%3A');
     const link = element('a', {
-        href: isForFolder ? relative + location.search : relative,
+        href: relative,
         textContent: name + suffix,
     });
     const size = valueOf('getcontentlength');
     const time = valueOf('getlastmodified');
-    return element(
+    const row = element(
         'tr',
         {},
         element('td', {}, link, ...names.length === 0 ? [] : [
             element('span', { className: 'place', textContent: `${names.join('/')}/` }),
         ]),
-        element('td', {}, size === '' ? '-' : sizeText(Number(size))),
-        element('td', {}, time === '' ? '-' : new Date(time).toISOString().replace(/T(.{5}).*/, ' $1Z')),
+        element('td', {}, size || '-'),
+        element('td', {}, time === '' ? '-' : new Date(time).toISOString().replace(/T(.{8}).*/, ' $1Z')),
     );
+    prepare(row);
+    return row;
 }
 
 /** The last results of the server, by their HTML before anything has changed that. */
@@ -133,20 +126,13 @@ let known = new Map<string, HTMLTableRowElement>();
 /** What the last results were for, if they were all that there are. */
 let complete: { words: string[]; order: string; time: number } | null = null;
 
-/** Makes texts the same that differ only by case. The server does the same (`foldCase`). */
-const fold = (some: string) => [...some].map((it) => {
-    if (it === 'ı') return it;
-    if (it === 'ẞ') return 'ss';
-    return [...it.toUpperCase()].map((upper) => upper.toLowerCase()).join('');
-}).join('');
-
 const hasAll = (name: string, words: string[]) => words.every((it) => fold(name).includes(fold(it)));
 
 /** The results for these words, if they must all be among the last ones. */
 function narrowed(words: string[]): HTMLTableRowElement[] | null {
     if (complete === null || complete.order !== order() || performance.now() - complete.time > FRESH) return null;
     if (!complete.words.every((old) => words.some((it) => hasAll(it, [old])))) return null;
-    const rows = [...known.values()].filter((row) => hasAll(nameOf(row.querySelector('a')!), words));
+    const rows = [...known.values()].filter((row) => hasAll(nameOf(linkOf(row)), words));
     return rows.length <= FEW ? rows : null; // the last ones can be more
 }
 
@@ -170,7 +156,7 @@ const results: Rows = async (signal) => {
         if (signal.aborted) return [];
         sayCount(rows.length);
         if (rows.length <= limit) complete = request;
-        const isForFolder = (row: HTMLTableRowElement) => isFolder(row.querySelector('a')!);
+        const isForFolder = (row: HTMLTableRowElement) => isFolder(linkOf(row));
         const shown = rows.slice(0, limit);
         known = new Map([...shown.filter(isForFolder), ...shown.filter((it) => !isForFolder(it))].map((row) => {
             const html = row.outerHTML;
@@ -209,8 +195,8 @@ function clearSearch() {
 }
 
 export function addSearch() {
-    document.querySelector('h1')!.prepend(box);
-    document.querySelector('#list')!.after(note);
+    header.prepend(box);
+    table.after(note);
     clear.onclick = clearSearch;
     input.addEventListener('input', () => {
         clear.hidden = input.value === '';
@@ -225,15 +211,6 @@ export function addSearch() {
         if (event.key !== 'ArrowDown') return;
         event.preventDefault();
         selectNext('below');
-    });
-    // The links that sort the list would load the page again, without the search.
-    addEventListener('click', (event) => {
-        const link = (event.target as Element).closest<HTMLAnchorElement>('#list thead a');
-        const isPlain = !event.ctrlKey && !event.metaKey && !event.shiftKey;
-        if (link === null || !isSearching() || event.defaultPrevented || !isPlain) return;
-        event.preventDefault();
-        history.replaceState(history.state, '', link.search);
-        void refresh();
     });
     input.value = history.state?.search ?? '';
     clear.hidden = input.value === '';

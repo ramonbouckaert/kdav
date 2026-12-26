@@ -91,13 +91,83 @@ test('a name that does not fit is shown under the mouse', async ({ view, folder 
     }
 });
 
-test('times in UTC appear only if the script does not come', async ({ view, folder, page }) => {
+test('rows appear only after a while if the script does not come', async ({ view, folder, page }) => {
     await folder.write('a', 'x', new Date('2026-01-04T18:30:00Z'));
     await page.route(({ pathname }) => pathname.endsWith('.js'), (route) => route.abort());
     await page.goto(view.url);
-    await expect(view.date('a')).toHaveCSS('color', 'rgba(0, 0, 0, 0)');
-    await expect(view.date('a')).toHaveCSS('color', 'rgb(0, 0, 0)');
-    await expect(view.date('a')).toHaveText('2026-01-04 18:30Z');
+    const body = page.locator('#list tbody');
+    await expect(body).toHaveCSS('opacity', '0');
+    await expect(body).toHaveCSS('opacity', '1');
+    await expect(view.date('a')).toHaveText('2026-01-04 18:30:00Z');
+});
+
+test.describe('a long list', () => {
+    const COUNT = 2000;
+    const name = (it: number) => `file ${`${it}`.padStart(4, '0')}`;
+    const all = Array.from({ length: COUNT }, (_, it) => name(it));
+
+    test.beforeEach(async ({ folder }) => {
+        await Promise.all(all.map((it) => folder.write(it)));
+    });
+
+    test('is shown in order while the rest is still on its way', async ({ slowView: view, slowServer, page }) => {
+        slowServer.stopPages(60_000);
+        await page.goto(`${view.url}?C=N&O=A`, { waitUntil: 'commit' });
+        const shown = page.locator('#list tbody:not([hidden]) tr:not(.parent)');
+        await expect.poll(() => shown.count()).toBeGreaterThan(100);
+        const names = await shown.locator('a').allTextContents();
+        expect(names.length).toBeLessThan(COUNT);
+        expect(names).toEqual([...names].sort());
+        await expect(shown.first()).toBeVisible();
+        await shown.first().click(); // everything works already
+        await expect(view.selected()).toHaveText([names[0]]);
+
+        slowServer.resumePages();
+        await expect.poll(() => view.names().allTextContents()).toEqual(all);
+        await expect(view.selected()).toHaveText([names[0]]);
+        await expect(page.locator('#list tbody')).toHaveCount(1);
+    });
+
+    test('is completed if the connection is lost', async ({ slowView: view, slowServer, page }) => {
+        slowServer.stopPages(60_000);
+        await page.goto(`${view.url}?C=N&O=A`, { waitUntil: 'commit' });
+        await expect.poll(() => view.rows.count()).toBeGreaterThan(100);
+        slowServer.disconnect();
+        slowServer.resumePages();
+        // Chromium does not tell the script about it, which then waits for a while.
+        await expect.poll(() => view.names().allTextContents(), { timeout: 20_000 }).toEqual(all);
+        await expect(view.status).toBeHidden();
+    });
+});
+
+test('a click on a column sorts the list without loading it again', async ({ view, folder, page }) => {
+    await folder.write('b', 'x', new Date('2026-01-01'));
+    await folder.write('A', 'xyz', new Date('2026-01-02'));
+    await folder.write('c', 'xy', new Date('2026-01-03'));
+    await folder.write('d/e');
+    await view.open();
+    await expect(view.names()).toHaveText(['d/', 'c', 'A', 'b']);
+    const requests = view.requests();
+    const head = page.locator('#list thead');
+    const orders = { 'File Name': ['A', 'b', 'c'], 'File Size': ['b', 'c', 'A'], Date: ['b', 'A', 'c'] };
+    for (const [column, up] of Object.entries(orders)) {
+        const link = head.getByRole('link', { name: column });
+        await link.click();
+        await expect(view.names()).toHaveText(['d/', ...up]);
+        await link.locator('xpath=following-sibling::a').click();
+        await expect(view.names()).toHaveText(['d/', ...[...up].reverse()]);
+    }
+    expect(requests).toEqual([]);
+    await view.names().first().dblclick();
+    await expect(view.names()).toHaveText(['e']);
+    expect(new URL(page.url()).search).toBe('?C=M&O=D');
+});
+
+test('the page for browsers without JavaScript leads back to the other one', async ({ view, folder, page }) => {
+    await folder.write('a');
+    await page.goto(`${view.url}?C=N&O=A&action=sorted`);
+    await expect(page).toHaveURL(`${view.url}?C=N&O=A`);
+    await expect(view.names()).toHaveText(['a']);
 });
 
 test.describe('without JavaScript', () => {
@@ -106,6 +176,7 @@ test.describe('without JavaScript', () => {
     test('the page only shows the folder', async ({ view, folder, page }) => {
         await folder.write('file.txt');
         await page.goto(view.url);
+        await page.waitForURL(/action=sorted/);
         await expect(view.names()).toHaveText(['file.txt']);
         await expect(page.getByRole('button')).toHaveCount(0);
         await expect(view.search).toHaveCount(0);
@@ -118,6 +189,7 @@ test.describe('without JavaScript', () => {
         for (const name of ['a: b.PDF', 'c.zip', 'd.zip/x', 'e']) await folder.write(name, 'x', date);
         for (const query of ['', '?C=N&O=A']) { // which is in the URLs of folders too
             await page.goto(view.url + query);
+            await page.waitForURL(/action=sorted/);
             const pictures = { 'a: b.PDF': 'document', 'c.zip': 'archive', 'd.zip': 'folder', e: 'file' };
             for (const [name, picture] of Object.entries(pictures)) {
                 const image = await view.row(name).locator('a')
@@ -126,6 +198,5 @@ test.describe('without JavaScript', () => {
             }
         }
         await expect(view.date('e')).toHaveText('2026-01-04 18:30Z');
-        await expect(view.date('e')).toHaveCSS('color', 'rgb(0, 0, 0)');
     });
 });
