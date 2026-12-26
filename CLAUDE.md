@@ -67,6 +67,10 @@ Parts are put together only in `Protocol`, `UserParts` (for the engine) and `Zfs
 Responses of any size are written to Ktor's channel, which suspends while the client is slow (`FileContent`,
 `MultiStatus`). Do not use `respondOutputStream`: it keeps one of 64 threads for as long as the client takes.
 
+`kdav-server` also accepts HTTP/2 without TLS (h2c), only from clients that start with it. Ktor's support for that lacks
+a few things that HTTP/1.1 has, such as limits on what it keeps in memory. `CleartextHttp2.kt` and `Http2Bodies.kt` add
+them, so do not set `enableH2c` without those.
+
 A new `DavMethod`, `LiveProperty` or `Report` has to be listed in `Protocol`, in the order that clients get. What a
 resource supports is stated in more places that have to agree: `SupportedMethods` (for `Allow`) and `ComplianceClasses`
 (for the `DAV` header). `Described` is what PROPFIND, REPORT and SEARCH work on, whether it is a resource or a

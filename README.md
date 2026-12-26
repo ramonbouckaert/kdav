@@ -91,6 +91,10 @@ Users can give each other access to their files and folders, with a WebDAV clien
 can log in can therefore find out the names and groups of the Linux users in this file. The ZFS dataset needs
 `acltype=posix` for this (`sudo zfs set acltype=posix xattr=sa <dataset>`).
 
+kdav understands HTTP/1.1 and HTTP/2 on the same port, both without TLS. A proxy can use HTTP/2 if it starts with that at
+once, which is called h2c with prior knowledge. In Caddy, for example, that is `reverse_proxy h2c://127.0.0.1:8080`.
+Browsers use HTTP/2 only with a proxy that adds HTTPS.
+
 The password hashes are enough to log in with, so kdav insists that other Linux users cannot read the file.
 kdav reads it, and looks up the Linux users and their groups, only when it starts.
 

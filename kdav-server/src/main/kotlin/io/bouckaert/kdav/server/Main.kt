@@ -67,7 +67,9 @@ internal fun server(
         this.port = port
     }
     responseWriteTimeoutSeconds = WRITE_TIMEOUT
+    cleartextHttp2()
 }) {
+    install(http2Bodies)
     install(fullUrls)
     if (isSecure) install(clientAddresses) else if (authentication == null) install(localNamesOnly)
     routing { if (authentication == null) webDav(store, isSecure = isSecure) else webDav(store, authentication) }
