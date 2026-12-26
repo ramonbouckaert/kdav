@@ -10,6 +10,7 @@ import io.bouckaert.kdav.storage.zfs.ZfsStore
 import io.bouckaert.kdav.webDav
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.mutableOriginConnectionPoint
@@ -60,10 +61,23 @@ internal fun server(
     host: String,
     port: Int,
     isSecure: Boolean = false,
-) = embeddedServer(Netty, port = port, host = host) {
+) = embeddedServer(Netty, configure = {
+    connector {
+        this.host = host
+        this.port = port
+    }
+    responseWriteTimeoutSeconds = WRITE_TIMEOUT
+}) {
     install(fullUrls)
     routing { if (authentication == null) webDav(store, isSecure = isSecure) else webDav(store, authentication) }
 }
+
+/**
+ * How many seconds a client can take to make room for more of a response before it counts as gone. A slow connection or
+ * a player that is paused needs a while. This is also how long a SEARCH can take to find something, because the headers
+ * are only sent with the start of the body.
+ */
+private const val WRITE_TIMEOUT = 5 * 60
 
 private val serverPart = Regex("^https?://[^/?]*", RegexOption.IGNORE_CASE)
 

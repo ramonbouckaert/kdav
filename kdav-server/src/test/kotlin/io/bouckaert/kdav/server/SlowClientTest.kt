@@ -73,6 +73,14 @@ class SlowClientTest {
         }
     }
 
+    /** Ktor would close the connection after ten seconds. */
+    @Test
+    fun `a download can be paused`() = send("GET /big").use { socket ->
+        assertEquals(200, socket.getInputStream().readHead())
+        Thread.sleep(12_000)
+        assertEquals(SIZE, socket.getInputStream().readAllBytes().size)
+    }
+
     @Test
     fun `a download of a file that is overwritten is cut off`() = send("GET /big").use { socket ->
         assertEquals(200, socket.getInputStream().readHead())
