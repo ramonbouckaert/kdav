@@ -69,7 +69,7 @@ internal fun server(
     responseWriteTimeoutSeconds = WRITE_TIMEOUT
 }) {
     install(fullUrls)
-    if (authentication == null && !isSecure) install(localNamesOnly)
+    if (isSecure) install(clientAddresses) else if (authentication == null) install(localNamesOnly)
     routing { if (authentication == null) webDav(store, isSecure = isSecure) else webDav(store, authentication) }
 }
 

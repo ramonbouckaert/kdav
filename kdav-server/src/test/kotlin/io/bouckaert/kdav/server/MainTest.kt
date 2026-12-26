@@ -173,6 +173,26 @@ class MainTest {
         }
     }
 
+    @Test
+    fun `the log says who has failed to log in through a proxy`() {
+        serve(config(served, self)) { url ->
+            fun fail(vararg forwarded: String) {
+                val request = HttpRequest.newBuilder(url).header("Authorization", "Basic eDp5")
+                forwarded.forEach { request.header("X-Forwarded-For", it) }
+                HttpClient.newHttpClient().use { client ->
+                    assertEquals(401, client.send(request.build(), BodyHandlers.discarding()).statusCode())
+                }
+            }
+            fail("198.51.100.1, 203.0.113.9") // the client can send the first itself
+            fail("198.51.100.1", "2001:db8::9")
+            fail("nobody")
+            fail()
+            val addresses = directory.resolve("log").readText().lines()
+                .filter { "Failed login" in it }.map { it.substringAfter("from ") }
+            assertEquals(listOf("203.0.113.9", "2001:db8::9", "127.0.0.1", "127.0.0.1"), addresses)
+        }
+    }
+
     /** Sends a request with a [body], and returns the status and the answer. */
     private fun send(method: String, url: URI, body: String): Pair<Int, String> {
         val request = HttpRequest.newBuilder(url).method(method, BodyPublishers.ofString(body)).build()

@@ -9,6 +9,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.auth.parseAuthorizationHeader
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.log
+import io.ktor.server.plugins.origin
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import java.time.InstantSource
@@ -46,7 +47,7 @@ public class Authentication(
         }
         // Without the name, because people sometimes type their password there.
         if (header != null && login == Login.Refused) {
-            call.application.log.warn("Failed login from {}", call.request.local.remoteAddress)
+            call.application.log.warn("Failed login from {}", call.request.origin.remoteAddress)
         }
         for (challenge in schemes.flatMap { it.challenges(isStale = login == Login.Stale) }) {
             call.response.header(HttpHeaders.WWWAuthenticate, challenge)
