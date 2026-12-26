@@ -3,43 +3,86 @@
  * something in it. The page also works without this script, but then only to look around.
  */
 
-import { addFolder, remove, rename } from './changes';
+import { addFolder, download, remove, rename } from './changes';
 import { element } from './dom';
-import { completeList, mayAdd, mayRemove, type RowAction } from './list';
+import { mayAdd, mayRemove, showLocalTimes } from './list';
 import { followChanges } from './live';
+import { type MenuItem, showMenu } from './menu';
+import { followMouse, isForList } from './mouse';
+import { followLongPresses } from './press';
+import { addSearch, isSearching } from './search';
+import { isParent, isSelected, linkAt, select, selectedLinks, selectOnly } from './selection';
 import { isInProgress, statusBox } from './status';
 import { uploadDropped, uploadFiles } from './upload';
 
-function tools(): HTMLElement {
-    const picker = element('input', {
-        type: 'file',
-        multiple: true,
-        hidden: true,
-        onchange: () => {
-            void uploadFiles(picker.files!);
-            picker.value = ''; // so that the same file can be chosen again
-        },
-    });
-    return element(
-        'span',
-        { id: 'tools' },
-        picker,
-        element('button', { type: 'button', textContent: 'Upload files', onclick: () => picker.click() }),
-        element('button', { type: 'button', textContent: 'New folder', onclick: () => void addFolder() }),
-    );
+const picker = element('input', {
+    type: 'file',
+    multiple: true,
+    hidden: true,
+    onchange: () => {
+        void uploadFiles(picker.files!);
+        picker.value = ''; // so that the same file can be chosen again
+    },
+});
+
+/** What people can do with the entries that these links lead to. Nothing here is ever done to the parent directory. */
+function itemsFor(links: HTMLAnchorElement[]): MenuItem[] {
+    if (links.some(isParent)) return [];
+    const items: MenuItem[] = [];
+    if (links.length === 1) {
+        const [link] = links;
+        if (!link.pathname.endsWith('/')) items.push({ name: 'Download', run: () => download(link) });
+        // Renaming removes the old name and adds the new one, so it needs both.
+        if (mayAdd && mayRemove) items.push({ name: 'Rename', keys: ['r'], run: () => rename(link) });
+    }
+    if (links.length > 0 && mayRemove) {
+        items.push({ name: 'Delete', keys: ['delete', 'backspace'], run: () => remove(links) });
+    }
+    return items;
 }
 
-/** Renaming removes the old name and adds the new one, so it needs both. */
-function rowActions(): RowAction[] {
-    if (!mayRemove) return [];
-    const removal = { symbol: '✕', name: 'Delete', run: remove };
-    return mayAdd ? [{ symbol: '✎', name: 'Rename', run: rename }, removal] : [removal];
-}
+/**
+ * What people can do with the folder itself. A long list leaves no room beside it, so rows have this too, but not the
+ * results of a search, which would not show what is new.
+ */
+const itemsForFolder = (): MenuItem[] => !mayAdd || isSearching() ? [] : [
+    { name: 'Upload files', run: () => picker.click() },
+    { name: 'New folder', run: addFolder },
+];
 
 document.body.append(statusBox);
-if (mayAdd) document.querySelector('h1')!.append(tools());
-completeList(rowActions());
+if (mayAdd) document.body.append(picker);
+showLocalTimes();
 followChanges();
+followMouse();
+followLongPresses();
+addSearch();
+
+addEventListener('contextmenu', (event) => {
+    const target = event.target as Element;
+    const isFromMouse = event.button === 2;
+    if (isFromMouse && event.shiftKey) return; // a way to the browser's own menu, which Firefox has anyway
+    if (target.closest('dialog, #status, #search')) return; // where people may want to paste or copy text
+    if (target.closest('#menu')) return event.preventDefault();
+    // Some browsers make this a PointerEvent, which knows about fingers.
+    const isFromKeyboard = !isFromMouse && (event as PointerEvent).pointerType !== 'touch';
+    const link = linkAt(target);
+    if (link === null) {
+        if (!isFromKeyboard) select([]);
+    } else if (!isSelected(link)) selectOnly(link);
+    const groups = [itemsFor(selectedLinks()), itemsForFolder()].filter((it) => it.length > 0);
+    if (groups.length === 0) return;
+    event.preventDefault();
+    showMenu(groups, event.clientX, event.clientY, isFromKeyboard);
+});
+
+addEventListener('keydown', (event) => {
+    if (!isForList(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+    const item = itemsFor(selectedLinks()).find(({ keys }) => keys?.includes(event.key.toLowerCase()));
+    if (item === undefined) return;
+    event.preventDefault(); // or the letter would be typed into the question
+    item.run();
+});
 
 const hasFiles = (data: DataTransfer | null): data is DataTransfer => data !== null && data.types.includes('Files');
 

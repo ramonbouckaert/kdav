@@ -21,8 +21,20 @@ kdav-server/build/install/kdav-server/bin/kdav-server config.json
 ```
 
 In a browser, the URL of a folder shows a page with its files, newest first. A click on a column's name sorts it. Drop
-files or folders onto the page to upload them. There are also buttons to upload files, to create a folder, and to rename
-and delete things, for users who may do that. Without JavaScript the page only shows the folder.
+files or folders onto the page to upload them. The rest works as in a file manager: a double click opens a file or
+folder, and a click selects it. Hold Ctrl or Shift, or draw a box with the mouse, to select several. The up and down
+arrow keys select the next one, or one more with Shift, and Enter opens it.
+
+The box at the top searches the folder and everything beneath it while you type, for names that have all of the words in
+them, in small or capital letters. The results stay in place of the list until you clear the box, and can be sorted,
+selected, renamed and deleted like any other entries. Other clients can search by name too, with `SEARCH` (RFC 5323) and
+kdav's own property `name` in the namespace `tag:bouckaert.io,2026:kdav`.
+
+A right click opens a menu to download a file, and to rename or delete things, upload files and create a folder, for
+users who may do that. If several things are selected, it can only delete them. The Delete and Backspace keys ask to
+delete what is selected too, and R asks for a new name. With the Shift key, a right click opens the menu of the browser
+instead. On phones and tablets, a tap opens a file or folder, and a long press opens the menu. Without JavaScript the
+page only shows the folder.
 
 Browsers also show the files themselves. Scripts in those run, but kdav tells browsers to treat them like those of
 another website. A script in a file that somebody else has uploaded could otherwise do everything that you can.

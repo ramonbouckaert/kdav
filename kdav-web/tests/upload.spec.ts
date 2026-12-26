@@ -12,7 +12,7 @@ test.describe('choosing files', () => {
         for (const [name, date] of Object.entries(dates)) await disk.write(name, `of ${name}`, date);
         await view.open();
         const chooser = page.waitForEvent('filechooser');
-        await view.button('Upload files').click();
+        await view.choose('Upload files');
         expect((await chooser).isMultiple()).toBe(true);
         await (await chooser).setFiles(Object.keys(dates).map(disk.at));
         await expect(view.names()).toHaveCount(2);
@@ -198,7 +198,7 @@ test.describe('an upload that takes long', () => {
         await view.open();
         const release = await view.hold('PUT');
         const uploads = view.requests('PUT');
-        await view.button('New folder').click(); // browsers only ask if somebody has used the page
+        await view.choose('New folder'); // browsers only ask if somebody has used the page
         await view.answer('Cancel');
         await view.picker.setInputFiles(file('a', 'content'));
         await expect.poll(() => uploads.length).toBe(1);

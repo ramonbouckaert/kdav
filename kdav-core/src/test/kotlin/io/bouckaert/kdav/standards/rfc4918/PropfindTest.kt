@@ -186,22 +186,23 @@ class PropfindTest {
      *
      * `propname` must name everything that `allprop` returns, and also the properties that it leaves out. These come
      * from other RFCs (3253, 3744, 5323, 5397 and 5842), each of which says that `allprop` should not return them
-     * because they are long or slow to work out. The last one, `executable`, is Apache's and not in any RFC. The list
-     * in the test is complete, so a new property has to be added here on purpose. All elements must be empty: values
-     * were not requested.
+     * because they are long or slow to work out. The last two are not in any RFC: `executable` is Apache's, and `name`
+     * is kdav's own. The list in the test is complete, so a new property has to be added here on purpose. All elements
+     * must be empty: values were not requested.
      */
     @Test
     fun `9_1 propname returns names without values`() = webDavTest {
         send("PUT", "/a", "x")
         val result = propfind("/a", body = """<D:propfind xmlns:D="DAV:"><D:propname/></D:propfind>""")
-        // Other RFCs keep these out of allprop, and kdav does the same with the one from Apache.
+        // Other RFCs keep these out of allprop, and kdav does the same with the ones that are in none.
         val expected = propfind("/a").properties("/a").keys +
             listOf(
                 "supported-live-property-set", "supported-method-set", "supported-report-set", "current-user-principal",
                 "resource-id", "owner", "group", "supported-privilege-set", "current-user-privilege-set", "acl",
                 "acl-restrictions", "inherited-acl-set", "principal-collection-set",
                 "supported-query-grammar-set",
-            ).map { davName(it) } + QName("http://apache.org/dav/props/", "executable")
+            ).map { davName(it) } + QName("http://apache.org/dav/props/", "executable") +
+            QName("tag:bouckaert.io,2026:kdav", "name")
         assertEquals(expected, result.properties("/a").keys)
         assertTrue(result.properties("/a").values.all { !it.hasChildNodes() })
     }

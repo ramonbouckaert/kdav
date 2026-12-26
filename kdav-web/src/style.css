@@ -1,5 +1,7 @@
 /* CSS custom properties */
 :root {
+    --selected: #b8d4fb;
+    --selected-line: #6ea2e6;
     --font-large: 18pt;
     --font-small: 10pt;
 }
@@ -11,6 +13,11 @@
 }
 
 /* Basic whole-page styling */
+:root {
+    -webkit-user-select: none;
+    cursor: default;
+    user-select: none;
+}
 body {
     margin: 0;
     font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -27,7 +34,7 @@ h1 {
 }
 table {
     width: 100%;
-    border-collapse: collapse;
+    border-spacing: 0;
     border: 5px solid transparent;
     box-sizing: border-box;
     table-layout: fixed;
@@ -47,6 +54,12 @@ thead tr th:first-of-type {
 thead tr th:nth-of-type(2) {
     width: 15%;
 }
+@media (max-width: 600px) {
+    /* Leaves enough room for the date */
+    thead tr th:first-of-type {
+        width: 50%;
+    }
+}
 tbody tr:nth-child(even) {
     background: #fcfbfa;
 }
@@ -58,19 +71,21 @@ td {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+tbody a {
+    color: inherit;
+    cursor: default;
+    text-decoration: none;
+}
+/* Shows this instead of the text, which screen readers still read. A hidden link could not have the keyboard focus. */
 tr.parent a {
-    display: inline-block;
-    position: relative;
-    visibility: hidden;
+    font-size: 0;
 }
 tr.parent a::after {
     content: "../";
-    color: inherit;
-    text-decoration: underline;
-    position: absolute;
-    left: 0;
-    top: 0;
-    visibility: visible;
+    font-size: var(--font-small);
+}
+tr.parent td.link a::before {
+    display: none;
 }
 #drive-img {
     height: var(--font-large);
@@ -144,12 +159,51 @@ td.link a::before {
 /* What the script adds */
 button,
 dialog,
+#menu,
 #status {
     background: #d4d0c8;
     border: 2px outset #fff;
     color: black;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     font-size: var(--font-small);
+}
+dialog,
+#status {
+    -webkit-user-select: text;
+    cursor: auto;
+    user-select: text;
+}
+#list tr[aria-selected="true"] {
+    background: var(--selected);
+    position: relative;
+}
+/* The arrow keys focus the link too, but the row shows that already */
+#list tr[aria-selected="true"] a {
+    outline: none;
+}
+/* One line around all selected rows that are next to each other */
+#list tr[aria-selected="true"] td:first-child::after {
+    border: 1px dotted var(--selected-line);
+    border-width: 0 1px;
+    box-sizing: border-box;
+    content: "";
+    inset: 0;
+    pointer-events: none;
+    position: absolute;
+}
+#list tr:not([aria-selected="true"]) + tr[aria-selected="true"] td:first-child::after,
+#list tr[aria-selected="true"]:first-child td:first-child::after {
+    border-top-width: 1px;
+}
+#list tr[aria-selected="true"]:not(:has(+ tr[aria-selected="true"])) td:first-child::after {
+    border-bottom-width: 1px;
+}
+#box {
+    background: rgb(29 79 163 / 25%); /* visible on white and on selected rows */
+    border: 1px solid #1d4fa3;
+    box-sizing: border-box;
+    pointer-events: none;
+    position: fixed;
 }
 button {
     cursor: pointer;
@@ -158,33 +212,85 @@ button {
 button:active {
     border-style: inset;
 }
-#tools {
+#search {
+    /* As far from the right as from the top and the bottom */
+    align-items: center;
+    display: flex;
     float: right;
+    height: 1lh;
+    margin: 0 5px 0 10px;
+    position: relative;
 }
-#tools button {
-    margin-left: 5px;
+#search input {
+    -webkit-user-select: text;
+    background: white;
+    border: 2px inset #fff;
+    box-sizing: border-box;
+    font-family: inherit;
+    font-size: var(--font-small);
+    padding: 3px 24px 3px 5px;
+    user-select: text;
+    vertical-align: middle;
+    width: 18em;
 }
-th.actions {
-    width: 4em;
+#search input:focus {
+    outline: 2px solid var(--selected-line);
+    outline-offset: -1px;
 }
-td.actions {
-    text-align: right;
-}
-@media (max-width: 600px) {
-    /* Leaves enough room for the date */
-    thead tr:has(.actions) th:first-of-type {
-        width: 50%;
-    }
-}
-td.actions button {
+#search button {
     background: none;
     border: none;
-    color: #808080;
-    padding: 0 4px;
+    inset: 0 0 0 auto;
+    padding: 0 8px;
+    position: absolute;
 }
-tr:hover td.actions button,
-td.actions button:focus-visible {
-    color: black;
+#search button[hidden] {
+    display: none;
+}
+#note {
+    margin: 5px;
+}
+.place {
+    color: #707070;
+    margin-left: 1em;
+}
+#menu {
+    box-sizing: border-box;
+    max-width: 100vw;
+    min-width: 12em;
+    padding: 2px;
+    position: fixed;
+}
+#menu:focus {
+    outline: none;
+}
+#menu button {
+    background: none;
+    border: none;
+    display: block;
+    padding: 4px 20px;
+    text-align: left;
+    width: 100%;
+}
+#menu button:focus {
+    background: var(--selected);
+    outline: 1px dotted var(--selected-line);
+    outline-offset: -1px;
+}
+#menu hr {
+    border: 1px inset #fff;
+    margin: 3px 1px;
+}
+@media (pointer: coarse) {
+    /* A long press opens the menu, so it must not drag a link or show what is behind that */
+    #list a {
+        -webkit-touch-callout: none;
+        -webkit-user-drag: none;
+    }
+    /* Large enough for a finger */
+    #menu button {
+        padding: 10px 20px;
+    }
 }
 dialog {
     max-width: 30em;

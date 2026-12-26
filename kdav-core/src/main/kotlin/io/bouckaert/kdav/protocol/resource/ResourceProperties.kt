@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.protocol.resource
 
 import io.bouckaert.kdav.protocol.property.LiveProperty
+import io.bouckaert.kdav.protocol.property.NAME
 import io.bouckaert.kdav.protocol.property.RESOURCE_TYPE
 import io.bouckaert.kdav.protocol.property.StructuredProperty
 import io.bouckaert.kdav.protocol.property.TextProperty
@@ -32,6 +33,9 @@ internal val resourceProperties: List<LiveProperty<LocatedResource>> = listOf(
         if (it.redirect == null) it.resource.contentTypeAt(it.path).toString() else null
     },
 )
+
+/** The root of the store has none. */
+internal val resourceName = TextProperty<LocatedResource>(NAME, "string") { it.path.segments.lastOrNull() }
 
 /** RFC 4331. */
 internal val quotaProperties: List<LiveProperty<LocatedResource>> = listOf(

@@ -1,0 +1,82 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from './support/test';
+
+test.use({ hasTouch: true, isMobile: async ({ browserName }, use) => use(browserName === 'chromium') });
+test.skip(({ browserName }) => browserName !== 'chromium', 'Only Chromium lets a test keep a finger on the screen.');
+
+type Point = { x: number; y: number };
+
+/** Puts a finger on the screen, and returns functions that move it and lift it. */
+async function touch(page: Page, point: Point) {
+    const browser = await page.context().newCDPSession(page);
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: Point[]) =>
+        browser.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await send('touchStart', [point]);
+    return { move: (to: Point) => send('touchMove', [to]), lift: () => send('touchEnd', []) };
+}
+
+/** Keeps the event that Chromium makes of a long press from the page, because Safari on iPhones makes none. */
+const withoutEvent = (page: Page) => page.addInitScript(() => {
+    addEventListener('contextmenu', (event) => {
+        if (!event.isTrusted) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, { capture: true });
+});
+
+for (const [browser, prepare] of [['Android', async () => {}], ['an iPhone', withoutEvent]] as const) {
+    test.describe(`a long press on ${browser}`, () => {
+        test.beforeEach(({ page }) => prepare(page));
+
+        test('opens the menu, and nothing else', async ({ view, folder, page }) => {
+            await folder.write('a.txt');
+            await view.open();
+            const { x, y } = (await view.names().boundingBox())!;
+            const finger = await touch(page, { x: x + 5, y: y + 5 });
+            await expect(view.menuItems).toHaveText(['Download', 'Rename', 'Delete', 'Upload files', 'New folder']);
+            await page.waitForTimeout(500); // the other event could come after the first
+            await finger.lift();
+            await page.waitForTimeout(300); // a click would follow by then
+            await expect(view.menu).toHaveCount(1);
+            await expect(view.menu).toBeFocused(); // so nothing looks chosen
+            expect(page.url()).toBe(view.url);
+            await view.menuItems.filter({ hasText: 'Rename' }).tap();
+            await expect(view.dialog).toContainText('New name for “a.txt”:');
+        });
+
+        test('works beside the list', async ({ view, page }) => {
+            await view.open();
+            const finger = await touch(page, { x: 100, y: 400 });
+            await expect(view.menuItems).toHaveText(['Upload files', 'New folder']);
+            await finger.lift();
+            await expect(view.menu).toBeVisible();
+        });
+    });
+}
+
+test('a touch beside the menu only closes it', async ({ view, folder, page }) => {
+    await folder.write('a.txt');
+    await view.open();
+    const finger = await touch(page, { x: 100, y: 400 });
+    await expect(view.menu).toBeVisible();
+    await finger.lift();
+    await view.names().tap();
+    await expect(view.menu).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(page.url()).toBe(view.url);
+    await view.names().tap(); // which works as always after that
+    await expect(page).toHaveURL(/\/a\.txt$/);
+});
+
+test('scrolling and short touches open no menu', async ({ view, page }) => {
+    await withoutEvent(page); // which has its own idea of what a long press is
+    await view.open();
+    const scrolling = await touch(page, { x: 100, y: 400 });
+    await scrolling.move({ x: 100, y: 370 });
+    await page.waitForTimeout(700);
+    await expect(view.menu).toHaveCount(0);
+    await scrolling.lift();
+    await (await touch(page, { x: 100, y: 400 })).lift();
+    await page.waitForTimeout(700);
+    await expect(view.menu).toHaveCount(0);
+});

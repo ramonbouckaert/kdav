@@ -46,6 +46,7 @@ export function endProgress() {
 export function report(name: string, failure: unknown) {
     if (!(failure instanceof Failure)) console.error(failure);
     const reason = failure instanceof Failure ? failure.message : 'It cannot be read.';
-    failures.append(element('li', {}, element('b', { textContent: name }), ` ${reason}`));
+    const item = element('li', {}, element('b', { textContent: name }), ` ${reason}`);
+    if (failures.lastElementChild?.textContent !== item.textContent) failures.append(item); // or it would say it twice
     update();
 }

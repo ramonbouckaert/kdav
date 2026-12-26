@@ -6,7 +6,6 @@ test('the list follows what others do', async ({ view, folder }) => {
     await folder.write('a', 'x');
     await expect(view.names()).toHaveText(['a']);
     await expect(view.row('a').locator('.size')).toHaveText('1 B');
-    await expect(view.row('a').getByRole('button')).toHaveCount(2);
     await folder.write('a', 'xyz');
     await expect(view.row('a').locator('.size')).toHaveText('3 B');
     await folder.create('b');
@@ -76,19 +75,18 @@ test('the keyboard focus stays where it is', async ({ view, folder, page }) => {
     await folder.write('b');
     await folder.write('c');
     await view.open('?C=N&O=A');
-    for (const [index, control] of [view.names().filter({ hasText: 'b' }), view.button('Delete b')].entries()) {
-        await control.focus();
-        await folder.write(`a${index}`);
-        await expect(view.row(`a${index}`)).toBeVisible();
-        await expect(control).toBeFocused();
-    }
+    const link = view.names().filter({ hasText: 'b' });
+    await link.focus();
+    await folder.write('a');
+    await expect(view.row('a')).toBeVisible();
+    await expect(link).toBeFocused();
     await folder.delete('b');
     await expect(view.row('b')).toHaveCount(0);
     await expect(page.locator('body')).toBeFocused();
-    await view.button('New folder').focus(); // which is not in the list
+    await view.openMenu(); // which is not in the list, and closes when it loses the focus
     await folder.write('d');
     await expect(view.row('d')).toBeVisible();
-    await expect(view.button('New folder')).toBeFocused();
+    await expect(view.menu).toBeFocused();
 });
 
 test('rows that are the same are not replaced', async ({ view, folder, page }) => {
@@ -119,7 +117,10 @@ test('only one request at a time loads the list, and the last answer is current'
     expect(requests).toHaveLength(1);
     release();
     await expect(view.names()).toHaveCount(4);
-    expect(requests).toHaveLength(2);
+    const refreshes = () => requests.filter(isRefresh).length; // without the picture for files
+    await expect.poll(refreshes).toBe(2);
+    await page.waitForTimeout(300);
+    expect(refreshes()).toBe(2);
 });
 
 function isScript({ pathname }: URL) {

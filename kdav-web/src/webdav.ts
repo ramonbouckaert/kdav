@@ -35,17 +35,30 @@ export const hasStatus = (failure: unknown, ...statuses: number[]) =>
 /** The path of something in the folder, or in a folder in it. */
 export const pathOf = (names: string[]) => folder + names.map(encodeURIComponent).join('/');
 
+/** The names in a path, from the outermost folder to what it leads to. */
+export const decodedNames = (path: string) => path.split('/').filter((it) => it !== '').map(decodeURIComponent);
+
+/** The path of something with another name in the same folder as this [path], which is not always that of the page. */
+export const siblingOf = (path: string, name: string) =>
+    path.replace(/[^/]*\/?$/, '') + encodeURIComponent(name) + (path.endsWith('/') ? '/' : '');
+
 /** Without a username and password from the address, which requests must not have in their URL. */
 export const urlOf = (path: string) => location.origin + path;
 
-export async function send(method: string, path: string, headers: Record<string, string> = {}): Promise<Response> {
+export async function send(
+    method: string,
+    path: string,
+    headers: Record<string, string> = {},
+    more: Pick<RequestInit, 'body' | 'signal'> = {},
+): Promise<Response> {
     let response: Response;
     try {
-        response = await fetch(urlOf(path), { method, headers, cache: 'no-store' });
+        response = await fetch(urlOf(path), { ...more, method, headers, cache: 'no-store' });
     } catch {
         throw new Failure(0);
     }
-    if (!response.ok || response.status === 207) throw new Failure(response.status);
+    // As the answer to a change, 207 means that a part of it has failed.
+    if (!response.ok || (response.status === 207 && method !== 'SEARCH')) throw new Failure(response.status);
     return response;
 }
 

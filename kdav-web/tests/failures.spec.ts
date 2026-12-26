@@ -55,7 +55,9 @@ test.describe('kdav refuses', () => {
         await expect(view.failures).toHaveText([`new ${refused}`]);
         // It is shown after the first one, so that is where to look for it.
         await view.page.reload();
-        await expect(view.button('New folder')).toHaveCount(0);
+        await expect(view.rows).toHaveCount(1);
+        await view.openMenu('a');
+        await expect(view.menuItems).toHaveText(['Download']);
         expect(await folder.content()).toEqual(['a']);
     });
 
@@ -156,7 +158,7 @@ test('names in questions and failures are not HTML', async ({ view, folder, page
     const name = '<img src=x onerror=document.title="hacked">';
     await folder.write(name);
     await view.open();
-    await view.button(`Delete ${name}`).click();
+    await view.choose('Delete', name);
     await expect(view.dialog).toContainText(name);
     await view.answer('Cancel');
     await view.addFolder(name);

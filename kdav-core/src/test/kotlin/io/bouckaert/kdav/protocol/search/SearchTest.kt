@@ -50,6 +50,20 @@ class SearchTest {
     }
 
     @Test
+    fun `things can be found by name`() = webDavTest {
+        send("MKCOL", "/Reports")
+        for (path in listOf("/Reports/a.txt", "/Reports/my%20report.txt", "/other")) send("PUT", path, "x")
+        val name = "<k:name xmlns:k='tag:bouckaert.io,2026:kdav'/>"
+        val isReport = compare("like", "%report%", "caseless='yes'", property = name)
+        assertEquals(listOf("/Reports/", "/Reports/my%20report.txt"), found(isReport))
+        val order = "<order caseless='yes'><prop>$name</prop></order>"
+        val sorted = search(searchBody(files, order = order)).hrefs
+        assertEquals(listOf("/Reports/a.txt", "/Reports/my%20report.txt", "/other"), sorted)
+        bind("/Reports", "report-2", "/other")
+        assertEquals(listOf("/Reports/", "/Reports/my%20report.txt", "/Reports/report-2"), found(isReport))
+    }
+
+    @Test
     fun `a search does not make snapshots unless it is about them`() = webDavTest {
         send("PUT", "/a", "x")
         found("<is-defined><prop><getetag/></prop></is-defined>")

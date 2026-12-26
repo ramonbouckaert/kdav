@@ -1,4 +1,4 @@
-import { FolderPage } from './support/folder-page';
+import { FolderPage, isMenuLeftToBrowser } from './support/folder-page';
 import { PASSWORD } from './support/servers';
 import { expect, test as base, urlOf } from './support/test';
 
@@ -48,14 +48,18 @@ test.describe('with the password in the address', () => {
 test.describe('somebody who may only add things', () => {
     test.use({ user: 'adder' });
 
-    test('gets no buttons in the list', async ({ view, folder, page }) => {
+    test('can neither rename nor delete', async ({ view, folder, page }) => {
         await folder.write('a');
         await view.open();
-        await expect(page.getByRole('button')).toHaveText(['Upload files', 'New folder']);
-        await expect(page.locator('#list .actions')).toHaveCount(0);
+        await view.openMenu('a');
+        await expect(view.menuItems).toHaveText(['Download', 'Upload files', 'New folder']);
+        for (const key of ['Escape', 'r', 'Delete']) await page.keyboard.press(key);
+        await expect(view.selected()).toHaveText(['a']);
+        await expect(view.dialog).toHaveCount(0);
         await view.addFolder('b');
         await expect(view.names()).toHaveText(['b/', 'a']);
-        await expect(page.locator('#list .actions')).toHaveCount(0);
+        await view.openMenu('b');
+        await expect(view.menuItems).toHaveText(['Upload files', 'New folder']);
         await view.dropFiles({ c: '' });
         await expect(view.names()).toHaveCount(3);
     });
@@ -68,7 +72,10 @@ test.describe('somebody who may only delete things', () => {
         await folder.write('a');
         await folder.write('b');
         await view.open();
-        await expect(page.getByRole('button')).toHaveText(['✕', '✕']);
+        await view.openMenu('a');
+        await expect(view.menuItems).toHaveText(['Download', 'Delete']);
+        await page.keyboard.press('Escape');
+        await expect(view.picker).toHaveCount(0);
         await view.remove('a');
         await expect(view.names()).toHaveText(['b']);
         expect(await folder.content()).toEqual(['b']);
@@ -83,9 +90,21 @@ test.describe('somebody who may only read', () => {
         await view.open();
         await folder.write('b');
         await expect(view.names()).toHaveCount(2);
-        await expect(page.getByRole('button')).toHaveCount(0);
         await expect(view.picker).toHaveCount(0);
-        await expect(page.locator('#list thead th')).toHaveCount(3);
+        await view.openMenu('a');
+        await expect(view.menuItems).toHaveText(['Download']);
+        const download = page.waitForEvent('download');
+        await view.menuItems.click();
+        expect((await download).suggestedFilename()).toBe('a');
+    });
+
+    test('gets the menu of the browser where there is nothing to do', async ({ view, folder, page }) => {
+        await folder.create('a');
+        await view.open();
+        for (const place of [page.locator('h1'), view.row('a')]) {
+            expect(await place.evaluate(isMenuLeftToBrowser)).toBe(true);
+        }
+        await expect(view.menu).toHaveCount(0);
     });
 
     test('cannot drop files, but does not leave the page either', async ({ view, folder, page }) => {

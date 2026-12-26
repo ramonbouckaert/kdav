@@ -10,6 +10,11 @@ export class FolderPage {
     readonly failures: Locator;
     readonly dialog: Locator;
     readonly picker: Locator;
+    readonly search: Locator;
+    /** What the page says about the results of a search. */
+    readonly note: Locator;
+    readonly menu: Locator;
+    readonly menuItems: Locator;
 
     constructor(page: Page, url: string) {
         this.page = page;
@@ -19,6 +24,10 @@ export class FolderPage {
         this.failures = page.getByRole('alert').getByRole('listitem');
         this.dialog = page.getByRole('dialog');
         this.picker = page.locator('input[type=file]');
+        this.search = page.getByRole('textbox', { name: 'Search this folder' });
+        this.note = page.locator('#note');
+        this.menu = page.getByRole('menu');
+        this.menuItems = page.getByRole('menuitem');
     }
 
     /** Opens the page, and waits until it hears of changes: after that, it loads the list once. */
@@ -31,27 +40,40 @@ export class FolderPage {
     /** The names in the list, from top to bottom. */
     names = () => this.rows.locator('td.link a');
 
+    /** The names of the selected entries, from top to bottom. */
+    selected = () => this.page.locator('#list tr[aria-selected="true"] td.link a');
+
     row = (name: string) => this.rows.filter({ has: this.page.locator(`a[title=${JSON.stringify(name)}]`) });
 
     button = (name: string) => this.page.getByRole('button', { name, exact: true });
+
+    /** Opens the menu for what has this [name], or else for the folder. */
+    openMenu = (name?: string) =>
+        (name === undefined ? this.page.locator('h1') : this.row(name)).click({ button: 'right' });
+
+    /** Chooses an [item] in the menu for what has this [name], or else for the folder. */
+    async choose(item: string, name?: string) {
+        await this.openMenu(name);
+        await this.menu.getByRole('menuitem', { name: item, exact: true }).click();
+    }
 
     /** Chooses a button in the question that is open. */
     answer = (button: string) => this.dialog.getByRole('button', { name: button, exact: true }).click();
 
     async addFolder(name: string) {
-        await this.button('New folder').click();
+        await this.choose('New folder');
         await this.dialog.getByRole('textbox').fill(name);
         await this.answer('Create');
     }
 
     async rename(name: string, newName: string) {
-        await this.button(`Rename ${name}`).click();
+        await this.choose('Rename', name);
         await this.dialog.getByRole('textbox').fill(newName);
         await this.answer('Rename');
     }
 
     async remove(name: string) {
-        await this.button(`Delete ${name}`).click();
+        await this.choose('Delete', name);
         await this.answer('Delete');
     }
 
@@ -117,3 +139,9 @@ export const isRefresh = (request: Request) =>
     request.method() === 'GET' && request.resourceType() === 'fetch' && !isWatching(request);
 
 export const isWatching = (request: Request) => request.url().endsWith('?action=watch');
+
+/** Runs in the page. Says whether a right click on this [place] opens the menu of the browser, without opening it. */
+export const isMenuLeftToBrowser = (place: Element, shiftKey: boolean | void) =>
+    place.dispatchEvent(new MouseEvent('contextmenu', {
+        button: 2, shiftKey: shiftKey === true, bubbles: true, cancelable: true,
+    }));

@@ -49,6 +49,7 @@ import io.bouckaert.kdav.protocol.reserved.ReservedUrls
 import io.bouckaert.kdav.protocol.resource.LocatedResource
 import io.bouckaert.kdav.protocol.resource.executable
 import io.bouckaert.kdav.protocol.resource.quotaProperties
+import io.bouckaert.kdav.protocol.resource.resourceName
 import io.bouckaert.kdav.protocol.resource.resourceProperties
 import io.bouckaert.kdav.protocol.search.BasicSearchSchema
 import io.bouckaert.kdav.protocol.search.supportedGrammars
@@ -73,7 +74,7 @@ internal object Protocol {
     )
 
     val propertiesOfResources: LiveProperties<LocatedResource> = LiveProperties(
-        resourceProperties + quotaProperties + executable + lockProperties + addMember +
+        resourceProperties + resourceName + quotaProperties + executable + lockProperties + addMember +
             currentUserPrincipal + resourceId + redirectProperties + orderingType +
             supportedLiveProperties + supportedMethods + reports.supported + supportedGrammars +
             aclProperties + principalCollections + SyncTokenProperty,

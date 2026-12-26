@@ -18,25 +18,12 @@ test.describe('times', () => {
     });
 });
 
-test('every row has buttons, but not that of the parent directory', async ({ view, folder, page }) => {
-    await folder.write('file');
-    await folder.create('folder');
-    await view.open();
-    for (const name of ['file', 'folder']) {
-        await expect(view.row(name).getByRole('button')).toHaveText(['✎', '✕']);
-        await expect(view.button(`Rename ${name}`)).toHaveAttribute('title', 'Rename');
-        await expect(view.button(`Delete ${name}`)).toHaveAttribute('title', 'Delete');
-    }
-    const parent = page.locator('#list tr.parent');
-    await expect(parent.getByRole('button')).toHaveCount(0);
-    await expect(parent.locator('td')).toHaveCount(4);
-    await expect(page.locator('#list thead th')).toHaveCount(4);
-});
-
 test('nothing is in the way before something happens', async ({ view }) => {
     await view.open();
     await expect(view.status).toBeHidden();
     await expect(view.dialog).toHaveCount(0);
+    await expect(view.menu).toHaveCount(0);
+    await expect(view.page.getByRole('button')).toHaveCount(0);
     await expect(view.picker).toBeHidden();
 });
 
@@ -70,10 +57,10 @@ test('the order stays the same after a change', async ({ view, folder }) => {
 test('links lead to folders and files', async ({ view, folder, page }) => {
     await folder.write('100% & more/a #1?.txt', 'content');
     await view.open('?C=N&O=A');
-    await view.names().click();
+    await view.names().dblclick();
     await expect(view.names()).toHaveText(['a #1?.txt']);
     expect(new URL(page.url()).search).toBe('?C=N&O=A');
-    await view.names().click();
+    await view.names().dblclick();
     await expect(page.locator('body')).toHaveText('content');
 });
 
@@ -81,9 +68,12 @@ test.describe('without JavaScript', () => {
     test.use({ javaScriptEnabled: false });
 
     test('the page only shows the folder', async ({ view, folder, page }) => {
-        await folder.write('file');
+        await folder.write('file.txt');
         await page.goto(view.url);
-        await expect(view.names()).toHaveText(['file']);
+        await expect(view.names()).toHaveText(['file.txt']);
         await expect(page.getByRole('button')).toHaveCount(0);
+        await expect(view.search).toHaveCount(0);
+        await view.names().click(); // which opens it at once
+        await expect(page).toHaveURL(/\/file\.txt$/);
     });
 });

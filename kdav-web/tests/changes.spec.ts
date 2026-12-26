@@ -15,7 +15,7 @@ test.describe('a new folder', () => {
 
     test('is created with the Enter key', async ({ view, folder, page }) => {
         await view.open();
-        await view.button('New folder').click();
+        await view.choose('New folder');
         await expect(view.dialog).toContainText('Name of the new folder:');
         await expect(view.dialog.getByRole('textbox')).toBeFocused();
         await page.keyboard.type('new');
@@ -36,11 +36,11 @@ test.describe('a new folder', () => {
     test('needs a name', async ({ view, page }) => {
         await view.open();
         const requests = view.requests('MKCOL');
-        await view.button('New folder').click();
+        await view.choose('New folder');
         await view.answer('Cancel'); // which needs none
         await expect(view.dialog).toHaveCount(0);
         for (const create of [() => view.answer('Create'), () => page.keyboard.press('Enter')]) {
-            await view.button('New folder').click();
+            await view.choose('New folder');
             await create();
             await expect(view.dialog.getByRole('textbox')).toBeFocused();
             await view.answer('Cancel'); // which Firefox would cover with what it says about the name
@@ -53,7 +53,7 @@ test.describe('a new folder', () => {
         await view.open();
         const requests = view.requests();
         for (const cancel of [() => view.answer('Cancel'), () => page.keyboard.press('Escape')]) {
-            await view.button('New folder').click();
+            await view.choose('New folder');
             await view.dialog.getByRole('textbox').fill('new');
             await cancel();
             await expect(view.dialog).toHaveCount(0);
@@ -97,7 +97,7 @@ test.describe('renaming', () => {
         for (const name of Object.keys(selected)) await folder.write(name);
         await view.open();
         for (const [name, part] of Object.entries(selected)) {
-            await view.button(`Rename ${name}`).click();
+            await view.choose('Rename', name);
             await expect(view.dialog).toContainText(`New name for “${name}”:`);
             const input = view.dialog.getByRole('textbox');
             await expect(input).toBeFocused();
@@ -114,7 +114,7 @@ test.describe('renaming', () => {
         const requests = view.requests();
         await view.rename('a', 'a');
         await expect(view.dialog).toHaveCount(0);
-        await view.button('Rename a').click();
+        await view.choose('Rename', 'a');
         await view.dialog.getByRole('textbox').fill('b');
         await view.answer('Cancel');
         await expect(view.dialog).toHaveCount(0);
@@ -142,7 +142,7 @@ test.describe('deleting', () => {
         await folder.write('a');
         await folder.write('b');
         await view.open();
-        await view.button('Delete a').click();
+        await view.choose('Delete', 'a');
         await expect(view.dialog.locator('p')).toHaveText('Delete “a”?');
         await view.answer('Delete');
         await expect(view.names()).toHaveText(['b']);
@@ -153,7 +153,7 @@ test.describe('deleting', () => {
     test('removes a folder with everything in it', async ({ view, folder }) => {
         await folder.write('a/b/c');
         await view.open();
-        await view.button('Delete a').click();
+        await view.choose('Delete', 'a');
         await expect(view.dialog.locator('p')).toHaveText('Delete the folder “a” with everything in it?');
         await view.answer('Delete');
         await expect(view.names()).toHaveCount(0);
@@ -180,7 +180,7 @@ test.describe('deleting', () => {
             () => page.keyboard.press('Escape'),
             () => page.keyboard.press('Enter'), // so that nobody deletes something by accident
         ]) {
-            await view.button('Delete a').click();
+            await view.choose('Delete', 'a');
             await expect(view.dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
             await cancel();
             await expect(view.dialog).toHaveCount(0);
