@@ -47,7 +47,7 @@ internal class ProppatchMethod(private val rules: PropertyRules) : DavMethod {
         }
         contentLocation(resource.isCollection)
         call.respondMultiStatus {
-            response(urls.href(target.path, resource.isCollection)) { outcome(changes, refusals) }
+            write { response(urls.href(target.path, resource.isCollection)) { outcome(changes, refusals) } }
         }
     }
 

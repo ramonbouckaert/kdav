@@ -29,6 +29,6 @@ internal object OrderpatchMethod : DavMethod {
             request.orderingType(current.orderingType)
         }
         if (failures.isEmpty()) return call.respond(HttpStatusCode.OK)
-        call.respondMultiStatus { for (failure in failures) failure(urls, failure) }
+        call.respondMultiStatus { for (failure in failures) write { failure(urls, failure) } }
     }
 }

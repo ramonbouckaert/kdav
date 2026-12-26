@@ -63,6 +63,9 @@ Parts are put together only in `Protocol`, `UserParts` (for the engine) and `Zfs
 4. Failures are exceptions. The store throws `StoreException` with a `Reason`, which knows nothing about HTTP;
    `StoreFailures.kt` maps each reason to a status and a precondition code. Protocol code throws `DavException`.
 
+Responses of any size are written to Ktor's channel, which suspends while the client is slow (`FileContent`,
+`MultiStatus`). Do not use `respondOutputStream`: it keeps one of 64 threads for as long as the client takes.
+
 A new `DavMethod`, `LiveProperty` or `Report` has to be listed in `Protocol`, in the order that clients get. What a
 resource supports is stated in more places that have to agree: `SupportedMethods` (for `Allow`) and `ComplianceClasses`
 (for the `DAV` header). `Described` is what PROPFIND, REPORT and SEARCH work on, whether it is a resource or a

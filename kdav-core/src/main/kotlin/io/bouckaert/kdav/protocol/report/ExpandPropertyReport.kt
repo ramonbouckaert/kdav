@@ -33,8 +33,8 @@ internal class ExpandPropertyReport private constructor(private val properties: 
         val members = resources.membersWithin(resource, depth)
         respondAnswers { style ->
             val expansion = Expansion(resources, style)
-            expansion.write(this, resource, properties)
-            resources.walk(members, recurse = depth > 1) { expansion.write(this, it, properties) }
+            write { expansion.write(this, resource, properties) }
+            resources.walk(members, recurse = depth > 1) { write { expansion.write(this, it, properties) } }
         }
     }
 

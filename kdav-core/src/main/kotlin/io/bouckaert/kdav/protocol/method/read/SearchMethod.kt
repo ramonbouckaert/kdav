@@ -37,9 +37,11 @@ internal class SearchMethod(private val schema: BasicSearchSchema) : DavMethod {
     }
 
     private suspend fun Exchange.describe(places: List<Search.Place>) = call.respondMultiStatus {
-        for (place in places) response(place.resource.href) {
-            status(HttpStatusCode.OK)
-            element(dav("query-schema")) { schema.writeTo(this) }
+        for (place in places) write {
+            response(place.resource.href) {
+                status(HttpStatusCode.OK)
+                element(dav("query-schema")) { schema.writeTo(this) }
+            }
         }
     }
 
@@ -47,8 +49,8 @@ internal class SearchMethod(private val schema: BasicSearchSchema) : DavMethod {
     private suspend fun Exchange.search(query: SearchRequest.Query, places: List<Search.Place>, arbiter: Described) =
         respondAnswers { style ->
             val isComplete = Search(resources, query, places).run { found ->
-                response(found.href) { propertiesOrUnreadable(query.properties, found, style) }
+                write { response(found.href) { propertiesOrUnreadable(query.properties, found, style) } }
             }
-            if (!isComplete) response(arbiter.href) { status(HttpStatusCode.InsufficientStorage) }
+            if (!isComplete) write { response(arbiter.href) { status(HttpStatusCode.InsufficientStorage) } }
         }
 }

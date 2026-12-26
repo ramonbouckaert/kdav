@@ -10,7 +10,10 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.httpMethod
 import io.ktor.server.response.header
-import io.ktor.server.response.respondOutputStream
+import io.ktor.server.response.respondBytesWriter
+import io.ktor.utils.io.writeStringUtf8
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Sends a page for browsers. It has no length, entity tag or date: RFC 4918 section 15 would want the first two as
@@ -27,5 +30,6 @@ internal suspend fun Exchange.sendListing(collection: Resource) {
     // Listed before the response starts, so that a failure can still set the status.
     val members = store.members(target.path)
     val listing = Listing(urls, user, target.path, collection, members, call.request.queryParameters)
-    call.respondOutputStream(pageContentType) { bufferedWriter().also { listing.writeTo(it) }.flush() }
+    val page = withContext(Dispatchers.IO) { buildString { listing.writeTo(this) } }
+    call.respondBytesWriter(pageContentType) { writeStringUtf8(page) }
 }

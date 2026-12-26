@@ -42,22 +42,25 @@ internal class SyncCollectionReport(
                 if (removed != null && change.path.isWithin(removed)) continue
                 val found = if (change.kind == Change.Kind.Removed) null else resources.findIfReachable(change.path)
                 if (found != null) {
-                    changed(found, change, style)
+                    write { changed(found, change, style) }
                 } else {
                     removed = change.path
                     // Something could have been deleted just now, but the first report must not say so.
                     if (token != null) {
-                        response(urls.href(change.path, change.isCollection)) { status(HttpStatusCode.NotFound) }
+                        val href = urls.href(change.path, change.isCollection)
+                        write { response(href) { status(HttpStatusCode.NotFound) } }
                     }
                 }
             }
-            if (!result.isComplete) {
-                response(resource.href) {
-                    status(HttpStatusCode.InsufficientStorage)
-                    element(dav("error")) { element(dav(WITHIN_LIMITS)) }
+            write {
+                if (!result.isComplete) {
+                    response(resource.href) {
+                        status(HttpStatusCode.InsufficientStorage)
+                        element(dav("error")) { element(dav(WITHIN_LIMITS)) }
+                    }
                 }
+                element(SyncTokenProperty.name, result.token)
             }
-            element(SyncTokenProperty.name, result.token)
         }
     }
 

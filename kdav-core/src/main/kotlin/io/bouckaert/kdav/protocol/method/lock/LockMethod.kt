@@ -45,8 +45,10 @@ internal object LockMethod : DavMethod {
             }
         } catch (e: MemberException) {
             return call.respondMultiStatus {
-                failure(urls, e.member)
-                response(urls.href(target.path, isCollection = true)) { status(HttpStatusCode.FailedDependency) }
+                write {
+                    failure(urls, e.member)
+                    response(urls.href(target.path, isCollection = true)) { status(HttpStatusCode.FailedDependency) }
+                }
             }
         }
         call.response.header(HttpHeaders.LockToken, "<${result.lock.token}>")

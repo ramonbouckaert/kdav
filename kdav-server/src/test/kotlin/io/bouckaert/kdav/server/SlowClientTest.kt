@@ -9,6 +9,7 @@ import java.nio.file.Files
 import kotlin.io.path.writeBytes
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -47,6 +48,29 @@ class SlowClientTest {
         val status = readLine().split(' ')[1].toInt()
         while (readLine().isNotEmpty()) continue
         return status
+    }
+
+    @Test
+    fun `downloads do not hold up others`() = assertNobodyWaitsFor("GET /big")
+
+    @Test
+    fun `downloads of a part do not hold up others`() = assertNobodyWaitsFor("GET /big", "Range: bytes=1-")
+
+    /** Checks that others get their answers while many clients do not read the answer to this request. */
+    private fun assertNobodyWaitsFor(line: String, vararg headers: String) {
+        // More than the 64 threads that Kotlin and Ktor each have for what has to wait.
+        val slow = List(70) { send(line, *headers) }
+        try {
+            for (socket in slow) assertContains(200..206, socket.getInputStream().readHead())
+            for ((request, status) in listOf("PROPFIND /" to 207, "GET /" to 200, "GET /big" to 200)) {
+                send(request, "Depth: 1").use { socket ->
+                    assertEquals(status, socket.getInputStream().readHead(), request)
+                    assertTrue(socket.getInputStream().readAllBytes().isNotEmpty(), request)
+                }
+            }
+        } finally {
+            slow.forEach { it.close() }
+        }
     }
 
     @Test

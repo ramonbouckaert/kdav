@@ -26,7 +26,7 @@ internal class PrincipalMatchReport(private val property: QName?, private val pr
         val members = resources.members(resource)
         respondAnswers { style ->
             resources.walk(members, recurse = true) { member ->
-                if (member.isReadable && isCurrentUser(member)) answer(member, style, properties)
+                if (member.isReadable && isCurrentUser(member)) write { answer(member, style, properties) }
             }
         }
     }

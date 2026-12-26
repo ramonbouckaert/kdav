@@ -26,14 +26,11 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondOutputStream
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.discard
-import io.ktor.utils.io.jvm.javaio.toOutputStream
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.InputStream
-import java.io.OutputStream
 
 private const val MAX_DISCARDED_BODY = 1024 * 1024L
 
@@ -110,7 +107,7 @@ private suspend fun ApplicationCall.respondContent(status: HttpStatusCode, path:
     if (request.httpMethod == HttpMethod.Head) {
         respondHead(status, type, resource.length)
     } else {
-        respondOutputStream(type, status, resource.length) { content.stream.copyTo(this) }
+        respond(FileContent(content, 0..<resource.length, type, status))
     }
 }
 
@@ -139,35 +136,36 @@ private suspend fun ApplicationCall.respondPart(
     }
     response.header(HttpHeaders.ContentRange, "bytes ${range.first}-${range.last}/${resource.length}")
     if (!isResumed) resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
-    // Not respondOutputStream, which makes up a type if there is none.
-    respond(PartialContent(content, range, if (isResumed) null else resource.contentTypeAt(path)))
+    val type = if (isResumed) null else resource.contentTypeAt(path)
+    respond(FileContent(content, range, type, HttpStatusCode.PartialContent))
 }
 
-/** Sends only this [range] of the [content], which must not be empty (RFC 9110 section 15.3.7). */
-private class PartialContent(
+/**
+ * Sends this [range] of the [content], which can be all of it. While this waits for the client, it does not keep a
+ * thread. Otherwise a few dozen slow clients would hold up everybody else.
+ */
+private class FileContent(
     private val content: Content,
     private val range: LongRange,
     override val contentType: ContentType?,
+    override val status: HttpStatusCode,
 ) : OutgoingContent.WriteChannelContent() {
-    override val status: HttpStatusCode get() = HttpStatusCode.PartialContent
     override val contentLength: Long get() = range.last - range.first + 1
 
+    /** If a program other than kdav has made the file shorter, this sends all there is. */
     override suspend fun writeTo(channel: ByteWriteChannel) = withContext(Dispatchers.IO) {
         content.stream.skipNBytes(range.first)
-        channel.toOutputStream().use { content.stream.copyTo(it, contentLength) }
+        val buffer = ByteArray(READ_SIZE)
+        var left = contentLength
+        while (left > 0) {
+            val count = content.stream.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+            if (count < 0) break
+            channel.writeFully(buffer, 0, count)
+            left -= count
+        }
     }
 
     private companion object {
-        /** Copies this many bytes, or all there are if a program other than kdav has made the file shorter. */
-        fun InputStream.copyTo(output: OutputStream, length: Long) {
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var left = length
-            while (left > 0) {
-                val count = read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
-                if (count < 0) return
-                output.write(buffer, 0, count)
-                left -= count
-            }
-        }
+        const val READ_SIZE = 64 * 1024
     }
 }

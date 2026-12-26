@@ -11,6 +11,7 @@ import javax.xml.namespace.QName
 internal suspend fun Exchange.respondPrincipals(principals: List<Grantee.Named>, names: Set<QName>?) =
     respondAnswers { style ->
         for (principal in principals) {
-            answer(checkNotNull(resources.find(Principals.pathOf(principal))), style, names)
+            val resource = checkNotNull(resources.find(Principals.pathOf(principal)))
+            write { answer(resource, style, names) }
         }
     }

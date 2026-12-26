@@ -18,6 +18,6 @@ internal fun Exchange.contentLocation(isCollection: Boolean) {
 internal suspend fun Exchange.respondFailures(target: Target, failures: List<ResourceFailure>) {
     failures.singleOrNull()?.takeIf { it.path == target.path }?.let { throw it.cause }
     call.respondMultiStatus {
-        for (failure in failures) failure(urls, failure)
+        for (failure in failures) write { failure(urls, failure) }
     }
 }

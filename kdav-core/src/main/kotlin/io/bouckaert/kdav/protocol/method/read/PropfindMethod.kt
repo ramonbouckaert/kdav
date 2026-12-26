@@ -38,10 +38,11 @@ internal object PropfindMethod : DavMethod {
         val excludesRoot = depth > 0 && call.preferences.excludesRoot
         call.preferencesApplied(MINIMAL.takeIf { style.omitsMissing }, DEPTH_NOROOT.takeIf { excludesRoot })
         call.respondMultiStatus {
-            fun write(found: Described) =
+            suspend fun report(found: Described) = write {
                 answer(found, style) { properties(request, found, omitMissing = style.omitsMissing) }
-            if (!excludesRoot) write(resource)
-            resources.walk(members, recurse = depth > 1) { write(it) }
+            }
+            if (!excludesRoot) report(resource)
+            resources.walk(members, recurse = depth > 1) { report(it) }
         }
     }
 }
