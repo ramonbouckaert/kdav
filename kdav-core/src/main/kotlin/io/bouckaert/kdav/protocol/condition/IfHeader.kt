@@ -53,13 +53,14 @@ internal class IfHeader private constructor(private val lists: List<StateList>) 
     }
 
     companion object {
-        // The grammar in RFC 4918 section 10.4.2.
+        // The grammar in RFC 4918 section 10.4.2. Possessive, because Java would otherwise need a deep stack for a long
+        // header.
         private const val CODED_URL = """<[^<>\s]+>"""
         private const val CONDITION = """((?i:Not)\s*)?(?:($CODED_URL)|\[(?:W/)?("[^"]*")])"""
-        private const val LIST = """\(\s*(?:$CONDITION\s*)+\)"""
+        private const val LIST = """\(\s*(?:$CONDITION\s*)++\)"""
         private val condition = Regex(CONDITION)
         private val taggedList = Regex("""(?:($CODED_URL)\s*)?($LIST)""")
-        private val wholeHeader = Regex("""\s*(?:(?:$LIST\s*)+|(?:$CODED_URL\s*(?:$LIST\s*)+)+)""")
+        private val wholeHeader = Regex("""\s*(?:(?:$LIST\s*)++|(?:$CODED_URL\s*(?:$LIST\s*)++)++)""")
 
         /** [subject] looks up a resource tag, which is a Simple-ref. */
         suspend fun parse(value: String, subject: suspend (String) -> Subject): IfHeader {
