@@ -2,8 +2,9 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-kdav is a WebDAV server and embeddable library in Kotlin, backed by ZFS. README.md covers configuration, acting as Linux
-users, snapshots, and how to prepare the ZFS datasets and packages that the tests need.
+kdav is a WebDAV server and embeddable library in Kotlin, backed by ZFS. kdav-fuse is a client that mounts it on Linux.
+README.md covers configuration, acting as Linux users, snapshots, mounting, and how to prepare the ZFS datasets and
+packages that the tests need.
 
 ## Commands
 
@@ -13,6 +14,7 @@ users, snapshots, and how to prepare the ZFS datasets and packages that the test
 ./gradlew :kdav-core:test --tests '*rfc4918.PutTest'                # one class
 ./gradlew :kdav-core:test --tests '*rfc4918.PutTest.9_7_1*'         # by the section that starts a test's name
 ./gradlew :kdav-server:test --tests '*LitmusTest'                   # the external litmus suite
+./gradlew :kdav-fuse:test --tests '*RemoteFilesTest'                # one class of the FUSE client
 ./gradlew :kdav-web:test                                            # the browser page, in Chromium and Firefox
 ./gradlew :koverLog :koverHtmlReport                                # test coverage, in build/reports/kover/html
 ./gradlew :kdav-server:run --args=/absolute/path/to/config.json     # run the server
@@ -23,8 +25,8 @@ cd kdav-web && npm install && npm run dev                           # work on th
 - Gradle does not know about the ZFS datasets or `KDAV_TEST_ROOT`. After changing those, add `--rerun` to a test task, or
   it may be skipped as up to date.
 - The build fails if the tests run less than 98% of all lines or take less than 95% of all branches (`koverVerify`).
-  Programs that tests start with `javaCommand`, such as the server of `LinuxServer`, count too. Many of the branches that
-  are left are made by the compiler and cannot be taken.
+  Programs that tests start with `javaCommand`, such as the server of `LinuxServer`, count too, and so does the
+  `kdav-fuse` that `MainTest` starts. Many of the branches that are left are made by the compiler and cannot be taken.
 - Storage tests fail rather than skip without a writable ZFS dataset.
 - Dependency versions are in `gradle/libs.versions.toml`, except those of npm packages, which are in
   `kdav-web/package.json`.
@@ -32,7 +34,8 @@ cd kdav-web && npm install && npm run dev                           # work on th
 ## Architecture
 
 `kdav-web` (TypeScript, Vite) → resources of `kdav-core` (protocol and storage) → `kdav-server` (config file, Netty,
-`main`). Protocol logic belongs in `kdav-core`, which has Kotlin's explicit API mode on.
+`main`). Protocol logic belongs in `kdav-core`, which has Kotlin's explicit API mode on. `kdav-fuse` is a program of its
+own that only speaks HTTP with the server. Only its tests use `kdav-core`.
 
 ### The packages of kdav-core
 
@@ -152,11 +155,42 @@ only make after they have the style and the list.
 
 After a change to `index.html`, rebuild and restart kdav.
 
+### kdav-fuse
+
+It runs all the time on people's computers, so it has to be small: no libraries but Kotlin's own and jFUSE, and options
+for Java in `build.gradle.kts` that save memory. Measure before and after you change those, or anything that happens for
+each request. The packages know only those before them:
+
+- `client` is WebDAV with Java's `HttpClient`, which has HTTP/3. `WebDavClient` has a method for each kind of request,
+  and the rest of the package is what that needs.
+- `file` is what makes a file system of it. `RemoteFiles` has the operations, `OpenFile` is a file that programs have
+  open, and `Handle` is one of these programs.
+- `mount` is FUSE. `KdavOperations` translates between the kernel and `RemoteFiles`, and `Native` has what jFUSE lacks,
+  by reflection and offsets into the structures of libfuse. Check these after every update of jFUSE.
+
+Rules that are easy to break:
+
+- The `HttpClient` has no threads of its own for callbacks (`Runnable::run`). Whatever it calls, like a `BodySubscriber`
+  or a `BodyPublisher`, runs on the one thread that serves all connections, and must not block.
+- A request is repeated only if the connection was lost, never after an answer, and only if it can do no harm the second
+  time: not if it appends, creates, moves or deletes. The server may have done it already.
+- A write says which version it knows (`If-Match`). If there is another, it is done nevertheless, as on a disk, but then
+  the kernel must not keep what it has of the file. What depends on the rest of the file, like making it shorter, or
+  replaces another one is not done then.
+- The kernel keeps what it is told: the attributes and names for a second, and the content until `KernelView.cached`
+  differs from the ETag when a program opens the file. Every change goes through `KernelView`, so that this stays right.
+- Large memory comes only from `Blocks`, of which there are 16. If there is none, things must work without one.
+- What is written is sent later (`OpenFile.settle`). Whatever reads attributes or content has to settle first, and an
+  error has to reach the program at its next write, flush or close.
+- For a folder, the kernel must get all attributes with the names. If it has to ask for each file, `ls -l` takes minutes
+  in a large folder. Tests count requests for this (`TestServer.requestsOf`).
+
 ## Tests
 
 - `standards/rfcNNNN/` asserts what an RFC says. Each test's name starts with the section, and its doc comment quotes the
   text with a link and explains how the test shows it. Check the text of the RFC, not memory:
   `https://www.rfc-editor.org/rfc/rfcNNNN.txt`
+- `kdav-core` has these for what RFCs ask of servers, and `kdav-fuse` for what they ask of clients.
 - Where kdav deliberately departs from an RFC or leaves out an optional feature, there is a test with `@Ignore("...")`
   that explains why in full. Never use `@Ignore` there for unfinished or failing work.
 - `client/<client>/` repeats what real clients send, byte for byte over a socket (`clientTest`). Doc comments say what the
@@ -170,4 +204,7 @@ After a change to `index.html`, rebuild and restart kdav.
   `./gradlew :kdav-server:installDist`, because that has the page in it and nothing notices if it is old. Then run
   `npx playwright test list.spec.ts --project chromium` in `kdav-web`. Each test has a `folder` of its own, and any
   error that the script does not handle fails it.
+- `TestServer` in `kdav-fuse` is a real server. Its `directory`, changed behind its back, plays the other computers, and
+  `beforeNext` does that just when a request arrives. `FakeServer` gives answers that kdav never would. `MountTest` goes
+  through the kernel. Tests must not map files of a mount into their own memory: if anything goes wrong, Java crashes.
 - `LinuxServer` in `kdav-server` starts the real server in a user namespace, to test acting as several Linux users.

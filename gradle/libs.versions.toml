@@ -1,5 +1,6 @@
 [versions]
 java = "27" # and in .github/workflows/build.yml
+jfuse = "0.8.1"
 kotlin = "2.5.0"
 ktor = "3.6.3"
 kover = "0.9.11"
@@ -9,6 +10,9 @@ node = "26.15.1"
 nodeGradle = "7.1.0"
 
 [libraries]
+jfuse-api = { module = "org.cryptomator:jfuse-api", version.ref = "jfuse" }
+jfuse-linux-aarch64 = { module = "org.cryptomator:jfuse-linux-aarch64", version.ref = "jfuse" }
+jfuse-linux-amd64 = { module = "org.cryptomator:jfuse-linux-amd64", version.ref = "jfuse" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-server-netty = { module = "io.ktor:ktor-server-netty", version.ref = "ktor" }

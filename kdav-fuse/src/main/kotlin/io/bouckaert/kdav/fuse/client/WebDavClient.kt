@@ -1,0 +1,281 @@
+package io.bouckaert.kdav.fuse.client
+
+import java.io.IOException
+import java.io.InputStream
+import java.net.URI
+import java.net.http.HttpRequest
+import java.net.http.HttpRequest.BodyPublisher
+import java.net.http.HttpRequest.BodyPublishers
+import java.net.http.HttpResponse
+import java.net.http.HttpResponse.BodyHandlers
+import java.net.http.HttpResponse.BodySubscribers
+import java.nio.ByteBuffer
+import java.time.Duration
+import java.time.Instant
+
+/**
+ * Asks a server for what is in the folder at [root], and changes it. If the server refuses anything, that is a
+ * [StatusException].
+ */
+internal class WebDavClient(
+    root: URI,
+    login: Login? = null,
+    private val patience: Duration = PATIENCE,
+) : AutoCloseable {
+    private val urls = ResourceUrls(root)
+    private val http = Http(login, isSecure = root.scheme == "https", patience)
+
+    /** Whether the server can change a part of a file. kdav always can, and there is no other way to write one. */
+    fun canChangeParts(): Boolean {
+        val response = send(request("OPTIONS", "/", isFolder = true), isRepeatable = true)
+        return response.headers().allValues("DAV").any { header ->
+            header.split(',').any { it.trim() == PARTIAL_UPDATE }
+        }
+    }
+
+    fun find(path: String): Attributes {
+        var found: Attributes? = null
+        propfind(path, depth = 0, PROPERTIES) { _, properties -> found = attributes(path, properties) }
+        return found ?: throw StatusException(NOT_FOUND, "PROPFIND $path")
+    }
+
+    /** Calls [found] with the name of everything in the folder at [path], without ETags. */
+    fun list(path: String, found: (name: String, attributes: Attributes) -> Unit) =
+        propfind(path, depth = 1, PROPERTIES_IN_LIST) { href, properties ->
+            val name = urls.nameIn(path, href)
+            if (name != null) found(name, attributes(path.trimEnd('/') + "/" + name, properties))
+        }
+
+    /** Null if the server does not say. */
+    fun quota(): Quota? {
+        var quota: Quota? = null
+        propfind("/", depth = 0, QUOTA) { _, properties ->
+            properties.available?.let { quota = Quota(available = it, used = properties.used ?: 0) }
+        }
+        return quota
+    }
+
+    /**
+     * Reads a part of a file into the rest of [memory], from the version [etag] unless that is null. There are fewer
+     * bytes than fit only at the end of the file.
+     */
+    fun read(path: String, etag: String?, offset: Long, memory: ByteBuffer): Part {
+        val free = memory.slice()
+        var version = etag
+        while (true) {
+            val part = readSome(path, version, offset + free.position(), free)
+            free.position(free.position() + part.length)
+            if (part.isEnd || !free.hasRemaining()) return Part(free.position(), part.etag, part.isEnd)
+            // The server may send less than what was asked for. The rest has to be from the same version.
+            version = version ?: part.etag ?: throw IOException("The server does not say from which version a part is")
+        }
+    }
+
+    private fun readSome(path: String, etag: String?, offset: Long, memory: ByteBuffer): Part =
+        Reception(offset, memory).use {
+            part(http.send(rangeRequest(path, etag, offset, memory), it, isRepeatable = true), etag)
+        }
+
+    /** Like [read], but does not wait. If the server sends less than what was asked for, there is no more than that. */
+    fun startReading(path: String, etag: String?, offset: Long, memory: ByteBuffer): Fetch {
+        val reception = Reception(offset, memory)
+        return Fetch(http.start(rangeRequest(path, etag, offset, memory), reception), reception) { part(it, etag) }
+    }
+
+    private fun rangeRequest(path: String, etag: String?, offset: Long, memory: ByteBuffer): HttpRequest.Builder {
+        val request = request("GET", path).header("Range", "bytes=$offset-${offset + memory.remaining() - 1}")
+        return if (etag == null) request else request.header("If-Match", etag)
+    }
+
+    /** What has arrived, if that is from the version [etag] or if that is null. */
+    private fun part(response: HttpResponse<Int>, etag: String?): Part {
+        // After the end, or if the file is empty, there is nothing.
+        if (response.statusCode() == AFTER_END) return Part(0, etag, isEnd = true)
+        response.check()
+        if (response.statusCode() != PARTIAL) return Part(0, response.etag, isEnd = true)
+        // A cache on the way may not know If-Match. Parts of different versions must not be put together.
+        if (etag != null && response.etag != etag) throw StatusException(CHANGED, response.request().toString())
+        val range = ContentRange.parse(response.headers().firstValue("Content-Range").orElse(""))
+        return Part(response.body(), response.etag, isEnd = range?.isEnd == true)
+    }
+
+    /** Creates an empty file, but only if there is nothing yet. */
+    fun create(path: String): Attributes {
+        val response = send(request("PUT", path).header("If-None-Match", "*"))
+        val date = response.headers().firstValue("Date").orElse("")
+        return Attributes(modified = parseDate(date) ?: Instant.now().epochSecond, etag = response.etag)
+    }
+
+    /**
+     * Writes the rest of [content] at a [place] in a file that exists, if that is still the version [etag] or if that
+     * is null. Returns the ETag of the new version.
+     */
+    fun write(path: String, place: Place, content: ByteBuffer, etag: String?): String? {
+        val range = when (place) {
+            is Place.At -> "bytes=${place.offset}-"
+            is Place.End -> "append"
+        }
+        val request = request("PATCH", path, MemoryBody(content))
+            .header("Content-Type", "application/x-$PARTIAL_UPDATE")
+            .header("X-Update-Range", range)
+            .header("If-Match", etag ?: "*")
+        // The same content at the same place can be written twice. At the end, it would be there twice.
+        return send(request, isRepeatable = place is Place.At).etag
+    }
+
+    /** Leaves nothing in a file, and returns the ETag of that. */
+    fun clear(path: String): String? = send(request("PUT", path).header("If-Match", "*"), isRepeatable = true).etag
+
+    /** Leaves only the first [size] bytes of the version [etag] of a file. Returns the ETag of the new version. */
+    fun shorten(path: String, size: Long, etag: String): String? {
+        // The server has no request for this, so what is left has to come here and go back.
+        val content = StartOfFile(size) { offset, memory ->
+            val request = rangeRequest(path, etag, offset, memory)
+            http.start(request, Reception(offset, memory)).thenApply { response ->
+                val length = part(response, etag).length
+                if (length < memory.remaining()) throw IOException("Not all of the file has arrived")
+            }
+        }
+        val request = request("PUT", path, content).header("If-Match", etag)
+        try {
+            return send(request, extraTime = Duration.ofSeconds(size / SLOWEST)).etag
+        } catch (e: IOException) {
+            throw e.cause as? StatusException ?: e // that of reading, which the client puts inside its own
+        }
+    }
+
+    /** Sets when a file was modified. The server knows that itself for folders and links, and refuses it. */
+    fun setModified(path: String, time: Instant) = change(path, "<lastmodified>${time.toEpochMilli()}</lastmodified>")
+
+    fun setExecutable(path: String, isExecutable: Boolean) =
+        change(path, "<executable xmlns=\"$APACHE\">${if (isExecutable) "T" else "F"}</executable>")
+
+    private fun change(path: String, property: String) {
+        val body = "<propertyupdate xmlns=\"DAV:\"><set><prop>$property</prop></set></propertyupdate>"
+        send(xmlRequest("PROPPATCH", path, body).header("Prefer", "return=minimal"), isRepeatable = true)
+    }
+
+    fun createFolder(path: String) {
+        send(request("MKCOL", path, isFolder = true))
+    }
+
+    /** Creates a link, or answers false if the server cannot have one to this [target]. */
+    fun createLink(path: String, target: String): Boolean {
+        val href = urls.linkReference(target) ?: return false
+        val body = "<mkredirectref xmlns=\"DAV:\"><reftarget><href>$href</href></reftarget></mkredirectref>"
+        send(xmlRequest("MKREDIRECTREF", path, body))
+        return true
+    }
+
+    /** Deletes a file or a link. If it has become a folder, the server refuses to do this. */
+    fun delete(path: String) {
+        send(request("DELETE", path).header("Depth", "0"))
+    }
+
+    /** Deletes a folder with all that is in it, unless that has changed since the time [modified]. */
+    fun deleteFolder(path: String, modified: Long) {
+        send(request("DELETE", path, isFolder = true).header("If-Unmodified-Since", formatDate(modified)))
+    }
+
+    /** Moves something. If there is a file with the ETag [replaced] at [to], this replaces it, but nothing else. */
+    fun move(from: String, to: String, isFolder: Boolean, replaced: String? = null) {
+        val destination = urls.of(to, isFolder)
+        val request = request("MOVE", from, isFolder = isFolder).header("Destination", destination.toString())
+        if (replaced == null) request.header("Overwrite", "F")
+        // A proxy that does not know WebDAV must not answer this by itself (RFC 4918 section 10.4.5).
+        else request.header("If", "<$destination> ([$replaced])").header("Cache-Control", "no-cache")
+        send(request)
+    }
+
+    private fun propfind(path: String, depth: Int, properties: String, found: (String, Properties) -> Unit) {
+        val body = "<propfind xmlns=\"DAV:\"><prop>$properties</prop></propfind>"
+        // Before the first answer, nobody knows whether something else is a folder.
+        val request = xmlRequest("PROPFIND", path, body, isFolder = depth > 0 || path == "/")
+            .header("Depth", "$depth")
+            .header("Prefer", "return=minimal")
+        val response = http.send(request, stream(), isRepeatable = true)
+        response.body().use {
+            response.check()
+            readProperties(it, found)
+        }
+    }
+
+    private fun attributes(path: String, properties: Properties): Attributes {
+        val target = properties.target?.let { urls.linkTarget(path, it) }
+        return Attributes(
+            isFolder = properties.isFolder,
+            target = target,
+            size = target?.toByteArray()?.size?.toLong() ?: properties.size ?: 0,
+            modified = properties.modified ?: 0,
+            etag = properties.etag?.takeIfStrong(),
+            isExecutable = properties.isExecutable,
+        )
+    }
+
+    private fun request(
+        method: String,
+        path: String,
+        body: BodyPublisher = BodyPublishers.noBody(),
+        isFolder: Boolean = false,
+    ): HttpRequest.Builder = HttpRequest.newBuilder(urls.of(path, isFolder))
+        .method(method, body)
+        // Otherwise, the server would not let us see links, but send us to where they lead.
+        .header("Apply-To-Redirect-Ref", "T")
+        .header("User-Agent", "kdav-fuse")
+
+    private fun xmlRequest(method: String, path: String, body: String, isFolder: Boolean = false) =
+        request(method, path, BodyPublishers.ofString(body), isFolder).header("Content-Type", "application/xml")
+
+    /** What comes with a failure is read and forgotten, because otherwise the connection could not be used again. */
+    private fun stream() = HttpResponse.BodyHandler<InputStream> { response ->
+        if (response.statusCode() in SUCCESS) AnswerStream(patience)
+        else BodySubscribers.replacing(InputStream.nullInputStream())
+    }
+
+    /** Sends a [request] whose answer has little in it. */
+    private fun send(
+        request: HttpRequest.Builder,
+        isRepeatable: Boolean = false,
+        extraTime: Duration = Duration.ZERO,
+    ): HttpResponse<ByteArray> {
+        val handler = BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_ANSWER)
+        val response = http.send(request, handler, isRepeatable, extraTime)
+        response.check()
+        if (response.statusCode() == MULTI_STATUS) {
+            // This means nothing by itself. Mostly, something has gone wrong.
+            val statuses = readStatuses(response.body().inputStream()).ifEmpty { throw IOException("No status") }
+            statuses.find { it !in SUCCESS }?.let { throw StatusException(it, response.request().toString()) }
+        }
+        return response
+    }
+
+    private fun HttpResponse<*>.check() {
+        if (statusCode() !in SUCCESS) throw StatusException(statusCode(), request().toString())
+    }
+
+    private val HttpResponse<*>.etag: String? get() = headers().firstValue("ETag").orElse(null)?.takeIfStrong()
+
+    override fun close() = http.close()
+
+    private companion object {
+        val PATIENCE: Duration = Duration.ofMinutes(1)
+
+        /** How many bytes a connection has to manage in a second, so that a large request is not given up. */
+        const val SLOWEST = 100_000L
+
+        /** In bytes, for what should be nothing or the reason why something has failed. */
+        const val MAX_ANSWER = 1L shl 20
+        const val PARTIAL_UPDATE = "sabredav-partialupdate"
+
+        const val PROPERTIES_IN_LIST = "<resourcetype/><getcontentlength/><getlastmodified/><reftarget/>" +
+            "<executable xmlns=\"$APACHE\"/>"
+        const val PROPERTIES = "$PROPERTIES_IN_LIST<getetag/>"
+        const val QUOTA = "<quota-available-bytes/><quota-used-bytes/>"
+
+        const val PARTIAL = 206
+        const val MULTI_STATUS = 207
+        const val NOT_FOUND = 404
+        const val CHANGED = 412
+        const val AFTER_END = 416
+    }
+}

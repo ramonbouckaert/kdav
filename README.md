@@ -4,6 +4,7 @@ A WebDAV server for the JVM, written in Kotlin and backed by ZFS.
 
 - `kdav-core`: the protocol, embeddable in any Ktor application with `routing { webDav(store) }`
 - `kdav-server`: a runnable server, configured with a [`config.json`](#configuration) file
+- `kdav-fuse`: shows the files of a kdav server as a [folder on Linux](#a-folder-on-linux)
 - `kdav-web`: the page that `kdav-core` shows for a folder in a browser, made with TypeScript and Vite
 
 An application that embeds `kdav-core` should run with `--enable-native-access=ALL-UNNAMED`. Without it, Java prints a
@@ -56,8 +57,8 @@ To let people open a folder in their WebDAV client from a web page, link to the 
 `?action=davmount` added (RFC 4709). The client has to support that.
 
 Clients can change a part of a file, or add something to it, without sending the rest. They do that with `PATCH`, in the
-[format of SabreDAV](https://sabre.io/dav/http-patch/). [webdavfs](https://github.com/miquels/webdavfs), which mounts a
-server as a file system on Linux, needs it to let programs write.
+[format of SabreDAV](https://sabre.io/dav/http-patch/). `kdav-fuse` needs it to let programs write, and so does
+[webdavfs](https://github.com/miquels/webdavfs), which is a similar program.
 
 ## Configuration
 
@@ -181,10 +182,60 @@ While kdav is still working on something, that has a name that starts with `.kda
   it that is still needed, so **kdav never deletes these later**. It writes a warning to its log when it starts, and you
   can look at them and delete them yourself.
 
+## A folder on Linux
+
+`kdav-fuse` shows a folder of a kdav server as one of your own computer, for all programs. It needs Java 27 and the
+package `fuse3`, but not root, and runs on 64-bit ARM and x86:
+
+```
+./gradlew :kdav-fuse:installDist
+kdav-fuse/build/install/kdav-fuse/bin/kdav-fuse --user alice https://files.example.org ~/files
+```
+
+It asks for the password, or reads it from the first line of a file with `--password-file <file>`. That should be a
+file that only you can read. The folder is there until you stop `kdav-fuse`, for example with Ctrl+C, or run
+`fusermount3 -u ~/files`. To have it always, make a systemd service in `~/.config/systemd/user/kdav-fuse.service`, and
+start it with `systemctl --user enable --now kdav-fuse`:
+
+```ini
+[Service]
+ExecStart=/opt/kdav-fuse/bin/kdav-fuse --user alice --password-file %h/.config/kdav-password \
+    https://files.example.org %h/files
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
+
+With `-o`, it passes options on to libfuse, such as `-o ro` to change nothing, or `-o allow_other` for other users of
+the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mount.fuse3` has all of them.
+
+- With `https`, it uses HTTP/3 if the server or the proxy in front of kdav has that, and otherwise HTTP/2 or HTTP/1.1.
+  Without `https`, it never sends the password itself, so the user needs `digest`, but anyone on the way can see and
+  change the files. If the certificate is from an authority of your own, Java has to know that one:
+  `JAVA_OPTS="-Djavax.net.ssl.trustStore=<file>"`.
+- Other computers see what a program writes after a second at most, or as soon as it closes the file. The other way
+  around, it can take a second until programs see what others have changed. Several computers can add to the same file,
+  like a log, but locks are only for programs on the same computer.
+- While a program reads a file, it gets only one version of it. If somebody else changes the file in the meantime, the
+  program gets the error “Stale file handle”, unless the file has only become longer.
+- If the connection is lost, programs wait for up to a minute, and then get an error. If something that a program has
+  written is lost, it is told when it closes the file, or before.
+- All files belong to you, with the permissions that your umask gives to new files. What you may really do is up to the
+  server. You can make a file executable, but not change its other permissions, its owner, or the date of a folder.
+  Dates are only to the second.
+- Symbolic links must be relative, because the server cannot know what is on your computer. There are no hard links and
+  no extended attributes.
+
+It takes about 100 MB of memory, however large the files are.
+
 ## Tests
 
-The tests in `standards` check what each RFC says, section by section. Those in `client` repeat what real clients send.
-Where kdav does not do what an RFC says, there is a test with `@Ignore` that explains why.
+The tests in `standards` check what each RFC says, section by section: those of `kdav-core` what it says about servers,
+and those of `kdav-fuse` what it says about clients. Where they do not do what an RFC says, there is a test with
+`@Ignore` that explains why. The tests in `client` repeat what real clients send.
 
 The tests need a ZFS dataset at `/kdavtest` that you can write to, or at another path in `KDAV_TEST_ROOT`. It needs
 `acltype=posix` and `xattr=sa`, and two datasets in it: one with a small limit, and one on which a file can be found by
@@ -203,6 +254,8 @@ you need a range of numbers in `/etc/subuid` and `/etc/subgid`:
 ```
 sudo apt install litmus uidmap
 ```
+
+The tests of `kdav-fuse` mount a real server, on the same dataset, and need the package `fuse3`.
 
 The tests of `kdav-web` use the page in Chromium and Firefox, with a real server on the same dataset. The first run
 downloads both browsers. If they need packages that are not installed, run `npx playwright install-deps` in `kdav-web`.

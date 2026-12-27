@@ -1,0 +1,613 @@
+package io.bouckaert.kdav.fuse.file
+
+import io.bouckaert.kdav.fuse.FakeServer
+import io.bouckaert.kdav.fuse.TestServer
+import io.bouckaert.kdav.fuse.assertFails
+import io.bouckaert.kdav.fuse.client.Attributes
+import io.bouckaert.kdav.fuse.client.Place
+import io.bouckaert.kdav.fuse.client.StatusException
+import io.bouckaert.kdav.fuse.client.WebDavClient
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.attribute.FileTime
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.appendText
+import kotlin.io.path.createDirectory
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.exists
+import kotlin.io.path.moveTo
+import kotlin.io.path.readBytes
+import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
+import kotlin.concurrent.thread
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** Programs on this computer use files that others change. The tests do that in the directory of the server. */
+class RemoteFilesTest {
+    private val server = TestServer()
+    private val client = server.client()
+    private val blocks = Blocks(4)
+    private var now = 0L
+    private val files = RemoteFiles(client, KernelView { now }, blocks)
+    private val directory = server.directory
+    private val a = directory.resolve("a")
+
+    @AfterTest
+    fun cleanUp() {
+        server.intercept = { null }
+        files.close()
+        client.close()
+        server.close()
+    }
+
+    /** Looks at the file first, like the kernel does if that was more than a second ago. */
+    private fun open(
+        path: String,
+        isWritable: Boolean = false,
+        isAppending: Boolean = false,
+        clears: Boolean = false,
+    ): Handle {
+        look(path)
+        return files.open(path, isWritable, isAppending, clears)
+    }
+
+    private fun look(path: String): Attributes {
+        now += Duration.ofSeconds(2).toNanos()
+        return files.attributes(path)
+    }
+
+    private fun create(path: String, isExclusive: Boolean = false, clears: Boolean = false) =
+        files.create(path, isExecutable = false, isExclusive, isWritable = true, clears = clears)
+
+    private fun Handle.read(offset: Long, size: Int): String {
+        val memory = ByteBuffer.allocate(size)
+        return String(memory.array(), 0, read(memory, offset), Charsets.ISO_8859_1)
+    }
+
+    private fun Handle.write(text: String, offset: Long) = write(ByteBuffer.wrap(text.toByteArray()), Place.At(offset))
+    private fun Handle.append(text: String) = write(ByteBuffer.wrap(text.toByteArray()), Place.End)
+
+    /** Replaces the file like most programs do, so that it is another one afterwards. */
+    private fun replace(text: String) {
+        val new = directory.resolve("new").apply { writeText(text) }
+        new.moveTo(a, overwrite = true)
+    }
+
+    // Writing
+
+    @Test
+    fun `what is written in order is sent together`() {
+        val file = create("/a")
+        val requests = server.requestsOf {
+            repeat(1000) { file.write("0123456789", it * 10L) }
+            files.close(file)
+        }
+        assertEquals(listOf("PATCH /a"), requests)
+        assertEquals("0123456789".repeat(1000), a.readText())
+    }
+
+    @Test
+    fun `what is written anywhere else is sent on its own`() {
+        val file = create("/a")
+        file.write("aaaa", 0)
+        file.write("b", 1)
+        file.write("c", 6)
+        file.append("d")
+        file.append("e")
+        file.write("f", 0)
+        assertEquals(4, server.requests.count { it == "PATCH /a" })
+        file.file.flush()
+        assertEquals("fbaa\u0000\u0000cde", a.readText())
+        files.close(file)
+    }
+
+    @Test
+    fun `any amount can be written, also without blocks`() {
+        val content = Random(1).nextBytes(5 shl 20)
+        val taken = List(4) { blocks.take() }
+        for (name in listOf("few", "many")) {
+            val file = create("/$name")
+            var offset = 0
+            // The kernel never sends more than a block, but another one might.
+            for (size in listOf(3 shl 19, 1 shl 20, 1, 100_000, 65536, 5 shl 18)) {
+                file.write(ByteBuffer.wrap(content, offset, size).slice(), Place.At(offset.toLong()))
+                offset += size
+            }
+            files.close(file)
+            assertContentEquals(content.copyOf(offset), directory.resolve(name).readBytes())
+            taken.forEach { if (name == "few") blocks.giveBack(it!!) }
+        }
+        assertNotNull(List(4) { blocks.take() }.last(), "All blocks must have been given back")
+    }
+
+    @Test
+    fun `others see what was written after a second at most`() {
+        val file = create("/a")
+        file.write("hello", 0)
+        assertEquals("", a.readText())
+        val start = System.nanoTime()
+        while (a.readText() != "hello") {
+            check(System.nanoTime() - start < 5e9)
+            Thread.sleep(20)
+        }
+        files.close(file)
+    }
+
+    @Test
+    fun `everybody here sees at once what was written`() {
+        val writer = create("/a")
+        writer.write("hello", 0)
+        assertEquals(5, look("/a").size)
+        val reader = files.open("/a", isWritable = false)
+        writer.write("HELLO", 0)
+        assertEquals("HELLO", reader.read(0, 10))
+        writer.write(" world", 5)
+        assertEquals("HELLO world", reader.read(0, 20))
+        assertEquals("HELLO world", writer.read(0, 20))
+        writer.write("!", 11)
+        val sizes = buildMap {
+            files.list("/").forEachFrom(0) { name, attributes, _ ->
+                put(name, attributes.size)
+                true
+            }
+        }
+        assertEquals(12, sizes["a"])
+        files.close(reader)
+        files.close(writer)
+    }
+
+    @Test
+    fun `several computers can add to the same file`() {
+        a.writeText("1\n")
+        val file = open("/a", isWritable = true, isAppending = true)
+        assertTrue(file.isDirect)
+        a.appendText("2\n")
+        file.append("3\n")
+        file.file.flush()
+        a.appendText("4\n")
+        file.append("5\n")
+        files.close(file)
+        assertEquals("1\n2\n3\n4\n5\n", a.readText())
+    }
+
+    @Test
+    fun `a file is written even if somebody else has changed it`() {
+        a.writeText("0123456789")
+        val file = open("/a", isWritable = true)
+        a.writeText("abcdefghijkl")
+        file.write("XY", 2)
+        files.close(file)
+        assertEquals("abXYefghijkl", a.readText())
+    }
+
+    @Test
+    fun `a program is told that something is lost, but only once`() {
+        val file = create("/a")
+        server.intercept = { if (it == "PATCH /a") 507 else null }
+        file.write("hello", 0)
+        // This has other things to do than to tell somebody else.
+        look("/a")
+        assertFails(Failure.NoSpace) { file.file.flush() }
+        file.file.flush()
+        file.write("hello", 0)
+        look("/a")
+        assertFails(Failure.NoSpace) { file.write("hello", 5) }
+        assertFails(Failure.NoSpace) { file.write(ByteBuffer.allocate(Blocks.SIZE), Place.At(0)) }
+        file.write("hello", 0)
+        assertFails(Failure.NoSpace) { files.close(file) }
+        server.intercept = { null }
+        assertEquals("", a.readText())
+        assertNotNull(blocks.take())
+    }
+
+    @Test
+    fun `a file that was deleted does not come back`() {
+        val file = create("/a")
+        a.deleteExisting()
+        file.write("hello", 0)
+        assertFails(Failure.Stale) { files.close(file) }
+        assertFalse(a.exists())
+    }
+
+    @Test
+    fun `everything is sent before the end`() {
+        create("/a").write("hello", 0)
+        files.close()
+        assertEquals("hello", a.readText())
+    }
+
+    // Reading
+
+    @Test
+    fun `a large file is read in few requests`() {
+        val content = Random(1).nextBytes((5 shl 20) + 1000)
+        a.writeBytes(content)
+        val file = open("/a")
+        val memory = ByteBuffer.allocate(128 shl 10)
+        val requests = server.requestsOf {
+            for (offset in content.indices step memory.capacity()) {
+                val count = file.read(memory.clear(), offset.toLong())
+                assertEquals(minOf(memory.capacity(), content.size - offset), count)
+                assertContentEquals(content.copyOfRange(offset, offset + count), memory.array().copyOf(count))
+            }
+        }
+        assertTrue(requests.size < 12, "$requests")
+        // There are only four, and this gives all of them back.
+        files.close(file)
+        assertNotNull(List(4) { blocks.take() }.last())
+    }
+
+    /** The kernel can also send several reads of one program at the same time. */
+    @Test
+    fun `reading in any order gives the same`() {
+        val content = Random(1).nextBytes(4 shl 20)
+        a.writeBytes(content)
+        val handles = List(2) { open("/a") }
+        val wrong = ConcurrentLinkedQueue<String>()
+        val threads = List(6) { index ->
+            thread {
+                val random = Random(index)
+                repeat(100) { number ->
+                    val size = random.nextInt(1, 300_000)
+                    // Mostly in order, but partly not, and partly after the end.
+                    val end = content.size
+                    val offset = if (number % 10 < 7) number * 100_000 % end else random.nextInt(end + 5)
+                    val expected = content.copyOfRange(minOf(offset, end), minOf(offset + size, end))
+                    val memory = ByteBuffer.allocate(size)
+                    val count = handles[index % 2].read(memory, offset.toLong())
+                    if (!memory.array().copyOf(count).contentEquals(expected)) wrong += "$size at $offset"
+                }
+            }
+        }
+        threads.forEach { it.join() }
+        assertEquals(emptyList(), wrong.toList())
+        handles.forEach(files::close)
+        assertNotNull(List(4) { blocks.take() }.last(), "All blocks must have been given back")
+    }
+
+    @Test
+    fun `reads at the same time go on with the same new version`() {
+        a.writeText("one\n")
+        val file = open("/a")
+        assertEquals("one\n", file.read(0, 100))
+        a.appendText("two\n")
+        // Both ask for the old version before either of them knows that there is another.
+        val both = CyclicBarrier(2)
+        val count = AtomicInteger()
+        server.intercept = {
+            if (it == "GET /a" && count.getAndIncrement() < 2) both.await(10, TimeUnit.SECONDS)
+            null
+        }
+        val results = ConcurrentLinkedQueue<String>()
+        List(2) { thread { results += file.read(4, 100) } }.forEach { it.join() }
+        assertEquals(listOf("two\n", "two\n"), results.toList())
+        files.close(file)
+    }
+
+    @Test
+    fun `a program gets one version of a file or an error`() {
+        a.writeText("0123456789")
+        val file = open("/a")
+        assertEquals("01234", file.read(0, 5))
+        replace("abcdefghij")
+        assertFails(Failure.Stale) { file.read(5, 5) }
+        assertFails(Failure.Stale) { file.read(0, 5) }
+        files.close(file)
+        val next = open("/a")
+        assertFalse(next.keepsCache)
+        assertEquals("abcdefghij", next.read(0, 10))
+        a.deleteExisting()
+        assertFails(Failure.NotFound) { next.read(0, 5) }
+        files.close(next)
+    }
+
+    @Test
+    fun `a file that only gets longer is read on`() {
+        a.writeText("one\n")
+        val file = open("/a")
+        assertEquals("one\n", file.read(0, 100))
+        a.appendText("two\n")
+        assertEquals("two\n", file.read(4, 100))
+        a.appendText("three\n")
+        assertEquals("", file.read(100, 100))
+        assertEquals("two\nthree\n", file.read(4, 100))
+        // This one is longer too, but it starts with something else.
+        replace("another file that is longer")
+        assertFails(Failure.Stale) { file.read(14, 100) }
+        files.close(file)
+    }
+
+    @Test
+    fun `a file that has become shorter is not read on`() {
+        a.writeText("0123456789")
+        val file = open("/a")
+        assertEquals("01234567", file.read(0, 8))
+        a.writeText("0123")
+        assertFails(Failure.Stale) { file.read(8, 5) }
+        files.close(file)
+    }
+
+    @Test
+    fun `whoever starts again gets the new version`() {
+        a.writeText("old")
+        val file = open("/a")
+        val unread = open("/a")
+        assertEquals("old", file.read(0, 100))
+        replace("another")
+        // Otherwise the kernel would cut it off after three bytes.
+        assertFails(Failure.Stale) { unread.read(0, 100) }
+        look("/a")
+        assertEquals("another", unread.read(0, 100))
+        assertEquals("another", file.read(0, 100))
+        files.close(file)
+        files.close(unread)
+    }
+
+    @Test
+    fun `what was read ahead is of the same version`() {
+        val content = ByteArray(3 shl 20) { 'a'.code.toByte() }
+        a.writeBytes(content)
+        val file = open("/a")
+        for (offset in 0L..<(1L shl 20) step (1 shl 18)) assertEquals("a".repeat(1 shl 18), file.read(offset, 1 shl 18))
+        a.writeBytes(ByteArray(3 shl 20) { 'b'.code.toByte() })
+        // Some of this has already arrived.
+        val text = StringBuilder()
+        assertFails(Failure.Stale) {
+            for (offset in (1L shl 20)..<(3L shl 20) step (1 shl 18)) text.append(file.read(offset, 1 shl 18))
+        }
+        assertFalse('b' in text)
+        files.close(file)
+    }
+
+    @Test
+    fun `a program that can write gets what there is`() {
+        a.writeText("0123456789")
+        val file = open("/a", isWritable = true)
+        assertEquals("01234", file.read(0, 5))
+        a.writeText("abcdefghij")
+        assertEquals("fghij", file.read(5, 100))
+        assertEquals("", file.read(100, 5))
+        file.write("X", 0)
+        assertEquals("Xbcdefghij", file.read(0, 100))
+        files.close(file)
+    }
+
+    @Test
+    fun `a file that changes all the time is an error in the end`() {
+        a.writeText("0")
+        val file = open("/a")
+        assertEquals("0", file.read(0, 10))
+        server.intercept = {
+            if (it == "PROPFIND /a") null else null.also { a.appendText("0") }
+        }
+        assertFails(Failure.Stale) { file.read(1, 10) }
+        // Now only between looking at the file and reading it, so that it always seems to have only got longer.
+        server.intercept = { null }
+        files.close(file)
+        val next = open("/a")
+        next.read(0, 10)
+        var reads = 0
+        server.intercept = {
+            if (it == "GET /a" && reads++ % 2 == 0) a.appendText("0")
+            null
+        }
+        assertFails(Failure.Stale) { next.read(1, 10) }
+        server.intercept = { if (it == "GET /a") 500 else null }
+        assertFails(Failure.InputOutput) { next.read(1, 10) }
+        files.close(next)
+    }
+
+    // Opening
+
+    @Test
+    fun `the kernel keeps what it has for as long as the file is the same`() {
+        fun isKept(): Boolean {
+            val file = open("/a")
+            files.close(file)
+            return file.keepsCache
+        }
+        a.writeText("one")
+        val first = open("/a", isWritable = true)
+        assertFalse(first.keepsCache)
+        assertTrue(isKept())
+        first.write("two", 0)
+        assertTrue(isKept(), "The kernel has seen this change")
+        a.writeText("six")
+        first.write("t", 0)
+        assertFalse(isKept(), "It has not seen this one")
+        assertTrue(isKept())
+        a.writeText("ten")
+        first.read(0, 3)
+        assertFalse(isKept())
+        files.close(first)
+    }
+
+    @Test
+    fun `the kernel must not give an older version to a new program, or the other way around`() {
+        a.writeText("one")
+        val old = open("/a")
+        old.read(0, 1)
+        replace("two")
+        val new = open("/a")
+        assertTrue(new.isDirect)
+        assertFalse(new.keepsCache)
+        files.close(old)
+        val next = open("/a")
+        assertFalse(next.isDirect)
+        assertFalse(next.keepsCache)
+    }
+
+    @Test
+    fun `only files can be opened`() {
+        directory.resolve("d").createDirectory()
+        files.createLink("/link", "d")
+        assertFails(Failure.IsFolder) { open("/d") }
+        assertFails(Failure.TooManyLinks) { open("/link") }
+        assertFails(Failure.NotFound) { files.open("/x", isWritable = false) }
+        assertFails(Failure.Stale) { files.open("/x", isWritable = true, clears = true) }
+    }
+
+    @Test
+    fun `an existing file is not created again`() {
+        a.writeText("hello")
+        assertFails(Failure.Exists) { create("/a", isExclusive = true) }
+        look("/a")
+        assertEquals("hello", create("/a").read(0, 10))
+        assertEquals("", create("/a", clears = true).read(0, 10))
+        assertEquals("", a.readText())
+        assertFails(Failure.NotFound) { create("/x/y") }
+        val script = files.create("/b", isExecutable = true, isExclusive = false, isWritable = true)
+        assertTrue(look("/b").isExecutable)
+        assertTrue(Files.isExecutable(directory.resolve("b")))
+        files.close(script)
+    }
+
+    // Other changes
+
+    @Test
+    fun `a file can have any size`() {
+        a.writeText("0123456789")
+        val reader = open("/a")
+        assertEquals("0123456789", reader.read(0, 100))
+        files.resize("/a", 4)
+        assertEquals("0123", a.readText())
+        files.resize("/a", 4)
+        files.resize("/a", 6)
+        assertEquals("0123\u0000\u0000", a.readText())
+        // Nobody else has changed it, so this goes on like it would on this computer.
+        assertEquals("0123\u0000\u0000", reader.read(0, 100))
+        val writer = open("/a", isWritable = true)
+        writer.write("x", 6)
+        files.resize("/a", 0)
+        writer.write("y", 0)
+        files.resize("/a", 2)
+        assertEquals("y\u0000", a.readText())
+        files.close(reader)
+        files.close(writer)
+    }
+
+    /** kdav always has one, but the size must not be changed if something else can have changed in between. */
+    @Test
+    fun `a file without a version cannot have another size`() {
+        FakeServer.always(FakeServer.found("/a")).use {
+            assertFails(Failure.InvalidArgument) { RemoteFiles(WebDavClient(it.url)).resize("/a", 5) }
+        }
+    }
+
+    @Test
+    fun `a new time does not disturb whoever reads`() {
+        a.writeText("0123456789")
+        val file = open("/a")
+        assertEquals("01234", file.read(0, 5))
+        files.setModified("/a", Instant.ofEpochSecond(1_000_000_000))
+        assertEquals("56789", file.read(5, 5))
+        assertEquals(1_000_000_000, look("/a").modified)
+        files.setExecutable("/a", true)
+        assertTrue(look("/a").isExecutable)
+        files.close(file)
+    }
+
+    @Test
+    fun `an open file can be moved`() {
+        directory.resolve("d").createDirectory().resolve("a").writeText("hello")
+        val reader = open("/d/a")
+        val writer = open("/d/a", isWritable = true)
+        writer.write("H", 0)
+        files.move("/d", "/e")
+        writer.write("!", 5)
+        assertEquals("Hello!", reader.read(0, 100))
+        files.close(reader)
+        files.close(writer)
+        assertEquals("Hello!", directory.resolve("e/a").readText())
+        assertFalse(directory.resolve("d").exists())
+    }
+
+    @Test
+    fun `a move replaces what it may`() {
+        a.writeText("a")
+        directory.resolve("b").writeText("b")
+        assertFails(Failure.Exists) { files.move("/a", "/b", keepsOther = true) }
+        files.move("/a", "/b")
+        assertEquals("a", directory.resolve("b").readText())
+        files.move("/b", "/c", keepsOther = true)
+        files.createLink("/link", "b")
+        files.move("/c", "/link")
+        assertEquals("a", directory.resolve("link").readText())
+        directory.resolve("d").createDirectory()
+        assertFails(Failure.IsFolder) { files.move("/link", "/d") }
+        assertFails(Failure.NotFolder) { files.move("/d", "/link") }
+        directory.resolve("e").createDirectory().resolve("f").writeText("f")
+        assertFails(Failure.NotEmpty) { files.move("/d", "/e") }
+        files.move("/e", "/d")
+        assertEquals("f", directory.resolve("d/f").readText())
+        assertFails(Failure.NotFound) { files.move("/x", "/y") }
+    }
+
+    @Test
+    fun `a move does not replace what somebody else has just put there`() {
+        val target = directory.resolve("b")
+        a.writeText("a")
+        server.beforeNext("MOVE") { target.createDirectory().resolve("precious").writeText("b") }
+        assertFails(Failure.IsFolder) { files.move("/a", "/b") }
+        target.toFile().deleteRecursively()
+        target.writeText("old")
+        server.beforeNext("MOVE") { target.writeText("newer") }
+        files.move("/a", "/b") // now it knows what it replaces
+        assertEquals("a", target.readText())
+        a.writeText("a")
+        server.intercept = { if (it.startsWith("MOVE")) 412 else null }
+        assertFails(Failure.Busy) { files.move("/a", "/b") }
+        server.intercept = { if (it == "PROPFIND /b") 500 else null }
+        assertFails(Failure.InputOutput) { files.move("/a", "/b") }
+    }
+
+    @Test
+    fun `only an empty folder is deleted`() {
+        files.createFolder("/d")
+        assertFails(Failure.Exists) { files.createFolder("/d") }
+        assertFails(Failure.NotFound) { files.createFolder("/x/y") }
+        val file = directory.resolve("d/file").apply { writeText("precious") }
+        assertFails(Failure.NotEmpty) { files.deleteFolder("/d") }
+        file.deleteExisting()
+        Files.setLastModifiedTime(directory.resolve("d"), FileTime.fromMillis(1_000_000_000_000))
+        server.beforeNext("DELETE") { file.writeText("precious") }
+        assertFails(Failure.NotEmpty) { files.deleteFolder("/d") }
+        assertEquals("precious", file.readText())
+        files.delete("/d/file")
+        files.deleteFolder("/d")
+        a.writeText("a")
+        assertFails(Failure.NotFolder) { files.deleteFolder("/a") }
+        assertFailsWith<StatusException> { files.deleteFolder("/d") }
+    }
+
+    @Test
+    fun `links lead only to where the server can say`() {
+        assertFails(Failure.NotPermitted) { files.createLink("/link", "/etc") }
+        files.createLink("/link", "../x")
+        assertEquals("../x", look("/link").target)
+        files.delete("/link")
+        assertFails(Failure.NotFound) { look("/link") }
+    }
+
+    @Test
+    fun `there is always an answer about the room`() {
+        assertTrue(files.quota().used > 0)
+        FakeServer.always(FakeServer.multiStatus()).use {
+            assertTrue(RemoteFiles(WebDavClient(it.url)).quota().available > 0)
+        }
+    }
+}

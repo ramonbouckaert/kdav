@@ -1,0 +1,84 @@
+package io.bouckaert.kdav.fuse
+
+import io.bouckaert.kdav.fuse.client.Login
+import io.bouckaert.kdav.fuse.client.StatusException
+import io.bouckaert.kdav.fuse.client.WebDavClient
+import io.bouckaert.kdav.fuse.file.RemoteFiles
+import io.bouckaert.kdav.fuse.mount.Mount
+import org.cryptomator.jfuse.api.FuseMountFailedException
+import java.io.IOException
+import java.nio.file.Path
+import kotlin.io.path.useLines
+import kotlin.system.exitProcess
+
+/** Shows a folder of a server until it is unmounted, or until this process is told to stop. */
+fun main(vararg arguments: String) {
+    if ("--help" in arguments) return println(Options.usage)
+    try {
+        run(Options.parse(arguments.asList()))
+    } catch (e: IllegalArgumentException) {
+        fail("${e.message}\n\n${Options.usage}", status = 2)
+    } catch (e: Failed) {
+        fail(e.message)
+    }
+}
+
+/** It cannot start, for a reason that the user should know. */
+private class Failed(override val message: String) : Exception()
+
+private fun run(options: Options) {
+    val url = options.url
+    val login = options.user?.let {
+        Login(it, readPassword(it, options.passwordFile), isSecure = url.scheme == "https")
+    }
+    val client = WebDavClient(url, login)
+    check(client, url.toString())
+    val mount = try {
+        Mount(RemoteFiles(client)).apply { start(options.folder, url.toString(), options.mountOptions) }
+    } catch (e: FuseMountFailedException) {
+        throw Failed("Cannot mount at ${options.folder}: ${e.message}")
+    } catch (_: IllegalArgumentException) {
+        throw Failed("Cannot mount at ${options.folder}") // libfuse has already said why
+    }
+    // SIGTERM and Ctrl+C start this. It unmounts, which ends the wait below, and then that is closed again in vain.
+    Runtime.getRuntime().addShutdownHook(Thread(mount::close))
+    mount.awaitEnd()
+}
+
+/** Makes sure that the server can do what is needed, because this is the best time to say if it cannot. */
+private fun check(client: WebDavClient, url: String) {
+    try {
+        if (!client.find("/").isFolder) throw Failed("There is no folder at $url")
+        if (!client.canChangeParts()) throw Failed("The server at $url is not kdav")
+    } catch (e: StatusException) {
+        throw Failed(
+            when (e.status) {
+                UNAUTHORIZED -> "$url needs another user name or password"
+                NOT_FOUND -> "There is no folder at $url"
+                else -> "The server refuses: ${e.message}"
+            },
+        )
+    } catch (e: IOException) {
+        throw Failed("Cannot reach $url: ${e.message ?: e.javaClass.simpleName}")
+    }
+}
+
+private fun readPassword(user: String, file: Path?): String {
+    if (file != null) {
+        return try {
+            file.useLines { it.firstOrNull() }.orEmpty()
+        } catch (e: IOException) {
+            throw Failed("Cannot read the password: ${e.message}")
+        }
+    }
+    val console = System.console()?.takeIf { it.isTerminal } ?: return readln()
+    return String(console.readPassword("Password for %s: ", user) ?: throw Failed("There is no password"))
+}
+
+private fun fail(message: String, status: Int = 1): Nothing {
+    System.err.println(message)
+    exitProcess(status)
+}
+
+private const val UNAUTHORIZED = 401
+private const val NOT_FOUND = 404

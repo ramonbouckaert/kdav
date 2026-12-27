@@ -1,0 +1,230 @@
+package io.bouckaert.kdav.fuse.client
+
+import io.bouckaert.kdav.fuse.FakeServer
+import io.bouckaert.kdav.fuse.TestServer
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.attribute.FileTime
+import java.time.Instant
+import kotlin.io.path.createDirectory
+import kotlin.io.path.createFile
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.exists
+import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.readBytes
+import kotlin.io.path.readText
+import kotlin.io.path.setLastModifiedTime
+import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Whether kdav understands every request, and the client every answer. */
+class WebDavClientTest {
+    private val server = TestServer()
+    private val client = server.client()
+    private val directory = server.directory
+
+    @AfterTest
+    fun cleanUp() {
+        client.close()
+        server.close()
+    }
+
+    private fun bytes(text: String) = ByteBuffer.wrap(text.toByteArray())
+
+    private fun assertRefused(status: Int, action: () -> Unit) =
+        assertEquals(status, assertFailsWith<StatusException> { action() }.status)
+
+    @Test
+    fun `only a server that can change a part of a file will do`() {
+        assertTrue(client.canChangeParts())
+        FakeServer.always("HTTP/1.1 200 OK\nDAV: 1, 2\nDAV: 3\nContent-Length: 0\n\n").use {
+            assertFalse(WebDavClient(it.url).canChangeParts())
+        }
+    }
+
+    @Test
+    fun `everything is known about a file`() {
+        val file = directory.resolve("a b").apply { writeText("hello") }
+        file.setLastModifiedTime(FileTime.from(Instant.ofEpochMilli(1_600_000_000_900)))
+        val attributes = client.find("/a b")
+        assertEquals(Attributes(size = 5, modified = 1_600_000_000, etag = attributes.etag), attributes)
+        assertTrue(attributes.isFile)
+        assertNotNull(attributes.etag)
+        client.setExecutable("/a b", true)
+        assertTrue(client.find("/a b").isExecutable)
+        assertTrue(Files.isExecutable(file))
+        client.setExecutable("/a b", false)
+        assertFalse(Files.isExecutable(file))
+        assertRefused(404) { client.find("/b") }
+    }
+
+    @Test
+    fun `a folder is listed with what is in it, but without itself`() {
+        directory.resolve("d").createDirectory().resolve("ü%").writeText("hello")
+        directory.resolve("d/e").createDirectory()
+        client.createLink("/d/link", "../x y")
+        val found = buildMap { client.list("/d") { name, attributes -> put(name, attributes) } }
+        assertEquals(setOf("ü%", "e", "link"), found.keys)
+        assertEquals(5, found.getValue("ü%").size)
+        assertTrue(found.getValue("e").isFolder)
+        assertEquals("../x y", found.getValue("link").target)
+        assertEquals(6, found.getValue("link").size)
+        assertFalse(found.getValue("link").isFile)
+        assertEquals(listOf("d"), buildList { client.list("/") { name, _ -> add(name) } })
+        assertTrue(client.find("/").isFolder)
+    }
+
+    @Test
+    fun `any part of a file can be read`() {
+        directory.resolve("a").writeText("0123456789")
+        val etag = client.find("/a").etag
+        val memory = ByteBuffer.allocate(6).position(2)
+        val part = client.read("/a", etag, 3, memory)
+        assertEquals(4, part.length)
+        assertEquals(etag, part.etag)
+        assertEquals("\u0000\u00003456", String(memory.array()))
+        assertEquals(1, client.read("/a", etag, 9, ByteBuffer.allocate(5)).length)
+        assertEquals(0, client.read("/a", etag, 10, ByteBuffer.allocate(5)).length)
+        assertRefused(412) { client.read("/a", "\"other\"", 0, ByteBuffer.allocate(5)) }
+        directory.resolve("empty").createFile()
+        assertEquals(0, client.read("/empty", client.find("/empty").etag, 0, ByteBuffer.allocate(5)).length)
+    }
+
+    @Test
+    fun `a file is written in parts`() {
+        val created = client.create("/a")
+        assertEquals(client.find("/a"), created)
+        assertRefused(412) { client.create("/a") }
+        val etag = client.write("/a", Place.At(2), bytes("cd"), created.etag)
+        assertEquals(client.find("/a").etag, etag)
+        assertRefused(412) { client.write("/a", Place.At(0), bytes("x"), created.etag) }
+        client.write("/a", Place.At(0), bytes("ab"), null)
+        client.write("/a", Place.End, bytes("ef"), null)
+        assertEquals("abcdef", directory.resolve("a").readText())
+        assertEquals(client.clear("/a"), client.find("/a").etag)
+        assertEquals("", directory.resolve("a").readText())
+        directory.resolve("a").deleteExisting()
+        assertRefused(412) { client.write("/a", Place.At(0), bytes("x"), null) }
+        assertRefused(412) { client.clear("/a") }
+    }
+
+    @Test
+    fun `only the start of a file is kept`() {
+        val content = Random(1).nextBytes(5 shl 19)
+        val file = directory.resolve("a").apply { writeBytes(content) }
+        val etag = client.shorten("/a", 5L shl 18, client.find("/a").etag!!)
+        assertEquals(client.find("/a").etag, etag)
+        assertContentEquals(content.copyOf(5 shl 18), file.readBytes())
+        assertRefused(412) { client.shorten("/a", 1, "\"other\"") }
+    }
+
+    /** Another computer can change it while it is on its way. */
+    @Test
+    fun `the start of a file is not mixed with another version`() {
+        val file = directory.resolve("a").apply { writeBytes(ByteArray(3 shl 20) { 1 }) }
+        val etag = client.find("/a").etag!!
+        var reads = 0
+        server.intercept = {
+            if (it == "GET /a" && ++reads == 2) file.writeText("new")
+            null
+        }
+        assertFailsWith<Exception> { client.shorten("/a", 2L shl 20, etag) }
+        assertEquals("new", file.readText())
+    }
+
+    @Test
+    fun `the start of a file has to be all there`() {
+        FakeServer.always("HTTP/1.1 206 Partial Content\nContent-Range: bytes 0-4/5\nContent-Length: 5\n\nhello").use {
+            assertFailsWith<IOException> { WebDavClient(it.url).shorten("/a", 6, "\"a\"") }
+        }
+    }
+
+    @Test
+    fun `a server does not have to say what time it is`() {
+        FakeServer.always("HTTP/1.1 201 Created\nContent-Length: 0\n\n").use {
+            val start = Instant.now().epochSecond
+            assertTrue(WebDavClient(it.url).create("/a").modified >= start)
+        }
+    }
+
+    @Test
+    fun `the time of a file can be set`() {
+        val file = directory.resolve("a").createFile()
+        client.setModified("/a", Instant.ofEpochSecond(1_000_000_000))
+        assertEquals(1_000_000_000, file.getLastModifiedTime().toInstant().epochSecond)
+        assertEquals(1_000_000_000, client.find("/a").modified)
+        directory.resolve("d").createDirectory()
+        assertRefused(403) { client.setModified("/d", Instant.now()) }
+    }
+
+    @Test
+    fun `folders are made and deleted, but only if nothing has changed`() {
+        client.createFolder("/d")
+        assertTrue(client.find("/d").isFolder)
+        assertRefused(405) { client.createFolder("/d") }
+        assertRefused(409) { client.createFolder("/x/y") }
+        assertRefused(400) { client.delete("/d") }
+        val modified = client.find("/d").modified
+        assertRefused(412) { client.deleteFolder("/d", modified - 1) }
+        client.deleteFolder("/d", modified)
+        assertFalse(directory.resolve("d").exists())
+    }
+
+    @Test
+    fun `a move replaces only the file that it should`() {
+        directory.resolve("a").writeText("a")
+        directory.resolve("b").writeText("b")
+        assertRefused(412) { client.move("/a", "/b", isFolder = false) }
+        assertRefused(412) { client.move("/a", "/b", isFolder = false, replaced = client.find("/a").etag) }
+        client.move("/a", "/b", isFolder = false, replaced = client.find("/b").etag)
+        assertEquals("a", directory.resolve("b").readText())
+        directory.resolve("d").createDirectory()
+        client.move("/d", "/é e", isFolder = true)
+        client.move("/b", "/é e/b", isFolder = false)
+        assertEquals("a", directory.resolve("é e/b").readText())
+    }
+
+    @Test
+    fun `links are what they were made`() {
+        assertTrue(client.createLink("/link", "a/../b c"))
+        assertEquals("a/../b c", client.find("/link").target)
+        assertFalse(client.createLink("/other", "/etc/passwd"))
+        client.delete("/link")
+        assertRefused(404) { client.find("/link") }
+    }
+
+    @Test
+    fun `the room on the server is known`() {
+        val quota = assertNotNull(client.quota())
+        assertTrue(quota.available > 0)
+        assertNotEquals(0, quota.used)
+        FakeServer.always(FakeServer.found("/", "<quota-available-bytes>5</quota-available-bytes>")).use {
+            val unused = assertNotNull(WebDavClient(it.url).quota())
+            assertEquals(5L to 0L, unused.available to unused.used)
+        }
+    }
+
+    @Test
+    fun `a file in advance is the same`() {
+        directory.resolve("a").writeText("hello")
+        val memory = ByteBuffer.allocateDirect(10)
+        val fetch = client.startReading("/a", null, 0, memory)
+        assertEquals(5, fetch.await()?.length)
+        assertEquals("hello", Charsets.UTF_8.decode(memory.limit(5)).toString())
+        assertNull(client.startReading("/b", null, 0, memory).await())
+        server.close()
+        assertNull(client.startReading("/a", null, 0, memory).await())
+    }
+}

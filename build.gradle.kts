@@ -14,6 +14,7 @@ allprojects {
 // Coverage is that of all modules together, whichever of them has the test.
 dependencies {
     kover(project(":kdav-core"))
+    kover(project(":kdav-fuse"))
     kover(project(":kdav-server"))
 }
 
