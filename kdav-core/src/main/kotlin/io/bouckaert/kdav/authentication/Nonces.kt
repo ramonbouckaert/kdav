@@ -13,9 +13,11 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * The server's part in Digest: a nonce is a value that a login is only valid with. Nothing is remembered about
- * one until somebody has logged in with it, so that nobody else can fill up the memory.
+ * one until somebody has logged in with it, so that nobody else can fill up the memory. No more than [capacity] are
+ * remembered at a time, so that even those who are logged in cannot: the oldest is forgotten, and whoever had it
+ * gets a new one as if it were too old.
  */
-internal class Nonces(private val clock: InstantSource) {
+internal class Nonces(private val clock: InstantSource, private val capacity: Int = MAX_NONCES) {
     private val random = SecureRandom()
     private val key = SecretKeySpec(ByteArray(KEY_SIZE).also { random.nextBytes(it) }, "HmacSHA256")
 
@@ -49,6 +51,8 @@ internal class Nonces(private val clock: InstantSource) {
             val counts = used.getOrPut(nonce) { Use(now + lifetime) }.counts
             val isNew = !counts[count.toInt()]
             counts.set(count.toInt())
+            // A flood of logins, each with its own nonce at a high count, would otherwise keep a bit set for each.
+            while (used.size > capacity) used.remove(used.keys.first())
             return isNew
         }
     }
@@ -64,6 +68,9 @@ internal class Nonces(private val clock: InstantSource) {
 
         /** Limits the memory that one nonce can take. After this many requests a client gets a new one. */
         const val MAX_COUNT = 65_535L
+
+        /** Limits how many nonces are remembered at once, so there is a bound on their memory in all. */
+        const val MAX_NONCES = 10_000
 
         /** Clients get a new nonce without asking for the password again. */
         val lifetime: Duration = Duration.ofHours(1)
