@@ -365,6 +365,17 @@ class BasicSearchTest {
     }
 
     /**
+     * A sort key is kept for each criterion of every result, so a query that sorts by an unreasonable number of
+     * properties is refused with 422 rather than allowed to ask for a great deal of memory from a short request.
+     */
+    @Test
+    fun `a query that sorts by too many properties is refused`() = webDavTest {
+        val order = "<order><prop><x:x/></prop></order>"
+        assertEquals(207, requestSearch(searchBody(order = order.repeat(100))).status.value)
+        assertEquals(422, requestSearch(searchBody(order = order.repeat(101))).status.value)
+    }
+
+    /**
      * [Section 5.6](https://www.rfc-editor.org/rfc/rfc5323.html#section-5.6):
      *
      * > The "caseless" attribute may be used to indicate case-sensitivity for comparisons (Section 5.18).
