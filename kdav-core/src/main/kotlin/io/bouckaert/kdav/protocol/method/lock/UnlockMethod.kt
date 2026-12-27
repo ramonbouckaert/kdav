@@ -20,13 +20,17 @@ import io.ktor.server.response.respond
 /** Removes a lock. */
 internal object UnlockMethod : DavMethod {
     override val name = UNLOCK
+    override val takesBody = false
 
     private val codedUrl = Regex(IfHeader.CODED_URL)
 
     override suspend fun Exchange.answer() {
         val header = call.request.headers[HttpHeaders.LockToken].orEmpty().trim()
         val token = if (codedUrl.matches(header)) header.trim('<', '>') else badRequest()
-        call.checkPreconditions(store.find(target.path, urls))
+        val resource = store.find(target.path, urls)
+        val lock = resource?.locks.orEmpty().find { it.token == token }
+        // It matters more if there is no such lock, or if it is another user's.
+        if (lock != null && lock.creator == user?.name) call.checkPreconditions(resource)
         val isDone = try {
             store.unlock(target.path, token)
         } catch (e: StoreException) {

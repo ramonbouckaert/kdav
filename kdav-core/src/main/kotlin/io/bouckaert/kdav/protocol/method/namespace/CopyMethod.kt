@@ -12,12 +12,15 @@ import io.bouckaert.kdav.protocol.ordering.position
 
 internal object CopyMethod : DavMethod {
     override val name = COPY
+    override val takesBody = false
 
     override suspend fun Exchange.answer() {
         val resource = find(Privilege.Read)
         val recurse = call.isInfinite ?: if (resource.isCollection) badRequest() else true
         transfer(resource) { destination, check ->
             val parent = store.find(destination.path.parent, urls)
+            // Whoever may not add anything hears about that, and not about what else is wrong (RFC 4918 section 8.1).
+            if (parent?.isCollection != true) rights.require(destination.parent, parent, Privilege.Bind)
             val position = position(destination.parent)
             store.copy(target.path, destination.path, recurse, call.lockTokens, position) { source, replaced ->
                 if (replaced != null) {

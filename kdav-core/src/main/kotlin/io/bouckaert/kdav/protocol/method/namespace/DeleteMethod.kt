@@ -15,6 +15,7 @@ import io.ktor.server.response.respond
 /** Deletes a resource, with everything in it. */
 internal object DeleteMethod : DavMethod {
     override val name = HttpMethod.Delete
+    override val takesBody = false
 
     override suspend fun Exchange.answer() {
         rights.require(target.parent, Privilege.Unbind)

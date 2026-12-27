@@ -471,4 +471,26 @@ class LockTest {
         assertEquals(204, status("PUT", "/a", body = "x"))
         assertEquals(409, unlock("/a", token).status.value)
     }
+
+    /**
+     * [Section 6.6](https://www.rfc-editor.org/rfc/rfc4918.html#section-6.6):
+     *
+     * > The timeout counter MUST be restarted if a refresh lock request is successful (see Section 9.10.2). The timeout
+     * > counter SHOULD NOT be restarted at any other time.
+     *
+     * After more than a second, the owner of the lock reads and changes the file, with the token of the lock. The time
+     * that is left must still be less than at the start. Otherwise a program that keeps saving would keep a lock
+     * without knowing it.
+     */
+    @Test
+    fun `6_6 only a refresh restarts the timeout`() = webDavTest {
+        val submitted = "If" to "(<${lockToken("/a", "Timeout" to "Second-100")}>)"
+        delay(1100)
+        assertEquals(204, status("PUT", "/a", submitted, body = "x"))
+        assertEquals(200, status("GET", "/a", submitted))
+        assertEquals(207, status("PROPFIND", "/a", submitted))
+        assertTrue(activeLocks("/a").single().seconds in 1..99)
+        assertEquals(200, lock("/a", submitted, "Timeout" to "Second-100", body = null).status.value)
+        assertTrue(activeLocks("/a").single().seconds >= 99)
+    }
 }

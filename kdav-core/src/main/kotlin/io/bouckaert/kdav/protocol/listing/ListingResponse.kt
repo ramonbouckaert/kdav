@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.protocol.listing
 
+import io.bouckaert.kdav.protocol.condition.checkPreconditions
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.exchange.contentLocation
 import io.bouckaert.kdav.protocol.http.respondInParts
@@ -24,7 +25,8 @@ private val versions = ListingVersions()
 internal suspend fun Exchange.sendListing(collection: Resource) {
     contentLocation(isCollection = true)
     val listing = listing(collection)
-    respondPage(caching = "private, no-cache") { // it is for this user, and soon outdated
+    val check = { call.checkPreconditions(collection, isRead = true) }
+    respondPage(caching = "private, no-cache", check) { // it is for this user, and soon outdated
         if (listing.isSorted) return@respondPage sendSorted(listing)
         // If the collection cannot be read, this fails before the response starts, so that it can still set the status.
         store.membersInParts(target.path) { parts ->
@@ -63,11 +65,11 @@ internal suspend fun Exchange.sendRows(collection: Resource) {
     }
 }
 
-/** Runs [answer], which sends a page, unless the client only wants to know the headers. */
-private suspend fun Exchange.respondPage(caching: String, answer: suspend () -> Unit) {
+/** Runs [answer], which sends a page, unless the client only wants to know the headers or [check] fails. */
+private suspend fun Exchange.respondPage(caching: String, check: () -> Unit = {}, answer: suspend () -> Unit) {
     // Another site could show the page as its own, and trick people into clicking on something here.
     call.response.header("Content-Security-Policy", "frame-ancestors 'self'")
-    call.respondInParts(pageContentType, caching, answer)
+    call.respondInParts(pageContentType, caching, check, answer)
 }
 
 private fun Exchange.listing(collection: Resource) =

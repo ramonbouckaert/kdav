@@ -18,7 +18,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
-/** The details of Digest, from RFC 7616. */
+/** What logging in has to withstand. RFC conformance is tested in `standards`. */
 class AuthenticationTest {
     private var now = Instant.now()
     private val alice = Account(User("alice"), PasswordHash.of("alice", "s\u00e9cret"))
@@ -35,19 +35,6 @@ class AuthenticationTest {
 
     private val HttpResponse.isStale: Boolean
         get() = headers.getAll("WWW-Authenticate").orEmpty().any { "stale=true" in it }
-
-    @Test
-    fun `either algorithm works, and SHA-256 is offered first`() = test {
-        val refusal = request(null)
-        assertEquals(401, refusal.status.value)
-        val offers = refusal.headers.getAll("WWW-Authenticate")!!
-        assertEquals(listOf("SHA-256", "MD5"), offers.map { it.substringAfter("algorithm=").substringBefore(',') })
-        for (algorithm in listOf("SHA-256", "MD5")) {
-            val digest = DigestClient("alice", "s\u00e9cret", algorithm)
-            val header = digest.authorization(digest.challenge(refusal), "PROPFIND", "/")
-            assertEquals(207, request(header).status.value, algorithm)
-        }
-    }
 
     @Test
     fun `an account without an MD5 hash refuses MD5`() {
@@ -83,15 +70,6 @@ class AuthenticationTest {
         }
         // None of that used up the challenge.
         assertEquals(207, request(digest.authorization(challenge, "PROPFIND", "/")).status.value)
-    }
-
-    @Test
-    fun `a login for another URL is a bad request`() = test {
-        val challenge = digest.challenge(request(null))
-        assertEquals(400, request(digest.authorization(challenge, "PROPFIND", "/other")).status.value)
-        val absolute = digest.authorization(challenge, "OPTIONS", "http://localhost/a?b=c")
-        assertEquals(400, request(absolute, "OPTIONS", "/a?b=d").status.value)
-        assertEquals(200, request(absolute, "OPTIONS", "/a?b=c").status.value)
     }
 
     @Test
@@ -143,11 +121,6 @@ class AuthenticationTest {
             assertNull(response.headers["ETag"], method)
         }
         assertEquals("secret", directory.resolve("a").toFile().readText())
-    }
-
-    @Test
-    fun `it does not matter how a password with accents was typed`() {
-        assertEquals(alice.password.sha256, PasswordHash.of("alice", "se\u0301cret").sha256)
     }
 
     @Test

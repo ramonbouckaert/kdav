@@ -3,6 +3,7 @@ package io.bouckaert.kdav.client
 import io.bouckaert.kdav.ActiveLock
 import io.bouckaert.kdav.Authentication
 import io.bouckaert.kdav.MultiStatus
+import io.bouckaert.kdav.checkAnswer
 import io.bouckaert.kdav.child
 import io.bouckaert.kdav.childElements
 import io.bouckaert.kdav.dav
@@ -79,6 +80,19 @@ class ClientTestScope(
         }
         if (content != null) if (isChunked) connection.writeChunks(content) else connection.write(content)
         val answer = connection.read(method)
+        checkAnswer(answer.status, answer::all)
+        if (answer["Connection"].equals("close", ignoreCase = true)) disconnect()
+        return answer
+    }
+
+    /**
+     * Sends these [lines] on the open connection, and nothing else. It is for requests that only a broken client sends,
+     * or one that does something unusual with the framing of HTTP/1.1.
+     */
+    fun sendRaw(vararg lines: String): Answer {
+        val connection = connection ?: Connection(port).also { connection = it }
+        connection.write(lines.joinToString("\r\n"))
+        val answer = connection.read(lines.first { it.isNotEmpty() }.substringBefore(' '))
         if (answer["Connection"].equals("close", ignoreCase = true)) disconnect()
         return answer
     }

@@ -7,12 +7,12 @@ import io.bouckaert.kdav.webDav
 import io.bouckaert.kdav.webDavTest
 import io.bouckaert.kdav.withTestDirectory
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.response.header
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.delay
 import java.io.IOException
-import java.time.Duration
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -22,23 +22,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
-/** The date, which every answer has. */
+/** What every answer has, and what goes on next to it. */
 class ServingTest {
-    @Test
-    fun `every answer has the date`() = webDavTest {
-        val etag = send("PUT", "/a", "x").headers["ETag"]!!
-        val answers = listOf(
-            200 to send("GET", "/a"), 201 to send("MKCOL", "/b"), 204 to send("DELETE", "/b"),
-            207 to send("PROPFIND", "/"), 304 to send("GET", "/a") { headers["If-None-Match"] = etag },
-            404 to send("GET", "/none"), 405 to send("PUT", "/"), 501 to send("CHECKOUT", "/"),
-        )
-        for ((status, response) in answers) {
-            assertEquals(status, response.status.value)
-            val date = ZonedDateTime.parse(response.headers["Date"]!!, DateTimeFormatter.RFC_1123_DATE_TIME)
-            assertTrue(Duration.between(date, ZonedDateTime.now()).abs() < Duration.ofMinutes(1), "$status: $date")
-        }
-    }
-
     @Test
     fun `the date is that of the answer, not of the request`() {
         val delay = 1.seconds
@@ -60,7 +45,7 @@ class ServingTest {
         testApplication {
             install(createApplicationPlugin("Dates") { onCall { it.response.header("Date", "set already") } })
             routing { webDav(testStore(directory)) }
-            assertEquals(listOf("set already"), client.get("/").headers.getAll("Date"))
+            assertEquals(listOf("set already"), client.get("/") { header("Host", "localhost") }.headers.getAll("Date"))
         }
     }
 

@@ -59,11 +59,12 @@ Parts are put together only in `Protocol`, `UserParts` (for the engine) and `Zfs
 
 1. `Route.webDav` (`WebDav.kt`) authenticates. `WebDavTree` then makes an `Exchange`: the call and its target, what the
    user may do, and the store, with `store.actingAs(user)`.
-2. `WebDavTree` looks up the `DavMethod`. Before that answers, it handles redirect references, checks the `If` header,
-   and sends paths under reserved roots to their `ReservedUrls`: principals and the files of the browser page.
+2. `WebDavTree` looks up the `DavMethod`. Before that answers, it refuses URLs that are not UTF-8, handles redirect
+   references, refuses bodies that would be ignored (`takesBody`) or stored compressed, checks the `If` header, and
+   sends paths under reserved roots to their `ReservedUrls`: principals and the files of the browser page.
    These have URLs, but are not resources in the store.
 3. The method checks privileges with `rights.require(...)` and calls the `store`. The packages of the features parse and
-   write what it needs.
+   write what it needs. Whatever else can be wrong is checked after the privileges and before `checkPreconditions`.
 4. Failures are exceptions. The store throws `StoreException` with a `Reason`, which knows nothing about HTTP;
    `StoreFailures.kt` maps each reason to a status and a precondition code. Protocol code throws `DavException`.
 
@@ -191,6 +192,7 @@ Rules that are easy to break:
   text with a link and explains how the test shows it. Check the text of the RFC, not memory:
   `https://www.rfc-editor.org/rfc/rfcNNNN.txt`
 - `kdav-core` has these for what RFCs ask of servers, and `kdav-fuse` for what they ask of clients.
+- `checkAnswer` and `MultiStatus` check every answer that a test of `kdav-core` gets, for what RFCs demand of all.
 - Where kdav deliberately departs from an RFC or leaves out an optional feature, there is a test with `@Ignore("...")`
   that explains why in full. Never use `@Ignore` there for unfinished or failing work.
 - `client/<client>/` repeats what real clients send, byte for byte over a socket (`clientTest`). Doc comments say what the

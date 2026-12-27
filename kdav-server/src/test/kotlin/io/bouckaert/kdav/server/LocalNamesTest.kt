@@ -53,9 +53,10 @@ class LocalNamesTest {
         directory.resolve("a").writeText("secret")
         val local = listOf(
             "localhost", "LOCALHOST:8080", "localhost.", "kdav.localhost", "127.0.0.1", "127.0.0.1:80", "[::1]:8080",
-            "192.168.1.2", null,
+            "192.168.1.2",
         )
         for (host in local) assertEquals(200, status(send("GET /a", host)), host)
+        assertEquals(400, status(send("GET /a", null)))
         val others = listOf(
             "example.com", "example.com:8080", "localhost.example.com", "notlocalhost", "127.0.0.1.example.com",
             "localhost@example.com", "localhost:80.example.com", "[::1].example.com", "",

@@ -1,5 +1,7 @@
 package io.bouckaert.kdav.protocol.http
 
+import io.bouckaert.kdav.protocol.failure.badRequest
+import io.bouckaert.kdav.uri.UriReference
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.origin
@@ -15,6 +17,17 @@ internal val ApplicationCall.host: String
     get() = fullUrl.find(request.local.uri)?.groupValues?.get(1)
         ?: request.headers[HttpHeaders.Host]
         ?: request.origin.run { "$serverHost:$serverPort" }
+
+/** Fails if the Host header makes no sense, or if it is missing from HTTP/1.1 (RFC 9112 section 3.2). */
+internal fun ApplicationCall.checkHost() {
+    val host = request.headers[HttpHeaders.Host]
+    val isLegal = if (host == null) request.local.version != "HTTP/1.1" else isLegalHost(host)
+    if (!isLegal) badRequest()
+}
+
+/** Whether [host] can be a host with or without a port. It cannot have a user name. */
+internal fun isLegalHost(host: String): Boolean =
+    host.none { it in "/?#@" } && UriReference.parse("//$host") != null
 
 /**
  * Whether a page on another website sent this. Browsers let any page send a POST to any server, although they

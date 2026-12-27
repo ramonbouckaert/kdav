@@ -8,6 +8,7 @@ import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.http.MKREDIRECTREF
 import io.bouckaert.kdav.protocol.http.receiveXml
 import io.bouckaert.kdav.protocol.method.DavMethod
+import io.bouckaert.kdav.protocol.method.requireParent
 import io.bouckaert.kdav.protocol.ordering.position
 import io.bouckaert.kdav.protocol.redirect.RedirectRequest
 import io.bouckaert.kdav.protocol.redirect.withRedirectConditions
@@ -27,6 +28,7 @@ internal object MkredirectrefMethod : DavMethod {
         val redirect = Redirect(request.target ?: badRequest(), isPermanent = request.isPermanent ?: false)
         withRedirectConditions(urls) {
             if (store.find(target.path) != null) throw StoreException(Reason.AlreadyExists)
+            requireParent(store.find(target.path.parent))
             call.checkPreconditions(null)
             store.createRedirect(target.path, redirect, call.lockTokens, position(target.parent))
         }

@@ -13,6 +13,7 @@ import io.bouckaert.kdav.protocol.http.preferencesApplied
 import io.bouckaert.kdav.protocol.http.receiveXml
 import io.bouckaert.kdav.protocol.method.DavMethod
 import io.bouckaert.kdav.protocol.method.methodNotAllowed
+import io.bouckaert.kdav.protocol.method.requireParent
 import io.bouckaert.kdav.protocol.ordering.ORDERING_TYPE_HEADER
 import io.bouckaert.kdav.protocol.ordering.parseOrderingType
 import io.bouckaert.kdav.protocol.ordering.position
@@ -39,6 +40,7 @@ internal class MkcolMethod(private val rules: PropertyRules) : DavMethod {
     override suspend fun Exchange.answer() {
         rights.require(target.parent, Privilege.Bind)
         store.find(target.path)?.let { methodNotAllowed(it) }
+        requireParent(store.find(target.path.parent))
         val body = call.receiveXml()
         if (body.isNotEmpty() && !call.hasXmlBody) throw DavException(HttpStatusCode.UnsupportedMediaType)
         val changes = if (body.isEmpty()) emptyList() else parseMkcol(body)

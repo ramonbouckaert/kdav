@@ -12,6 +12,8 @@ import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.ConditionFailedException
 import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.protocol.failure.badRequest
+import io.bouckaert.kdav.protocol.http.checkBody
+import io.bouckaert.kdav.protocol.http.checkHost
 import io.bouckaert.kdav.protocol.http.host
 import io.bouckaert.kdav.protocol.http.readMethods
 import io.bouckaert.kdav.protocol.method.DavMethod
@@ -30,6 +32,7 @@ import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.SystemUser
+import io.bouckaert.kdav.uri.decodeURLPartOrNull
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.origin
@@ -47,17 +50,17 @@ internal class WebDavTree(
     private val known: Collection<SystemUser>,
 ) {
     /**
-     * Answers a [call] from [user], if it is known who they are. Its path has these [segments] beneath the root of this
-     * tree.
+     * Answers a [call] from [user], if it is known who they are. The last [count] segments of its path are beneath the
+     * root of this tree.
      */
-    suspend fun answer(call: ApplicationCall, user: User?, segments: List<String>) {
+    suspend fun answer(call: ApplicationCall, user: User?, count: Int) {
         val store = if (user == null) store else store.actingAs(user)
         val method = Protocol.methods[call.request.httpMethod] ?: return call.respond(HttpStatusCode.NotImplemented)
         try {
-            val legal = segments.takeWhile { ResourcePath.isLegal(it) }
-            val exchange = exchange(call, user, store, legal, segments.size)
+            call.checkHost()
+            val exchange = exchange(call, user, store, count)
             try {
-                exchange.answer(method, excess = segments.size - legal.size)
+                exchange.answer(method, excess = count - exchange.target.path.segments.size)
             } catch (e: StoreException) {
                 val missing = if (e.reason == Reason.NotPermitted) exchange.rights.missing(e) else emptyList()
                 if (missing.isNotEmpty()) throw MissingPrivilegesException(missing)
@@ -71,18 +74,18 @@ internal class WebDavTree(
         }
     }
 
-    /** A [call] whose path has [count] segments beneath the root, starting with [segments]. */
-    private fun exchange(
-        call: ApplicationCall,
-        user: User?,
-        store: ResourceStore,
-        segments: List<String>,
-        count: Int,
-    ): Exchange {
-        val raw = call.request.path()
-        val prefix = raw.split('/').filter { it.isNotEmpty() }.dropLast(count).joinToString("") { "/$it" }
+    /**
+     * A [call] whose path has [count] segments beneath the root. The target is what these lead to, up to the first that
+     * cannot be the name of anything.
+     */
+    private fun exchange(call: ApplicationCall, user: User?, store: ResourceStore, count: Int): Exchange {
+        val path = call.request.path()
+        if (path.any { it !in '!'..'~' }) badRequest() // RFC 9112 section 3.2
+        val encoded = path.split('/').filter { it.isNotEmpty() }
+        val prefix = encoded.dropLast(count).joinToString("") { "/$it" }
+        val segments = encoded.takeLast(count).map { it.decodeURLPartOrNull() ?: badRequest() }
         val urls = Urls(if (isSecure) "https" else call.request.origin.scheme, call.host, prefix)
-        val target = Target(ResourcePath(segments), raw.endsWith('/'))
+        val target = Target(ResourcePath(segments.takeWhile { ResourcePath.isLegal(it) }), path.endsWith('/'))
         val principals = Principals(known, user?.linuxUser)
         val finder = PrincipalFinder(store, principals, urls, user, Protocol.propertiesOfPrincipals)
         val resources = RequestResources(store, finder, urls, user, Protocol.propertiesOfResources)
@@ -97,6 +100,7 @@ internal class WebDavTree(
         // Before looking at any conditions, which are for whatever is at the other URL (RFC 9110 section 13.2.1).
         if (found != null && !isForReference) return redirect(found, below)
         if (excess > 0) badRequest()
+        call.checkBody(method.takesBody)
         checkIfHeader()
         val reserved = Protocol.reserved.find { target.path.isWithin(it.root) }
         when {

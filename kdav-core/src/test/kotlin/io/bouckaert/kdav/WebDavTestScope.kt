@@ -4,12 +4,14 @@ import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.zfs.Snapshots
 import io.bouckaert.kdav.storage.zfs.ZfsStore
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.request
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
@@ -36,10 +38,18 @@ class WebDavTestScope(val client: HttpClient, val directory: Path) {
         path: String,
         body: Any? = null,
         configure: HttpRequestBuilder.() -> Unit = {},
-    ): HttpResponse = client.request(path) {
-        this.method = HttpMethod(method)
-        if (body != null) setBody(body)
-        configure()
+    ): HttpResponse {
+        val response = client.request(path) {
+            this.method = HttpMethod(method)
+            if (body != null) setBody(body)
+            configure()
+        }
+        checkAnswer(response.status.value) { response.headers.getAll(it).orEmpty() }
+        // RFC 4918 section 12.1: it can only be a condition that has failed if there is one.
+        if (response.status == HttpStatusCode.PreconditionFailed) {
+            assertTrue(response.request.headers.names().any { it == "Overwrite" || it == "If" || it.startsWith("If-") })
+        }
+        return response
     }
 
     suspend fun propfind(path: String, depth: String? = "0", body: String? = null): MultiStatus {
@@ -234,13 +244,37 @@ class ActiveLock(element: Element) {
     val root: String = element.child(dav("lockroot"))!!.child(dav("href"))!!.textContent
 }
 
+/**
+ * The body of a 207. Whatever a test is about, it has to be as RFC 4918 demands:
+ *
+ * - [Section 8.3](https://www.rfc-editor.org/rfc/rfc4918.html#section-8.3): the URLs all have the same format
+ * - [Section 14.22](https://www.rfc-editor.org/rfc/rfc4918.html#section-14.22): a `propstat` has one `prop` and one
+ *   `status`
+ * - [Section 14.24](https://www.rfc-editor.org/rfc/rfc4918.html#section-14.24): a `response` has either a `status` or
+ *   at least one `propstat`, and no URL is there twice
+ * - [Section 14.28](https://www.rfc-editor.org/rfc/rfc4918.html#section-14.28): a `status` is like the first line of an
+ *   answer
+ */
 class MultiStatus(root: Element) {
-    init {
-        assertEquals(QName("DAV:", "multistatus"), root.qName)
-    }
-
     private val responses = root.childElements.filter { it.qName == dav("response") }
     val hrefs: List<String> = responses.map { it.child(dav("href"))!!.textContent }
+
+    init {
+        assertEquals(QName("DAV:", "multistatus"), root.qName)
+        val all = responses.flatMap { it.childElements(dav("href")) }.map { it.textContent }
+        assertEquals(all.distinct(), all)
+        assertTrue(all.size == all.count { it.startsWith("/") } || all.none { it.startsWith("/") }, "$all")
+        for (response in responses) {
+            val results = response.childElements(dav("propstat"))
+            assertEquals(if (results.isEmpty()) 1 else 0, response.childElements(dav("status")).size)
+            for (result in results) assertEquals(1, result.childElements(dav("prop")).size)
+            for (result in results.ifEmpty { listOf(response) }) {
+                assertTrue(result.childElements(dav("status")).single().textContent.matches(statusLine))
+            }
+        }
+    }
+
+    private fun Element.childElements(name: QName) = childElements.filter { it.qName == name }
 
     private fun response(href: String) =
         assertNotNull(responses.find { it.child(dav("href"))!!.textContent == href }, "no response for $href in $hrefs")
@@ -276,6 +310,10 @@ class MultiStatus(root: Element) {
             .associateBy { it.qName }
 
     fun value(href: String, name: String): String? = properties(href)[dav(name)]?.textContent
+
+    private companion object {
+        val statusLine = Regex("""HTTP/1\.1 [1-5]\d\d .+""")
+    }
 }
 
 fun davName(name: String) = QName("DAV:", name)
@@ -314,8 +352,18 @@ fun webDavTest(
                 webDav(store, authentication, mount)
             }
         }
-        WebDavTestScope(createClient { followRedirects = false; expectSuccess = false }, directory).test()
+        val client = createClient {
+            followRedirects = false
+            expectSuccess = false
+            install(hostHeader)
+        }
+        WebDavTestScope(client, directory).test()
     }
+}
+
+/** Every real client sends this header, but that of Ktor's test host does not. */
+val hostHeader = createClientPlugin("Host") {
+    onRequest { request, _ -> if ("Host" !in request.headers) request.headers["Host"] = "localhost" }
 }
 
 /** Runs a [test] with an empty directory on ZFS, and cleans up after it. */

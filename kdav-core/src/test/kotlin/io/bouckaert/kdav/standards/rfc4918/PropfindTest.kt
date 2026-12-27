@@ -2,6 +2,7 @@ package io.bouckaert.kdav.standards.rfc4918
 
 import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.davName
+import io.bouckaert.kdav.namesRoot
 import io.bouckaert.kdav.parseXml
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsText
@@ -289,6 +290,30 @@ class PropfindTest {
         send("MKCOL", "/c")
         assertEquals("/c/", send("PROPFIND", "/c") { headers["Depth"] = "0" }.headers["Content-Location"])
         assertEquals(listOf("/c/"), propfind("/c").hrefs)
+    }
+
+    /**
+     * [Section 5.2](https://www.rfc-editor.org/rfc/rfc4918.html#section-5.2):
+     *
+     * > A server may implement case-insensitive URLs, thus "/col/a" and "/col/A" identify the same resource, yet only
+     * > either "a" or "A" is reported upon listing the members of "/col". In cases where a server treats a set of
+     * > segments as equivalent, the server MUST expose only one preferred segment per mapping, consistently chosen, in
+     * > PROPFIND responses.
+     *
+     * This server is on a dataset of ZFS that finds a file with an `ü` in its name also by a `u` with two dots after
+     * it, which macOS uses. The preferred name is the one that the file was made with. That does not change when
+     * somebody uses the other, or a client that compares the URLs would think that there are two files.
+     */
+    @Test
+    fun `5_2 a file with several URLs is reported under one`() = webDavTest(dataset = namesRoot) {
+        val (short, long) = listOf("/%C3%BC", "/u%CC%88")
+        for ((name, other) in listOf(short to long, long to short)) {
+            assertEquals(201, status("PUT", name, body = "x"))
+            assertEquals(204, status("PUT", other, body = "y"))
+            assertEquals("y", text(name))
+            assertEquals(listOf("/", name), propfind("/", "1").hrefs)
+            assertEquals(204, status("DELETE", other))
+        }
     }
 
     /**

@@ -25,7 +25,7 @@ class RedirectsTest {
             val response = send("GET", "/ref") { headers["Host"] = "localhost" }
             assertEquals("$scheme://localhost/target", response.headers["Location"])
             assertEquals("http://example.com/", send("GET", "/elsewhere").headers["Location"])
-            assertEquals("$scheme://localhost:80/target", propfind("/", "1").location("/ref"))
+            assertEquals("$scheme://localhost/target", propfind("/", "1").location("/ref"))
         }
     }
 

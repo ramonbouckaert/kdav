@@ -27,10 +27,10 @@ internal suspend fun Exchange.transfer(
     val reference = call.request.headers[HttpHeaders.Destination] ?: badRequest()
     val destination = urls.resolve(reference) ?: throw DavException(HttpStatusCode.BadGateway)
     val result = transfer(destination) { source, replaced ->
-        call.checkPreconditions(source)
-        if (replaced != null && !overwrite) throw DavException(HttpStatusCode.PreconditionFailed)
         // A URL that ends in a slash can only name a collection.
         if (destination.hasTrailingSlash && !source.isCollection && replaced?.isCollection != true) conflict()
+        call.checkPreconditions(source)
+        if (replaced != null && !overwrite) throw DavException(HttpStatusCode.PreconditionFailed)
     }
     if (result.failures.isNotEmpty()) return respondFailures(destination, result.failures)
     if (result.created) call.response.header(HttpHeaders.Location, urls.href(destination.path, resource.isCollection))

@@ -2,9 +2,9 @@ package io.bouckaert.kdav.protocol.url
 
 import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.protocol.failure.badRequest
+import io.bouckaert.kdav.protocol.http.isLegalHost
 import io.bouckaert.kdav.protocol.http.isSameServer
 import io.bouckaert.kdav.storage.ResourcePath
-import io.bouckaert.kdav.uri.UriReference
 import io.bouckaert.kdav.uri.decodeURLPartOrNull
 import io.ktor.http.encodeURLPathPart
 import java.net.URI
@@ -17,11 +17,7 @@ import java.net.URISyntaxException
 internal class Urls(private val scheme: String, private val host: String, private val prefix: String) {
     /** The start of the absolute URL of anything on this server. */
     val server: String
-        get() {
-            val url = "$scheme://$host"
-            val isLegal = host.none { it in "/?#" } && UriReference.parse(url) != null
-            return if (isLegal) url else badRequest() // RFC 9112 section 3.2
-        }
+        get() = if (isLegalHost(host)) "$scheme://$host" else badRequest()
 
     fun href(path: ResourcePath, isCollection: Boolean): String = buildString {
         append(prefix)

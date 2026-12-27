@@ -13,6 +13,7 @@ import io.bouckaert.kdav.protocol.ordering.position
 /** Moves a resource, with everything in it. */
 internal object MoveMethod : DavMethod {
     override val name = MOVE
+    override val takesBody = false
 
     override suspend fun Exchange.answer() {
         rights.require(target.parent, Privilege.Unbind)

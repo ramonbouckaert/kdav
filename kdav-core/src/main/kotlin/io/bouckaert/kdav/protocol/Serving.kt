@@ -48,7 +48,7 @@ internal fun Route.serve(
         install(dates)
         handle {
             identify(call) { user ->
-                tree.answer(call, user, call.parameters.getAll(RESOURCE).orEmpty().filter { it.isNotEmpty() })
+                tree.answer(call, user, call.parameters.getAll(RESOURCE).orEmpty().count { it.isNotEmpty() })
             }
         }
     }

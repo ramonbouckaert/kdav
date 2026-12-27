@@ -16,8 +16,8 @@ import kotlin.test.assertEquals
  * What RFC 4918 [section 20.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-20.1) asks of logging in. The server
  * in these tests has two accounts, each of which may use only one of the methods.
  *
- * Everything else about logging in follows the RFCs on HTTP authentication, and is in `AuthenticationTest` outside this
- * package.
+ * Everything else about logging in follows the RFCs on HTTP authentication, and is tested with those: RFC 7616 for
+ * Digest, and RFC 7617 for Basic.
  */
 class AuthenticationTest {
     /** Two users with the password `x`. Each is named after the only method that it may log in with. */

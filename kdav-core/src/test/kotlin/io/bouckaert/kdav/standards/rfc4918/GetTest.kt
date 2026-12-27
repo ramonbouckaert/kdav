@@ -19,8 +19,7 @@ import kotlin.test.assertTrue
  *
  * WebDAV hardly changes how GET works. What makes it matter here is that clients use the validators in the answer,
  * `ETag` and `Last-Modified`, to avoid overwriting what somebody else has saved in the meantime. How GET behaves with
- * byte ranges and conditions is plain HTTP, so those tests are not in this package but in `RangeTest` and
- * `PreconditionsTest`.
+ * byte ranges and conditions is plain HTTP, and tested with RFC 9110.
  *
  * What GET returns for a collection has no test here: section 9.4 lets a server answer whatever it likes. In kdav this
  * is a page for browsers, which `ListingTest` covers, or a mount document (RFC 4709).

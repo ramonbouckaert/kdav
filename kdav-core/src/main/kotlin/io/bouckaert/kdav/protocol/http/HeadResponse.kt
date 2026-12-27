@@ -21,10 +21,17 @@ internal suspend fun ApplicationCall.respondHead(status: HttpStatusCode, type: C
 
 /**
  * Runs [answer], which sends a response of this [type] in parts, or answers a HEAD request with only its headers.
- * [caching] is the `Cache-Control` for it.
+ * [caching] is the `Cache-Control` for it, which is also sent if [check] fails, because a 304 needs it too (RFC 9110
+ * section 15.4.5).
  */
-internal suspend fun ApplicationCall.respondInParts(type: ContentType, caching: String, answer: suspend () -> Unit) {
+internal suspend fun ApplicationCall.respondInParts(
+    type: ContentType,
+    caching: String,
+    check: () -> Unit = {},
+    answer: suspend () -> Unit,
+) {
     response.header(HttpHeaders.CacheControl, caching)
+    check()
     response.header("X-Accel-Buffering", "no") // or nginx would keep the start until there is more
     if (request.httpMethod == HttpMethod.Head) respondHead(HttpStatusCode.OK, type, length = null) else answer()
 }

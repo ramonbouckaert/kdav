@@ -17,6 +17,7 @@ import io.ktor.server.response.respond
 /** Says what can be done with a resource. */
 internal object OptionsMethod : DavMethod {
     override val name = HttpMethod.Options
+    override val takesBody = false
 
     override suspend fun Exchange.answer() {
         val resource = findIfThere(Privilege.Read)

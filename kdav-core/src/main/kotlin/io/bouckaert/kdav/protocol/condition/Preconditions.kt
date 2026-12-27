@@ -55,8 +55,8 @@ private class ConditionalHeaders(private val headers: Headers) {
 
     private fun joined(name: String): String? = headers.getAll(name)?.joinToString(",")
 
-    /** Seconds since the epoch. Invalid dates are ignored, as HTTP requires. */
-    private fun date(name: String): Long? = headers[name]?.let(::parseHttpDate)?.epochSecond
+    /** Seconds since the epoch. Invalid dates are ignored, as HTTP requires, and so are several. */
+    private fun date(name: String): Long? = headers.getAll(name)?.singleOrNull()?.let(::parseHttpDate)?.epochSecond
 
     private companion object {
         val entityTag = Regex("""(W/)?("[^"]*")""")

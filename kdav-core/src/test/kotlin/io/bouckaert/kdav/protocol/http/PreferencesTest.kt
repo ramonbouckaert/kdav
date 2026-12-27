@@ -12,11 +12,4 @@ class PreferencesTest {
         assertFalse(Preferences("foo=\"a\\\", return=minimal\"").isMinimal) // the first of these quotes is escaped
         assertTrue(Preferences("foo=a\\, return=minimal").isMinimal) // but only a quoted string has escapes
     }
-
-    @Test
-    fun `the first of several counts`() {
-        val preferences = Preferences("return=representation, return=minimal, depth-noroot")
-        assertTrue(preferences.wantsRepresentation && preferences.excludesRoot)
-        assertFalse(preferences.isMinimal)
-    }
 }

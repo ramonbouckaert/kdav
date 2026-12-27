@@ -7,6 +7,9 @@ import io.ktor.http.HttpMethod
 internal interface DavMethod {
     val name: HttpMethod
 
+    /** Whether requests can have a body. */
+    val takesBody: Boolean get() = true
+
     /** Answers a request with this method, for a resource in the store or for a URL where there could be one. */
     suspend fun Exchange.answer()
 }

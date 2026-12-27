@@ -35,7 +35,8 @@ private val foobar = QName("urn:x", "foobar")
  * request, or for a listing without the collection itself.
  *
  * `Prefer` comes from RFC 7240. It is a wish and not a condition: a server that does not know it answers as usual. So
- * most tests also look at `Preference-Applied`, by which the server says what it has done.
+ * most tests also look at `Preference-Applied`, by which the server says what it has done. How the header is read is
+ * tested with that RFC.
  */
 class PreferTest {
     /** Sends a request with these [headers], in which one name can occur several times. */
@@ -297,7 +298,7 @@ class PreferTest {
         val conditions = listOf("If-Match" to "\"other\"", "If-None-Match" to "*", "If" to "([\"other\"])")
         for (method in listOf("PUT", "DELETE", "PROPPATCH", "COPY", "MOVE")) {
             for (condition in conditions) {
-                val body = if (method == "PROPPATCH") update("") else "new"
+                val body = if (method == "PROPPATCH") update("") else if (method == "PUT") "new" else null
                 val headers = arrayOf(condition, "Destination" to "/b", "Prefer" to REPRESENTATION)
                 val response = send(method, "/a", body, *headers)
                 assertEquals(HttpStatusCode.PreconditionFailed, response.status, "$method $condition")
@@ -392,59 +393,6 @@ class PreferTest {
             val result = multiStatus(response)
             assertEquals(listOf("/a"), result.hrefs)
             assertEquals(emptyMap(), result.properties("/a", 404))
-        }
-    }
-
-    /**
-     * [RFC 7240 section 2](https://www.rfc-editor.org/rfc/rfc7240.html#section-2):
-     *
-     * > preference = token \[ BWS "=" BWS word \] \*( OWS ";" \[ OWS parameter \] )
-     *
-     * [RFC 7240 section 2](https://www.rfc-editor.org/rfc/rfc7240.html#section-2):
-     *
-     * > A server that does not recognize or is unable to comply with particular preference tokens in the Prefer header
-     * > field of a request MUST ignore those tokens and continue processing instead of signaling an error.
-     *
-     * The first values mean `return=minimal`: in capitals, quoted, with a parameter that has a comma in it, and among
-     * preferences that kdav does not know. If a preference is there twice, "only the first instance is to be
-     * considered".
-     *
-     * The others do not mean it. Names can be in any case, but values cannot; the text can be inside a quoted string;
-     * the value can be missing; and the header can be nonsense. None of this may be an error, since the client has only
-     * expressed a wish.
-     */
-    @Test
-    fun `RFC 7240 2 how the header is read`() = webDavTest {
-        val expected = mapOf(
-            "RETURN = \"minimal\"; foo=\"some, parameter\"" to MINIMAL,
-            "x, y=1;z, , return=minimal" to MINIMAL,
-            "return=minimal, return=representation" to MINIMAL, // only the first counts
-            "return=Minimal" to null, // values are case sensitive
-            "x=\"a\\\", return=minimal\"" to null, // inside a quoted string
-            "return" to null,
-            "respond-async, wait=100" to null,
-            "=;,\"" to null,
-            "" to null,
-        )
-        for ((header, applied) in expected) {
-            val response = send("PROPFIND", "/", PROPFIND, "Depth" to "0", "Prefer" to header)
-            assertEquals(HttpStatusCode.MultiStatus, response.status, header)
-            assertEquals(applied, response.applied, header)
-        }
-    }
-
-    /**
-     * [RFC 7240 section 2](https://www.rfc-editor.org/rfc/rfc7240.html#section-2):
-     *
-     * > a Vary header field MUST be included in the response listing the Prefer header field regardless of whether the
-     * > client actually used Prefer in the request.
-     *
-     * Without it, a cache could give the short answer to a client that wants the full one.
-     */
-    @Test
-    fun `RFC 7240 2 PROPFIND varies by Prefer whether or not it is used`() = webDavTest {
-        for (headers in listOf(emptyArray(), arrayOf("Prefer" to MINIMAL))) {
-            assertEquals("Prefer", send("PROPFIND", "/", PROPFIND, "Depth" to "0", *headers).headers["Vary"])
         }
     }
 }
