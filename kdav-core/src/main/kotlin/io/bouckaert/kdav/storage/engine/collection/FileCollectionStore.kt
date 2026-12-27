@@ -11,8 +11,8 @@ import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
-import io.bouckaert.kdav.storage.engine.operation.Failures
 import io.bouckaert.kdav.storage.engine.operation.Session
+import io.bouckaert.kdav.storage.engine.operation.failureOf
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
 import io.bouckaert.kdav.storage.engine.part.ResourceCreator
 import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
@@ -105,12 +105,11 @@ internal class FileCollectionStore(
         val isNewType = type != metadata.of(directory)[Schema.order]?.type
         val placed = if (isNewType) placements.mapTo(HashSet()) { it.name } else emptySet()
         val names = order.names.partition { it in placed }.let { (first, rest) -> first + rest }
-        val problems = Failures(files, fileSystem)
-        problems.collect(directory) {
+        val cause = fileSystem.failureOf {
             val newOrder = type?.let { NewOrder(it, names, members.mapValues { (_, member) -> member.created }) }
             metadata.write(directory.path, Schema.order, newOrder?.toRecord())
-        }
-        val cause = problems.all.singleOrNull()?.cause ?: return emptyList()
-        return if (isNewType) problems.all else placements.map { it.name }.distinct().map { failure(it, cause) }
+        } ?: return emptyList()
+        return if (isNewType) listOf(ResourceFailure(path, isCollection = true, cause))
+        else placements.map { it.name }.distinct().map { failure(it, cause) }
     }
 }

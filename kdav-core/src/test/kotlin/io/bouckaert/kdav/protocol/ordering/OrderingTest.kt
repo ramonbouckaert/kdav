@@ -2,6 +2,7 @@ package io.bouckaert.kdav.protocol.ordering
 
 import io.bouckaert.kdav.Privilege.Bind
 import io.bouckaert.kdav.User
+import io.bouckaert.kdav.namesRoot
 import io.bouckaert.kdav.place
 import io.bouckaert.kdav.webDavTest
 import java.nio.ByteBuffer
@@ -23,6 +24,14 @@ class OrderingTest {
         assertEquals(507, status("MKCOL", "/d", "Ordering-Type" to "urn:" + "x".repeat(7_000).repeat(3)))
         assertFalse(isMapped("/d"))
         assertEquals(listOf("a", "b"), members("/c"))
+    }
+
+    @Test
+    fun `everything that fails has the path that the client has used`() = webDavTest(dataset = namesRoot) {
+        orderedCollection("/c", "a")
+        val type = "<ordering-type><href>urn:${"x".repeat(20_000)}</href></ordering-type>"
+        assertEquals(listOf("/C/"), multiStatus(orderpatch("/C", type)).hrefs)
+        assertEquals(listOf("/C/b"), multiStatus(orderpatch("/C", place("b", "<first/>"))).hrefs)
     }
 
     @Test
