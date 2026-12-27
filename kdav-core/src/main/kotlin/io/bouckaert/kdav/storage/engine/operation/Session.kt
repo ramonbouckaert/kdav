@@ -4,6 +4,7 @@ import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.file.FileSystemException
@@ -12,6 +13,33 @@ import java.nio.file.FileSystemException
 internal class Session(private val dispatcher: CoroutineDispatcher, private val files: FileSystem) {
     /** Runs [block] with the user's own file permissions. */
     suspend fun <T> io(block: () -> T): T = withContext(dispatcher) { translate { files.asUser(block) } }
+
+    /**
+     * Runs [open] like [io], and returns what it has opened. If this is cancelled at that moment, nobody would get that,
+     * so then this runs [close] with it.
+     */
+    suspend fun <T : Any> open(close: (T) -> Unit, open: () -> T): T {
+        var opened: T? = null
+        try {
+            return io { open().also { opened = it } }
+        } catch (e: Throwable) {
+            opened?.let { closeAnyway(it, close) }
+            throw e
+        }
+    }
+
+    /** Runs [use] with what [open] has opened, and then [close], even if this is cancelled. */
+    suspend fun <T : Any> whileOpen(open: () -> T, close: (T) -> Unit, use: suspend (T) -> Unit) {
+        val opened = open(close, open)
+        try {
+            use(opened)
+        } finally {
+            closeAnyway(opened, close)
+        }
+    }
+
+    private suspend fun <T : Any> closeAnyway(opened: T, close: (T) -> Unit) =
+        withContext(NonCancellable) { io { close(opened) } }
 
     /**
      * Runs [block], which can move to another thread while it waits for the client. File permissions belong to a

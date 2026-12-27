@@ -18,10 +18,8 @@ import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.FileContents
 import io.bouckaert.kdav.storage.filesystem.OpenListing
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.withContext
 import java.nio.channels.Channels
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -47,25 +45,24 @@ internal class FileResourceReader(
     }
 
     override suspend fun membersInParts(path: ResourcePath, use: suspend (parts: Flow<List<Member>>) -> Unit) {
-        var listing: OpenListing? = null // set in there, because a result is lost if this is cancelled at that moment
-        try {
-            val inherited = session.io {
+        session.whileOpen(
+            open = {
                 val directory = files.existing(path)
                 paths.require(directory)
-                listing = files.read(directory)
-                locks.passedOnBy(directory)
-            }
+                val inherited = locks.passedOnBy(directory)
+                files.read(directory) to inherited // last, because nothing would close it if something failed after it
+            },
+            close = { (listing) -> listing.close() },
+        ) { (listing, inherited) ->
             use(
                 flow {
                     while (true) {
-                        val part = session.io { nextMembers(listing!!, inherited) }
+                        val part = session.io { nextMembers(listing, inherited) }
                         if (part.isEmpty()) break
                         emit(part)
                     }
                 },
             )
-        } finally {
-            withContext(NonCancellable) { session.io { listing?.close() } }
         }
     }
 
@@ -80,7 +77,7 @@ internal class FileResourceReader(
         return part
     }
 
-    override suspend fun open(path: ResourcePath): Content = session.io {
+    override suspend fun open(path: ResourcePath): Content = session.open(close = { it.stream.close() }) {
         // Held so that an overwrite cannot fall between reading the metadata and opening the file.
         coordinator.hold(path) { current ->
             if (current.isDirectory) throw StoreException(Reason.IsCollection)

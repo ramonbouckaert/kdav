@@ -100,6 +100,8 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
   process.
 - Uploads are the exception (`session.receive`), because writing the body suspends. It goes to a hidden file that was
   opened as the user, and only the commit runs in `asUser { }`. Checks before the upload are repeated in the commit.
+- A request can be cancelled just when `session.io` is done, and then nobody gets its result. What has to be closed is
+  therefore opened with `session.open` or `session.whileOpen`.
 - Whatever is not finished yet is in a `HiddenPlace`. Closing that deletes what is still there, even if the directory
   was moved or the user lost permission, and `Leftovers` finds what a crash left. Both use more than the user's
   permissions, so never put anything there that existed before. A directory that makes way for something is renamed

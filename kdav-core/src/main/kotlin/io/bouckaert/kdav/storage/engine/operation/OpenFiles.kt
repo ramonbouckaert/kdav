@@ -11,7 +11,7 @@ import java.util.WeakHashMap
  * belong with what it already has. Everybody who uses a store has to share this.
  */
 internal class OpenFiles {
-    /** Weak, because a request that is cancelled at the wrong moment never gets its stream, and so cannot close it. */
+    /** Weak, in case an application never closes one. */
     private val streams = WeakHashMap<Stream, Pair<Long, Long>>()
 
     /**

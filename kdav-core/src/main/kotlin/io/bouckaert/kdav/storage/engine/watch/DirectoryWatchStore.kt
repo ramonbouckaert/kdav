@@ -11,13 +11,11 @@ import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.metadata.ReservedNames
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
@@ -30,23 +28,19 @@ internal class DirectoryWatchStore(
 ) : WatchStore {
     override suspend fun watch(path: ResourcePath, use: suspend (changes: Flow<Unit>) -> Unit) {
         val signals = Channel<Unit>(Channel.CONFLATED)
-        var watch: AutoCloseable? = null // set in there, because a result is lost if this is cancelled at that moment
-        try {
-            val directory = session.io {
-                files.existing(path).also { directory ->
-                    if (!directory.isDirectory) throw StoreException(Reason.NotFound)
-                    // The watcher does not check this.
-                    if (!isReadable(directory)) throw StoreException(Reason.NotPermitted)
-                    watch = fileSystem.watcher.watch(directory.path) { name ->
-                        // Uploads have hidden names until they are complete.
-                        if (name == null || name !in ReservedNames) signals.trySend(Unit)
-                    }
+        session.whileOpen(
+            open = {
+                val directory = files.existing(path)
+                if (!directory.isDirectory) throw StoreException(Reason.NotFound)
+                // The watcher does not check this.
+                if (!isReadable(directory)) throw StoreException(Reason.NotPermitted)
+                directory to fileSystem.watcher.watch(directory.path) { name ->
+                    // Uploads have hidden names until they are complete.
+                    if (name == null || name !in ReservedNames) signals.trySend(Unit)
                 }
-            }
-            use(changes(path, directory, signals))
-        } finally {
-            withContext(NonCancellable) { session.io { watch?.close() } }
-        }
+            },
+            close = { (_, watch) -> watch.close() },
+        ) { (directory) -> use(changes(path, directory, signals)) }
     }
 
     private fun changes(path: ResourcePath, directory: Entry, signals: ReceiveChannel<Unit>): Flow<Unit> = flow {
