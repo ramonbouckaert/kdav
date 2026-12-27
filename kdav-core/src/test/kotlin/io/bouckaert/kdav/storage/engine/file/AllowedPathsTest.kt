@@ -226,6 +226,24 @@ class AllowedPathsTest {
         }
 
     @Test
+    fun `a collection with a symlink is only moved if both paths of that are allowed`() {
+        for (lost in listOf("/c/d/link", "/new/d/link", "/other")) {
+            for (isRebind in listOf(false, true)) limitedTest("(?!${Regex.escape(lost)}$).*") {
+                files("c/d/x")
+                directory.resolve("c/d/link").createSymbolicLinkPointingTo(Path.of("/nowhere"))
+                val response =
+                    if (isRebind) changeBinding("REBIND", "/", "new", "/c/") else transfer("MOVE", "/c/", "/new/")
+                val isRefused = response.status == HttpStatusCode.Forbidden ||
+                    response.status == HttpStatusCode.MultiStatus && "HTTP/1.1 403 " in response.bodyAsText()
+                assertEquals(lost != "/other", isRefused, "$lost: ${response.status}")
+                val left = directory.resolve(if (isRefused) "c/d" else "new/d").listDirectoryEntries().map { it.name }
+                assertEquals(listOf("link", "x"), left.sorted())
+                assertEquals(1, directory.listDirectoryEntries().size)
+            }
+        }
+    }
+
+    @Test
     fun `a lock can only be removed once some of what it covers is not allowed`() {
         for ((lost, locked) in listOf("/a" to "/a", "/c/" to "/c/", "/c/x" to "/c/")) {
             var user = User("a")

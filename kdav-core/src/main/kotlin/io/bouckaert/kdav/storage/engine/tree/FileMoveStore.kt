@@ -20,6 +20,7 @@ import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
+import java.nio.file.Path
 
 /** Moves resources by renaming them, so everything in a collection goes with it at once. */
 internal class FileMoveStore(
@@ -102,17 +103,26 @@ internal class FileMoveStore(
 
     /**
      * Returns everything in the source that has locks of its own. Those that the client has no token for are
-     * [failures], and so is everything whose old or new path the user may not use.
+     * [failures], and so is everything whose old or new path the user may not use. A symlink or special file moves too,
+     * so that is a failure of the collection that it is in.
      */
     private fun checkMembers(rename: Rename, lockTokens: Set<String>, failures: Failures): List<Entry> {
         val source = rename.source
         val locked = mutableListOf<Entry>()
-        files.forEachWithin(source) { member ->
+        fun requireAllowed(path: Path, isDirectory: Boolean) {
+            paths.require(path, isDirectory)
+            paths.require(rename.target.resolve(source.path.relativize(path)), isDirectory)
+        }
+        val checkOther = { path: Path ->
+            if (paths.isLimited && fileSystem.exists(path)) {
+                failures.collectOther(path) { requireAllowed(path, isDirectory = false) }
+            }
+        }
+        files.forEachWithin(source, checkOther) { member ->
             val found = locks.at(member)
             if (found.isNotEmpty()) locked += member
             failures.collect(member) {
-                paths.require(member)
-                paths.require(rename.target.resolve(source.path.relativize(member.path)), member.isDirectory)
+                requireAllowed(member.path, member.isDirectory)
                 locks.requireToken(found, files.pathOf(member), lockTokens)
             }
         }

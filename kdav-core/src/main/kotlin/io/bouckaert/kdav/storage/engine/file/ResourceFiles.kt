@@ -96,11 +96,14 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
     fun nextMember(listing: OpenListing): Entry? =
         generateSequence { listing.next() }.filterNot { it in ReservedNames }.firstNotNullOfOrNull { files.entry(it) }
 
-    fun membersOf(directory: Entry): List<Entry> =
+    fun membersOf(directory: Entry): List<Entry> = contentsOf(directory).mapNotNull { it.second }
+
+    /** The paths of everything in [directory], with null for what is not a resource. */
+    private fun contentsOf(directory: Entry): List<Pair<Path, Entry?>> =
         files.list(directory.path)
             .filterNot { it in ReservedNames }
             .sorted()
-            .mapNotNull { files.entry(it) }
+            .map { it to files.entry(it) }
 
     /** The collections that [entry] is in, from the inside out. */
     fun collectionsAbove(entry: Entry): Sequence<Entry> =
@@ -108,18 +111,21 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
             .takeWhile { it.startsWith(root) }
             .mapNotNull { files.entry(it) }
 
-    /** Visits everything in [directory], at any depth, even what the user cannot see. */
-    fun forEachWithin(directory: Entry, visit: (Entry) -> Unit) = files.asServer {
+    /**
+     * Visits everything in [directory], at any depth, even what the user cannot see. Symlinks and special files are no
+     * resources, so only [visitOther] gets those, and also what has just been deleted.
+     */
+    fun forEachWithin(directory: Entry, visitOther: (Path) -> Unit = {}, visit: (Entry) -> Unit) = files.asServer {
         val pending = ArrayDeque(listOf(directory).filter { it.isDirectory })
         while (pending.isNotEmpty()) {
-            val members = try {
-                membersOf(pending.removeLast())
+            val contents = try {
+                contentsOf(pending.removeLast())
             } catch (_: FileSystemException) {
                 continue // unreadable, or just deleted
             }
-            for (member in members) {
-                visit(member)
-                if (member.isDirectory) pending += member
+            for ((path, member) in contents) {
+                if (member == null) visitOther(path) else visit(member)
+                if (member?.isDirectory == true) pending += member
             }
         }
     }
