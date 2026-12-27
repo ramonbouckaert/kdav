@@ -102,6 +102,7 @@ Each user has:
 | `password` | | Run `kdav-server password <name>` to make this. Leave out `MD5` to refuse older clients that support nothing better |
 | `authentication` | `["digest"]` | How they can log in: `digest`, `basic` or both. `basic` sends the password itself, so it needs `behindHttpsProxy` |
 | `deny` | `[]` | What they may not do, even if their Linux user can: `read`, `write`, or a part of `write`, which is `write-content`, `write-properties`, `bind` (add to a directory), `unbind` (remove from one) or `write-acl` (change who has access) |
+| `paths` | every path | The only [paths](#limiting-users-to-some-paths) that they may use, as a regular expression |
 
 Users can give each other access to their files and folders, with a WebDAV client that supports RFC 3744. Everyone who
 can log in can therefore find out the names and groups of the Linux users in this file. The ZFS dataset needs
@@ -113,6 +114,31 @@ Browsers use HTTP/2 only with a proxy that adds HTTPS.
 
 The password hashes are enough to log in with, so kdav insists that other Linux users cannot read the file.
 kdav reads it, and looks up the Linux users and their groups, only when it starts.
+
+### Limiting users to some paths
+
+With `paths`, a user can neither read nor change a file or folder, unless this regular expression matches its path.
+What they may do with those that match is still up to `deny` and the permissions of their Linux user. For example, this
+is for somebody who may use only the folder `photos`, and of that only JPEG files and other folders:
+
+```json
+"paths": "/|/photos/(.*/)?|/photos/.*\\.jpg"
+```
+
+- The path starts at `root`, like `/photos/2026/a.jpg`. That of a folder ends with a slash, and `/` is the `root`
+  itself.
+- The expression has to match all of the path, so `/photos/` alone does not include what is in there. It has the
+  [syntax of Java](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Pattern.html), and in
+  JSON, each backslash has to be there twice.
+- To look in a folder, users need its path too. Without `/`, they cannot start at the top, but have to know the URL of
+  something that they may use. In a folder that they may look in, they see the names of all files, but not what is in
+  those that do not match.
+- To add, rename or delete a file, they do not need the path of the folder that it is in, but renaming needs both the
+  old and the new path of the file. If the path of a folder matches, they can delete the folder too, but what is in
+  there and does not match stays.
+- Capital letters count, and names are compared as they are stored, even on a dataset that finds files by other
+  spellings.
+- A file with several paths (hard links) can be used at each one that matches.
 
 ### Acting as Linux users
 

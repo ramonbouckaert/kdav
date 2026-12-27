@@ -6,6 +6,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.TransferResult
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Failures
@@ -25,6 +26,7 @@ import java.nio.file.Path
 /** Puts copies where they are to go. */
 internal class CopyPlacement(
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val fileSystem: FileSystem,
     private val coordinator: Coordinator,
     private val describer: ResourceDescriber,
@@ -65,8 +67,12 @@ internal class CopyPlacement(
         val failures = Failures(files, fileSystem)
         for ((_, member) in plan.updated) if (member.path != plan.target) {
             val covering = locks.on(member, inherited = emptyList())
-            failures.collect(member) { locks.requireToken(covering, files.pathOf(member), lockTokens) }
+            failures.collect(member) {
+                paths.require(member)
+                locks.requireToken(covering, files.pathOf(member), lockTokens)
+            }
         }
+        for ((source, place) in plan.added) requireAllowed(source, place, failures)
         for (removed in plan.removed) removal.findObstacles(removed, device, lockTokens, failures)
         if (failures.isEmpty()) {
             val kept = if (existing != null && plan.isReplacement) locks.at(existing) else emptyList()
@@ -79,6 +85,15 @@ internal class CopyPlacement(
         }
         val result = if (failures.isEmpty()) describer.describe(files.existing(plan.target)) else null
         return TransferResult(existing == null, failures.all, result)
+    }
+
+    /** Checks that everything in [copy] may go where it does if that is moved to [target]. */
+    private fun requireAllowed(copy: Entry, target: Path, failures: Failures) {
+        if (!paths.isLimited) return
+        fun check(member: Entry, place: Path) =
+            failures.collect(member, place) { paths.require(place, member.isDirectory) }
+        check(copy, target)
+        files.forEachWithin(copy) { check(it, target.resolve(copy.path.relativize(it.path))) }
     }
 
     private fun add(copy: Entry, target: Path) {

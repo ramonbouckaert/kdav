@@ -5,6 +5,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.WatchStore
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.filesystem.Entry
@@ -24,6 +25,7 @@ import kotlin.time.Duration.Companion.seconds
 internal class DirectoryWatchStore(
     private val session: Session,
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val fileSystem: FileSystem,
 ) : WatchStore {
     override suspend fun watch(path: ResourcePath, use: suspend (changes: Flow<Unit>) -> Unit) {
@@ -64,7 +66,8 @@ internal class DirectoryWatchStore(
         false // the user may not even look for it now
     }
 
-    private fun isReadable(directory: Entry) = fileSystem.permissions.allows(directory, Access.Read)
+    private fun isReadable(directory: Entry) =
+        directory in paths && fileSystem.permissions.allows(directory, Access.Read)
 
     private companion object {
         val CHECK_INTERVAL = 30.seconds

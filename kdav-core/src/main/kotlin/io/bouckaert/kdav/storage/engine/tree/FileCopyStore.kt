@@ -7,6 +7,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.TransferResult
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.engine.operation.requestedAs
@@ -19,6 +20,7 @@ import io.bouckaert.kdav.storage.filesystem.FileSystem
 internal class FileCopyStore(
     private val session: Session,
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val fileSystem: FileSystem,
     private val describer: ResourceDescriber,
     private val ordering: MemberOrdering,
@@ -40,6 +42,8 @@ internal class FileCopyStore(
         if (existing?.isSameFile(source) == true) throw StoreException(Reason.Forbidden)
         // Checked again when the copy is complete. Checking now saves a pointless copy.
         check(describer.describe(source), existing?.let { describer.describe(it) })
+        paths.require(source)
+        paths.require(target, source.isDirectory)
         placement.requireToken(source, existing, target, to, lockTokens)
         ordering.requirePlace(target, position, lockTokens)
 

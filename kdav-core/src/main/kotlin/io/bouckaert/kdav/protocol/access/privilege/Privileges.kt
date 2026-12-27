@@ -10,7 +10,7 @@ internal fun User?.has(privilege: Privilege, resource: Resource): Boolean = !isD
     Privilege.Read -> Access.Read in resource.access
     Privilege.WriteContent, Privilege.WriteProperties -> Access.Write in resource.access
     // These mean nothing for anything else (RFC 3744 sections 3.9 and 3.10).
-    Privilege.Bind, Privilege.Unbind -> !resource.isCollection || Access.Write in resource.access
+    Privilege.Bind, Privilege.Unbind -> !resource.isCollection || resource.canChangeMembers
     Privilege.WriteAcl -> resource.canChangePermissions
 }
 

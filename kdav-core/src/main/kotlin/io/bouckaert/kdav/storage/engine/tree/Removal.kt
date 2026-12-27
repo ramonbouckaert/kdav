@@ -2,6 +2,7 @@ package io.bouckaert.kdav.storage.engine.tree
 
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Failures
 import io.bouckaert.kdav.storage.engine.part.LockTransfer
@@ -17,6 +18,7 @@ import java.nio.file.Path
 /** Deletes files, and directories with everything in them. */
 internal class Removal(
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val fileSystem: FileSystem,
     private val locks: ResourceLocks,
     private val transfer: LockTransfer,
@@ -28,6 +30,7 @@ internal class Removal(
     fun findObstacles(path: Path, device: Long, lockTokens: Set<String>, failures: Failures) {
         val entry = fileSystem.entry(path) ?: return // a symlink or special file
         failures.collect(entry) {
+            paths.require(entry)
             if (entry.device != device) throw StoreException(Reason.Forbidden)
             val permissions = fileSystem.permissions
             if (permissions.isStuck(entry) || !permissions.canChange(path.parent)) {
@@ -58,6 +61,7 @@ internal class Removal(
         }
         var isGone = false
         failures.collect(entry) {
+            paths.require(entry)
             // Never empty a dataset that is mounted inside this one: its mount point cannot be removed.
             if (entry.device != device) throw StoreException(Reason.Forbidden)
             locks.requirePathToken(entry, files.pathOf(entry), lockTokens)

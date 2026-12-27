@@ -17,6 +17,7 @@ import io.bouckaert.kdav.storage.engine.collection.FileCollectionStore
 import io.bouckaert.kdav.storage.engine.collection.RecordedOrdering
 import io.bouckaert.kdav.storage.engine.content.FileContentStore
 import io.bouckaert.kdav.storage.engine.content.InPlaceUpdates
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.hidden.Disposal
 import io.bouckaert.kdav.storage.engine.hidden.Housekeeper
@@ -58,8 +59,9 @@ import io.bouckaert.kdav.storage.metadata.MetadataStore
  * What a store has for each [user], put together. This is the only place that knows which class does what: the parts
  * know each other by their interfaces.
  */
-internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: String?) {
+internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: String?, paths: Regex?) {
     private val files = ResourceFiles(shared.root, fileSystem)
+    private val allowed = AllowedPaths(files, paths)
     private val session = Session(shared.dispatcher, fileSystem)
     private val coordinator = Coordinator(files, shared.mutexes)
     private val metadata: MetadataStore = AttributeMetadataStore(fileSystem.attributes, fileSystem)
@@ -76,44 +78,47 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
     private val ordering: MemberOrdering = RecordedOrdering(files, fileSystem, metadata, locks)
     private val updates: FileUpdates = InPlaceUpdates(files, fileSystem, metadata, hidden, shared.openFiles)
 
-    private val snapshotSync = SnapshotSyncStore(session, files, fileSystem, metadata, shared.snapshots)
+    private val snapshotSync = SnapshotSyncStore(session, files, allowed, fileSystem, metadata, shared.snapshots)
 
-    private val describer: ResourceDescriber = FileDescriber(fileSystem, metadata, locks, snapshotSync)
+    private val describer: ResourceDescriber = FileDescriber(allowed, fileSystem, metadata, locks, snapshotSync)
     private val creator: ResourceCreator = HiddenResourceCreator(files, fileSystem, ordering, hidden)
 
-    private val removal = Removal(files, fileSystem, locks, lockTransfer)
+    private val removal = Removal(files, allowed, fileSystem, locks, lockTransfer)
     private val renaming = Renaming(files, fileSystem, lockTransfer, removal)
-    private val copier = TreeCopier(files, fileSystem, coordinator, metadata, ordering, removal)
+    private val copier = TreeCopier(files, allowed, fileSystem, coordinator, metadata, ordering, removal)
     private val placement = CopyPlacement(
-        files, fileSystem, coordinator, describer, locks, lockTransfer, ordering, updates, removal,
+        files, allowed, fileSystem, coordinator, describer, locks, lockTransfer, ordering, updates, removal,
     )
 
     val reader: ResourceReader = FileResourceReader(
-        session, files, fileSystem, coordinator, shared.openFiles, describer, locks, ordering,
+        session, files, allowed, fileSystem, coordinator, shared.openFiles, describer, locks, ordering,
     )
     val content: ContentStore = FileContentStore(
-        session, files, fileSystem, coordinator, describer, metadata, locks, ordering, updates, hidden,
+        session, files, allowed, fileSystem, coordinator, describer, metadata, locks, ordering, updates, hidden,
     )
     val properties: PropertyStore =
-        FilePropertyStore(session, fileSystem, coordinator, describer, metadata, locks, updates)
+        FilePropertyStore(session, allowed, fileSystem, coordinator, describer, metadata, locks, updates)
     val permissions: PermissionStore =
-        FilePermissionStore(session, fileSystem.permissions, coordinator, describer, locks)
+        FilePermissionStore(session, allowed, fileSystem.permissions, coordinator, describer, locks)
     val collections: CollectionStore = FileCollectionStore(
-        session, files, fileSystem, coordinator, describer, creator, metadata, locks, ordering,
+        session, files, allowed, fileSystem, coordinator, describer, creator, metadata, locks, ordering,
     )
-    val redirects: RedirectStore = FileRedirectStore(session, files, coordinator, describer, creator, metadata, locks)
+    val redirects: RedirectStore =
+        FileRedirectStore(session, files, allowed, coordinator, describer, creator, metadata, locks)
     val bindings: BindingStore = FileBindingStore(
-        session, files, fileSystem, coordinator, describer, locks, lockTransfer, ordering, removal, renaming, hidden,
+        session, files, allowed, fileSystem, coordinator, describer, locks, lockTransfer, ordering, removal, renaming,
+        hidden,
     )
     val copies: CopyStore =
-        FileCopyStore(session, files, fileSystem, describer, ordering, copier, placement, hidden)
+        FileCopyStore(session, files, allowed, fileSystem, describer, ordering, copier, placement, hidden)
     val moves: MoveStore = FileMoveStore(
-        session, files, fileSystem, coordinator, describer, locks, lockTransfer, ordering, updates, removal, renaming,
+        session, files, allowed, fileSystem, coordinator, describer, locks, lockTransfer, ordering, updates, removal,
+        renaming,
     )
     val lockStore: LockStore = FileLockStore(
-        session, files, fileSystem, coordinator, describer, creator, locks, lockRecords, shared.clock, user,
+        session, files, allowed, fileSystem, coordinator, describer, creator, locks, lockRecords, shared.clock, user,
     )
     val sync: SyncStore = snapshotSync
-    val watches: WatchStore = DirectoryWatchStore(session, files, fileSystem)
+    val watches: WatchStore = DirectoryWatchStore(session, files, allowed, fileSystem)
     val housekeeping: Housekeeping = Housekeeper(shared.root, session, shared.snapshots, leftovers)
 }

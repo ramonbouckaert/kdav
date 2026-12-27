@@ -5,6 +5,7 @@ import io.bouckaert.kdav.storage.Grantee
 import io.bouckaert.kdav.storage.PermissionStore
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
@@ -13,6 +14,7 @@ import io.bouckaert.kdav.storage.filesystem.FilePermissions
 
 internal class FilePermissionStore(
     private val session: Session,
+    private val paths: AllowedPaths,
     private val permissions: FilePermissions,
     private val coordinator: Coordinator,
     private val describer: ResourceDescriber,
@@ -24,6 +26,7 @@ internal class FilePermissionStore(
         update: (Resource) -> Map<Grantee, Set<Access>>,
     ): Unit = session.io {
         coordinator.change(path) { current ->
+            paths.require(current)
             val updated = update(describer.describe(current))
             locks.requireToken(current, lockTokens)
             permissions.replace(current, updated)

@@ -8,7 +8,8 @@ package io.bouckaert.kdav.storage
 public interface MoveStore {
     /**
      * Moves a resource and everything in it, replacing anything already at [to]. If something there
-     * could not be deleted, or something in the source is locked, that is reported and nothing has changed.
+     * could not be deleted, or something in the source is locked or may not be moved by the user, that is reported and
+     * nothing has changed.
      * Locks are left behind, but any on [to] itself remain.
      */
     public suspend fun move(

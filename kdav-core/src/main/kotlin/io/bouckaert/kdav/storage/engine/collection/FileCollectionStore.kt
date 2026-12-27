@@ -8,6 +8,7 @@ import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Failures
@@ -28,6 +29,7 @@ import javax.xml.namespace.QName
 internal class FileCollectionStore(
     private val session: Session,
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val fileSystem: FileSystem,
     private val coordinator: Coordinator,
     private val describer: ResourceDescriber,
@@ -45,6 +47,7 @@ internal class FileCollectionStore(
     ): Unit = session.io {
         if (path.isRoot) throw StoreException(Reason.AlreadyExists)
         val target = files.newMember(path)
+        paths.require(target, isDirectory = true)
         coordinator.change(path.parent) { parent ->
             locks.requireToken(parent, lockTokens)
             val isPlain = properties.isEmpty() && orderingType == null && position == null
@@ -69,6 +72,7 @@ internal class FileCollectionStore(
     ): List<ResourceFailure> = session.io {
         coordinator.change(path) { current ->
             if (!current.isDirectory) throw StoreException(Reason.ParentNotFound)
+            paths.require(current)
             val type = orderingType(describer.describe(current))
             locks.requireToken(current, lockTokens)
             reorder(current, path, type, placements)

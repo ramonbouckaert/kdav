@@ -15,6 +15,7 @@ import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
+import java.util.regex.PatternSyntaxException
 import kotlin.io.path.readText
 
 /** A problem that whoever runs kdav has to solve. */
@@ -89,12 +90,26 @@ internal class UserConfig(
     val password: PasswordConfig,
     val authentication: Set<MethodName> = setOf(MethodName.Digest),
     val deny: Set<PrivilegeName> = emptySet(),
+    val paths: String? = null,
 ) {
     fun account(): Account {
         require(authentication.isNotEmpty()) { "\"authentication\" is empty" }
-        val user = User(name, SystemUser.find(linuxUser), deny.flatMapTo(mutableSetOf()) { it.privileges })
+        val denied = deny.flatMapTo(mutableSetOf()) { it.privileges }
+        val user = User(name, SystemUser.find(linuxUser), denied, paths?.let { pathPattern(it) })
         val methods = authentication.mapTo(mutableSetOf()) { it.method }
         return Account(user, PasswordHash(password.sha256, password.md5), methods)
+    }
+
+    private fun pathPattern(text: String): Regex {
+        val pattern = try {
+            Regex(text, RegexOption.DOT_MATCHES_ALL) // names can have line breaks in them
+        } catch (e: PatternSyntaxException) {
+            throw IllegalArgumentException("\"paths\" is not a regular expression: ${e.description}", e)
+        }
+        // If it does not match this, nor could with more after it, the user could do nothing at all.
+        val isPossible = pattern.toPattern().matcher("/").run { matches() || hitEnd() }
+        require(isPossible) { "\"paths\" matches nothing, because every path starts with a slash" }
+        return pattern
     }
 }
 

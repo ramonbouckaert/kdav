@@ -7,6 +7,7 @@ import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Failures
@@ -24,6 +25,7 @@ import io.bouckaert.kdav.storage.filesystem.FileSystem
 internal class FileBindingStore(
     private val session: Session,
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val fileSystem: FileSystem,
     private val coordinator: Coordinator,
     private val describer: ResourceDescriber,
@@ -44,6 +46,9 @@ internal class FileBindingStore(
         val source = files.existing(from)
         if (source.isDirectory) throw StoreException(Reason.IsCollection) // a directory cannot have hard links
         val target = files.newMember(to)
+        // The source too, or another path would be a way around the limit.
+        paths.require(source)
+        paths.require(target, isDirectory = false)
         coordinator.changeAffected({ renaming.find(source.path, target) }) { rename ->
             val replaced = rename.replaced
             check(describer.describe(rename.source), replaced?.let { describer.describe(it) })

@@ -111,6 +111,10 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
   `changeLocks`, which holds `changes` for writing.
 - Files are overwritten in place, while clients can still be reading them. Do that only with `FileUpdates`, which first
   tells `OpenFiles`, so that nobody gets the start of one version and the rest of another.
+- `User.paths` limits a user to some paths, like file permissions that belong to paths. `AllowedPaths` checks that, and
+  everything that reads or changes a file for a user has to ask it, for each member too if it is about a whole
+  collection. Without its path, a resource has no `access`. What is added to a collection or removed from it needs only
+  its own path, so `bind` and `unbind` look at `canChangeMembers` instead.
 - The `check` and `update` callbacks run while those are held, so preconditions are evaluated right before the change.
 - On datasets with `normalization` or `casesensitivity=insensitive`, a file is found by several names. Compare paths
   only after `ResourceFiles` has given the stored spelling.

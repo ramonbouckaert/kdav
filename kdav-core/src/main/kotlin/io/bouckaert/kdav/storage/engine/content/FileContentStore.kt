@@ -9,6 +9,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.Upload
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Session
@@ -32,6 +33,7 @@ import java.nio.file.Path
 internal class FileContentStore(
     private val session: Session,
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val fileSystem: FileSystem,
     private val coordinator: Coordinator,
     private val describer: ResourceDescriber,
@@ -50,6 +52,7 @@ internal class FileContentStore(
     ): PutResult {
         val (target, isElsewhere) = session.io {
             val target = files.newMember(path)
+            paths.require(target, isDirectory = false)
             // Checked again when the upload is complete. Checking now saves a pointless upload.
             val existing = fileSystem.entry(target)
             locks.requireToken(existing ?: files.existing(target.parent), lockTokens)
@@ -82,6 +85,8 @@ internal class FileContentStore(
             names.firstNotNullOf { name ->
                 val target = files.placeOf(directory, (collection / name).name)
                 val isPossible = target != null && !fileSystem.exists(target)
+                // This does not go on with other names, because there is no end to them, and maybe none is allowed.
+                if (isPossible) paths.require(target, isDirectory = false)
                 val result = if (isPossible) create(received, target) { check(describer.describe(it)) } else null
                 result?.let { Member(name, it.resource) }
             }

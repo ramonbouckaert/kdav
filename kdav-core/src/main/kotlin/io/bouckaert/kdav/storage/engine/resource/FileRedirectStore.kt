@@ -6,6 +6,7 @@ import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.RedirectStore
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.file.redirectOf
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
@@ -21,6 +22,7 @@ import java.nio.file.FileSystemException
 internal class FileRedirectStore(
     private val session: Session,
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val coordinator: Coordinator,
     private val describer: ResourceDescriber,
     private val creator: ResourceCreator,
@@ -44,6 +46,7 @@ internal class FileRedirectStore(
         position: Position?,
     ): Unit = session.io {
         val target = files.newMember(path)
+        paths.require(target, isDirectory = false)
         coordinator.change(path.parent) { parent ->
             locks.requireToken(parent, lockTokens)
             creator.createFile(target, parent, position) { metadata.write(it, Schema.redirect, redirect) }
@@ -56,6 +59,7 @@ internal class FileRedirectStore(
         update: (Resource) -> Redirect,
     ): Unit = session.io {
         coordinator.change(path) { current ->
+            paths.require(current)
             val updated = update(describer.describe(current))
             locks.requireToken(current, lockTokens)
             metadata.write(current.path, Schema.redirect, updated)

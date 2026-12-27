@@ -9,6 +9,7 @@ import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Failures
@@ -26,6 +27,7 @@ import java.util.UUID
 internal class FileLockStore(
     private val session: Session,
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val fileSystem: FileSystem,
     private val coordinator: Coordinator,
     private val describer: ResourceDescriber,
@@ -51,6 +53,7 @@ internal class FileLockStore(
     }
 
     private fun lockExisting(entry: Entry, path: ResourcePath, request: LockRequest): LockResult {
+        paths.require(entry)
         requireCompatible(locks.on(entry), request.isExclusive, path)
         if (request.isInfinite && entry.isDirectory) includeMembers(entry, request)
         val lock = newLock(files.pathOf(entry), entry.isDirectory, request)
@@ -58,12 +61,16 @@ internal class FileLockStore(
         return LockResult(false, lock, describer.describe(entry))
     }
 
-    /** Checks that nothing in [directory] rules out a lock on all of it, and prepares files with other paths. */
+    /**
+     * Checks that nothing in [directory] rules out a lock on all of it, which would keep others from using what is at
+     * paths that the user may not use, and prepares files with other paths.
+     */
     private fun includeMembers(directory: Entry, request: LockRequest) {
         val shared = mutableListOf<Entry>()
         files.forEachWithin(directory) { member ->
             if (member.isShared) shared += member
             requirePossible(member) {
+                paths.require(member)
                 requireCompatible(locks.on(member, inherited = emptyList()), request.isExclusive, files.pathOf(member))
             }
         }
@@ -84,6 +91,7 @@ internal class FileLockStore(
         position: Position?,
     ): LockResult {
         val target = files.newMember(path)
+        paths.require(target, isDirectory = false)
         val parent = files.existing(target.parent)
         requireCompatible(locks.passedOnBy(parent), request.isExclusive, path)
         locks.requireToken(parent, lockTokens)

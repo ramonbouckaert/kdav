@@ -39,10 +39,13 @@ internal class StorageEngine private constructor(
     SyncStore by parts.sync,
     WatchStore by parts.watches,
     Housekeeping by parts.housekeeping {
-    /** Acts for the user with this name. Null means nobody in particular. */
-    constructor(shared: SharedParts, fileSystem: FileSystem, user: String? = null) :
-        this(shared, fileSystem, UserParts(shared, fileSystem, user))
+    /**
+     * Acts for the user with this name, or if that is null, for nobody in particular. They may use only the paths that
+     * [paths] matches, or if that is null, all of them.
+     */
+    constructor(shared: SharedParts, fileSystem: FileSystem, user: String? = null, paths: Regex? = null) :
+        this(shared, fileSystem, UserParts(shared, fileSystem, user, paths))
 
     override fun actingAs(user: User): StorageEngine =
-        StorageEngine(shared, fileSystem.actingAs(user.systemUser), user.name)
+        StorageEngine(shared, fileSystem.actingAs(user.systemUser), user.name, user.paths)
 }

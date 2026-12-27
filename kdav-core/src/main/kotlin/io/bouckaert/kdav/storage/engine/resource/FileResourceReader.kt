@@ -8,6 +8,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceReader
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.OpenFiles
@@ -27,6 +28,7 @@ import kotlin.time.Duration.Companion.milliseconds
 internal class FileResourceReader(
     private val session: Session,
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val contents: FileContents,
     private val coordinator: Coordinator,
     private val openFiles: OpenFiles,
@@ -39,6 +41,7 @@ internal class FileResourceReader(
 
     override suspend fun members(path: ResourcePath): List<Member> = session.io {
         val directory = files.existing(path)
+        paths.require(directory)
         val inherited = locks.passedOnBy(directory)
         ordering.membersOf(directory).map { Member(it.name, describer.describeMember(it, inherited)) }
     }
@@ -48,6 +51,7 @@ internal class FileResourceReader(
         try {
             val inherited = session.io {
                 val directory = files.existing(path)
+                paths.require(directory)
                 listing = files.read(directory)
                 locks.passedOnBy(directory)
             }
@@ -80,6 +84,7 @@ internal class FileResourceReader(
         // Held so that an overwrite cannot fall between reading the metadata and opening the file.
         coordinator.hold(path) { current ->
             if (current.isDirectory) throw StoreException(Reason.IsCollection)
+            paths.require(current)
             val resource = describer.describe(current)
             val stream = Channels.newInputStream(contents.openToRead(current.path))
             Content(resource, openFiles.reading(current, stream))

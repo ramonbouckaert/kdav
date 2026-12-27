@@ -33,9 +33,17 @@ public class Resource(
     public val hasOtherBindings: Boolean = false,
     /** Whether anybody has permission to execute this file. Null unless this is a file with content. */
     public val isExecutable: Boolean? = null,
+    canChangeMembers: Lazy<Boolean> = lazy { Access.Write in access.value },
 ) {
     /** What the user may do. It is looked up when it is first read. */
     public val access: Set<Access> by access
+
+    /**
+     * Whether the user may add members to this collection and remove them, as far as they may use the paths of those.
+     * That can be so even if they may not use the path of the collection, and then have no [access]. It is looked up
+     * when it is first read.
+     */
+    public val canChangeMembers: Boolean by canChangeMembers
 
     /** Looked up when they are first read, and null if the resource has gone by then. */
     public val permissions: Permissions? by permissions

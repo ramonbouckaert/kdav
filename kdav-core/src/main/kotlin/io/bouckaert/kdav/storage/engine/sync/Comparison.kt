@@ -18,6 +18,8 @@ internal class Comparison(
     private val tree: FileTree,
     /** Where in the collection something else is mounted. That is in no snapshot of this dataset. */
     private val mounts: Set<List<String>>,
+    /** Whether the user may look in the collection at this path, whatever the permissions on the directory are. */
+    private val isAllowed: (path: List<String>) -> Boolean,
     private val isReadable: (Entry) -> Boolean,
     /** What clients can set, other than the content. */
     private val metadata: (Entry) -> Metadata,
@@ -38,7 +40,7 @@ internal class Comparison(
             if (isDone && after.take(pair.path.size) != pair.path) continue
             val kind = kindOf(pair, recurse)
             if (kind != null && !isDone) yield(Difference(pair.path, kind, (pair.new ?: pair.old)!!.isDirectory))
-            if (recurse && pair.new?.isDirectory == true && pair.path !in mounts) {
+            if (recurse && pair.new?.isDirectory == true && pair.path !in mounts && isAllowed(pair.path)) {
                 val oldMembers = pair.old?.takeIf { it.isDirectory }?.let { members(it.path) }
                 pending.addAll(0, pairs(pair.path, oldMembers, members(pair.new.path)))
             }
@@ -52,7 +54,7 @@ internal class Comparison(
         // The directory that a mount hides is not the one that is seen there now.
         val isSame = pair.old != null && if (isMount) pair.old.isDirectory else isSame(pair.old, new)
         if (isSame) return null
-        val isCovered = !recurse || !new.isDirectory || !isMount && isReadable(new)
+        val isCovered = !recurse || !new.isDirectory || !isMount && isAllowed(pair.path) && isReadable(new)
         return if (isCovered) Change.Kind.Changed else Change.Kind.NotCovered
     }
 

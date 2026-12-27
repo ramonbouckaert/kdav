@@ -15,6 +15,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 class ConfigTest {
     @TempDir
@@ -45,7 +46,7 @@ class ConfigTest {
 
     @Test
     fun `a user has a Linux user, authentication methods and restrictions`() {
-        val more = """, "authentication": ["basic", "digest"], "deny": ["write", "read"]"""
+        val more = """, "authentication": ["basic", "digest"], "deny": ["write", "read"], "paths": "/|/a\\.b/.*""""
         val content = users(
             """{ "name": "alice", "linuxUser": "$self", $password }""",
             """{ "name": "bob", "linuxUser": "root", $password $more }""",
@@ -60,6 +61,9 @@ class ConfigTest {
         assertEquals(0, bob.user.systemUser!!.id)
         assertEquals(LoginMethod.entries.toSet(), bob.methods)
         assertEquals(Privilege.entries.toSet(), bob.user.denied)
+        assertNull(alice.user.paths)
+        val paths = listOf("/", "/a.b/", "/a.b/x\ny", "/a", "/a-b/", "/c/a.b/").filter { bob.user.paths!!.matches(it) }
+        assertEquals(listOf("/", "/a.b/", "/a.b/x\ny"), paths)
     }
 
     @Test
@@ -79,6 +83,8 @@ class ConfigTest {
             users(user(more = """, "nme": 1""")) to "nme",
             users(user(linuxUser = "no-such-user")) to "no Linux user called no-such-user",
             users(user(more = """, "deny": ["everything"]""")) to "everything",
+            users(user(more = """, "paths": "/(a"""")) to "\"paths\" is not a regular expression: Unclosed group",
+            users(user(more = """, "paths": "photos/.*"""")) to "every path starts with a slash",
             users(user(more = """, "authentication": []""")) to "\"authentication\" is empty",
             users(user(more = """, "authentication": ["basic"]""")) to "HTTPS",
             users("""{ "name": "a", "linuxUser": "$self", "password": { "SHA-256": "secret" } }""") to "64 characters",

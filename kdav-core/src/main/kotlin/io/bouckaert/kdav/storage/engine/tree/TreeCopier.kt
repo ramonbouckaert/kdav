@@ -3,6 +3,7 @@ package io.bouckaert.kdav.storage.engine.tree
 import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.failureOf
@@ -15,6 +16,7 @@ import java.nio.file.Path
 /** Makes hidden copies of files, and of directories with everything in them. */
 internal class TreeCopier(
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val fileSystem: FileSystem,
     private val coordinator: Coordinator,
     private val metadata: MetadataStore,
@@ -57,6 +59,7 @@ internal class TreeCopier(
         for (member in members) {
             val copy = target.resolve(member.name)
             val failure = fileSystem.failureOf {
+                paths.require(member)
                 copyTree(member, from / member.name, copy, to / member.name, true, progress)
             } ?: continue
             removal.discard(copy)

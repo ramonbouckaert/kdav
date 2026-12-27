@@ -7,6 +7,7 @@ import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.TransferResult
+import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Failures
@@ -24,6 +25,7 @@ import io.bouckaert.kdav.storage.filesystem.FileSystem
 internal class FileMoveStore(
     private val session: Session,
     private val files: ResourceFiles,
+    private val paths: AllowedPaths,
     private val fileSystem: FileSystem,
     private val coordinator: Coordinator,
     private val describer: ResourceDescriber,
@@ -57,7 +59,7 @@ internal class FileMoveStore(
             locks.requireToken(rename.parent, lockTokens)
 
             val failures = Failures(files, fileSystem)
-            val lockedMembers = findLockedMembers(rename.source, lockTokens, failures)
+            val lockedMembers = checkMembers(rename, lockTokens, failures)
             if (replaced != null) removal.findObstacles(target, rename.parent.device, lockTokens, failures)
             if (!failures.isEmpty()) {
                 val requested = failures.all.map {
@@ -85,6 +87,8 @@ internal class FileMoveStore(
     /** Finds likely failures before anything is changed. */
     private fun requirePossible(rename: Rename) {
         val source = rename.source
+        paths.require(source)
+        paths.require(rename.target, source.isDirectory)
         renaming.requireAvailable(rename)
         val permissions = fileSystem.permissions
         val isPermitted = !permissions.isStuck(source) && permissions.canChange(source.path.parent) &&
@@ -96,13 +100,21 @@ internal class FileMoveStore(
         }
     }
 
-    /** Everything in [source] that has locks of its own. Those that the client has no token for are [failures]. */
-    private fun findLockedMembers(source: Entry, lockTokens: Set<String>, failures: Failures): List<Entry> {
+    /**
+     * Returns everything in the source that has locks of its own. Those that the client has no token for are
+     * [failures], and so is everything whose old or new path the user may not use.
+     */
+    private fun checkMembers(rename: Rename, lockTokens: Set<String>, failures: Failures): List<Entry> {
+        val source = rename.source
         val locked = mutableListOf<Entry>()
         files.forEachWithin(source) { member ->
             val found = locks.at(member)
             if (found.isNotEmpty()) locked += member
-            failures.collect(member) { locks.requireToken(found, files.pathOf(member), lockTokens) }
+            failures.collect(member) {
+                paths.require(member)
+                paths.require(rename.target.resolve(source.path.relativize(member.path)), member.isDirectory)
+                locks.requireToken(found, files.pathOf(member), lockTokens)
+            }
         }
         return locked
     }
