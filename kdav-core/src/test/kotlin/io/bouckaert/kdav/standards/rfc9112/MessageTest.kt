@@ -57,19 +57,6 @@ class MessageTest {
     }
 
     /**
-     * [Section 3.2](https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2), as above:
-     *
-     * > to any HTTP/1.1 request message that lacks a Host header field
-     *
-     * The header is new in HTTP/1.1, so a client that uses HTTP/1.0 may leave it out.
-     */
-    @Test
-    fun `3_2 HTTP 1_0 needs no Host`() = clientTest {
-        expect(201, "PUT /a", body = "x")
-        assertEquals("x", sendRaw("GET /a HTTP/1.0", "", "").text)
-    }
-
-    /**
      * [Section 3.2](https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2):
      *
      * > Recipients of an invalid request-line SHOULD respond with either a 400 (Bad Request) error or a 301 (Moved

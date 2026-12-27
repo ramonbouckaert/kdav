@@ -25,7 +25,7 @@ internal class Http2Client(port: Int) : AutoCloseable {
     private val socket = Socket("127.0.0.1", port).apply { soTimeout = 10_000 }
     private val input = DataInputStream(socket.getInputStream().buffered())
     private val encoder = DefaultHttp2HeadersEncoder()
-    private val decoder = DefaultHttp2HeadersDecoder()
+    private val decoder = DefaultHttp2HeadersDecoder(true, 64 * 1024)
     private val unread = mutableListOf<Frame>()
 
     init {
@@ -52,6 +52,12 @@ internal class Http2Client(port: Int) : AutoCloseable {
         encoder.encodeHeaders(stream, all, buffer)
         val flags = END_HEADERS or if (isLast) END_STREAM else 0
         write(Http2FrameTypes.HEADERS, stream, ByteBufUtil.getBytes(buffer), flags)
+    }
+
+    /** Confirms both settings that the server sends. What they allow counts from then on. */
+    fun acknowledgeSettings() = repeat(2) {
+        while (read(0).type != Http2FrameTypes.SETTINGS) continue
+        write(Http2FrameTypes.SETTINGS, stream = 0, flags = ACK)
     }
 
     fun data(stream: Int, content: ByteArray, isLast: Boolean = false) =
@@ -94,6 +100,7 @@ internal class Http2Client(port: Int) : AutoCloseable {
     override fun close() = socket.close()
 
     private companion object {
+        const val ACK = 1
         const val END_STREAM = 1
         const val END_HEADERS = 4
     }

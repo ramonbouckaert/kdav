@@ -74,7 +74,10 @@ Responses of any size are written to Ktor's channel, which suspends while the cl
 `kdav-server` also accepts HTTP/2 without TLS (h2c), only from clients that start with it. Ktor's support for that lacks
 a few things that HTTP/1.1 has, such as limits on what it keeps in memory. `CleartextHttp2.kt` and `Http2Bodies.kt` add
 them, so do not set `enableH2c` without those. `Http1Bodies.kt` makes the body of a request fail if the connection is
-lost, which Ktor would take for its end.
+lost, which Ktor would take for its end. `Http1Requests.kt` gives Ktor only one request of a connection at a time, and
+closes the connection so that the last answer arrives. If a client waits for `100 Continue`, it gets that only when
+something reads the body, so whatever can be refused without the body has to be checked before. There is no support for
+HTTP/1.0, on purpose.
 
 A new `DavMethod`, `LiveProperty` or `Report` has to be listed in `Protocol`, in the order that clients get. What a
 resource supports is stated in more places that have to agree: `SupportedMethods` (for `Allow`) and `ComplianceClasses`
@@ -191,7 +194,8 @@ Rules that are easy to break:
 - `standards/rfcNNNN/` asserts what an RFC says. Each test's name starts with the section, and its doc comment quotes the
   text with a link and explains how the test shows it. Check the text of the RFC, not memory:
   `https://www.rfc-editor.org/rfc/rfcNNNN.txt`
-- `kdav-core` has these for what RFCs ask of servers, and `kdav-fuse` for what they ask of clients.
+- `kdav-core` has these for what RFCs ask of servers, `kdav-server` for what depends on its own setup of Netty, and
+  `kdav-fuse` for what they ask of clients.
 - `checkAnswer` and `MultiStatus` check every answer that a test of `kdav-core` gets, for what RFCs demand of all.
 - Where kdav deliberately departs from an RFC or leaves out an optional feature, there is a test with `@Ignore("...")`
   that explains why in full. Never use `@Ignore` there for unfinished or failing work.

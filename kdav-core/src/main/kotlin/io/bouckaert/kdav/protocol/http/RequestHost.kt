@@ -18,7 +18,10 @@ internal val ApplicationCall.host: String
         ?: request.headers[HttpHeaders.Host]
         ?: request.origin.run { "$serverHost:$serverPort" }
 
-/** Fails if the Host header makes no sense, or if it is missing from HTTP/1.1 (RFC 9112 section 3.2). */
+/**
+ * Fails if the Host header makes no sense, or if it is missing from HTTP/1.1 (RFC 9112 section 3.2). HTTP/2 can do
+ * without it.
+ */
 internal fun ApplicationCall.checkHost() {
     val host = request.headers[HttpHeaders.Host]
     val isLegal = if (host == null) request.local.version != "HTTP/1.1" else isLegalHost(host)

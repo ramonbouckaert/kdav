@@ -132,6 +132,7 @@ class CleartextHttp2Test {
         assertEquals(421, copy(7, "example.com", "destination" to "http://localhost/c", "host" to "localhost"))
         assertEquals(421, copy(9, null, "destination" to "http://localhost/c", "host" to "example.com"))
         assertFalse(directory.resolve("c").exists())
+        assertEquals(201, copy(11, null, "destination" to "/d")) // It does not have to be there.
     }
 
     /** Java offers to change to HTTP/2 with every request. */

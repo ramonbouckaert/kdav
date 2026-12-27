@@ -8,19 +8,21 @@ import io.netty.handler.codec.http.HttpHeaderNames
 import io.netty.handler.codec.http.HttpRequest
 import io.netty.handler.codec.http.HttpServerUpgradeHandler
 import io.netty.handler.codec.http2.CleartextHttp2ServerUpgradeHandler.PriorKnowledgeUpgradeEvent
+import io.netty.handler.codec.http2.DefaultHttp2SettingsFrame
 import io.netty.handler.codec.http2.DefaultHttp2WindowUpdateFrame
 import io.netty.handler.codec.http2.Http2CodecUtil
 import io.netty.handler.codec.http2.Http2FrameListener
 import io.netty.handler.codec.http2.Http2FrameListenerDecorator
 import io.netty.handler.codec.http2.Http2Headers
 import io.netty.handler.codec.http2.Http2MultiplexCodec
+import io.netty.handler.codec.http2.Http2Settings
 import io.netty.handler.timeout.WriteTimeoutException
 import io.netty.handler.timeout.WriteTimeoutHandler
 import java.io.IOException
 
 /**
  * Accepts HTTP/2 without TLS (h2c) on the same port as HTTP/1.1, from clients that start with it (RFC 9113 section
- * 3.3). Needs [http2Bodies] too.
+ * 3.3). Needs [http1BodiesOnDemand] and [http2Bodies] too.
  */
 internal fun NettyApplicationEngine.Configuration.cleartextHttp2() {
     enableH2c = true
@@ -28,7 +30,8 @@ internal fun NettyApplicationEngine.Configuration.cleartextHttp2() {
         val upgrade = context(HttpServerUpgradeHandler::class.java).name()
         addBefore(upgrade, null, NoUpgrade)
         addBefore(upgrade, null, Http1Bodies())
-        addLast(Http2Start(responseWriteTimeoutSeconds))
+        addBefore(upgrade, null, Http1Requests())
+        addLast(Http2Start(responseWriteTimeoutSeconds, maxHeaderSize))
     }
 }
 
@@ -45,15 +48,16 @@ private object NoUpgrade : ChannelInboundHandlerAdapter() {
 }
 
 /** Completes what Ktor sets up when a client starts with HTTP/2. */
-private class Http2Start(private val writeTimeout: Int) : ChannelInboundHandlerAdapter() {
+private class Http2Start(private val writeTimeout: Int, private val maxHeaders: Int) : ChannelInboundHandlerAdapter() {
     override fun userEventTriggered(context: ChannelHandlerContext, event: Any) {
         if (event is PriorKnowledgeUpgradeEvent) {
             val pipeline = context.pipeline()
             @Suppress("DEPRECATION") // Ktor uses it.
             val decoder = pipeline.get(Http2MultiplexCodec::class.java).decoder()
             decoder.frameListener(HostFromAuthority(decoder.frameListener()))
-            // Ktor does this only for HTTP/1.1.
+            // Ktor does these only for HTTP/1.1.
             pipeline.addFirst(WriteTimeoutHandler(writeTimeout))
+            pipeline.write(DefaultHttp2SettingsFrame(Http2Settings().maxHeaderListSize(maxHeaders.toLong())))
             // Otherwise one upload that has to wait would stop all others on the connection.
             pipeline.writeAndFlush(DefaultHttp2WindowUpdateFrame(MORE_WINDOW))
         }

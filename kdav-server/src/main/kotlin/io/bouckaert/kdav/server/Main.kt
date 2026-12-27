@@ -73,8 +73,11 @@ internal fun server(
         this.port = port
     }
     responseWriteTimeoutSeconds = WRITE_TIMEOUT
+    maxInitialLineLength = MAX_REQUEST_LINE
+    maxHeaderSize = MAX_HEADERS
     cleartextHttp2()
 }) {
+    install(http1BodiesOnDemand)
     install(http2Bodies)
     install(fullUrls)
     if (isSecure) install(clientAddresses) else if (authentication == null) install(localNamesOnly)
@@ -87,6 +90,14 @@ internal fun server(
  * are only sent with the start of the body.
  */
 private const val WRITE_TIMEOUT = 5 * 60
+
+/**
+ * How long a request line can be. Paths on Linux have up to 4096 bytes, and each can take three characters in a URL.
+ */
+private const val MAX_REQUEST_LINE = 16 * 1024
+
+/** How long all headers together can be. `Destination`, `If` and `Authorization` can each have such a URL. */
+private const val MAX_HEADERS = 64 * 1024
 
 internal val serverPart = Regex("^https?://[^/?]*", RegexOption.IGNORE_CASE)
 
