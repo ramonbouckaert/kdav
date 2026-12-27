@@ -11,6 +11,8 @@ export class SlowServer {
     private readonly server: Server;
     private resume: (() => void) | null = null;
     private stopped: Promise<void> | null = null;
+    /** Whether it answers like a proxy that cannot reach kdav. */
+    isUnavailable = false;
     /** How much of a page passes before the rest has to wait. */
     private limit = Infinity;
 
@@ -21,6 +23,7 @@ export class SlowServer {
 
     static async start(target: string): Promise<SlowServer> {
         const server = createServer(async (incoming, outgoing) => {
+            if (slow.isUnavailable) return void outgoing.writeHead(502).end();
             const { method, url, headers } = incoming;
             const forwarded = request(target + url, { method, headers }, (response) => {
                 outgoing.writeHead(response.statusCode!, response.headers);

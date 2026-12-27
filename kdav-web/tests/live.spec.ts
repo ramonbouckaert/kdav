@@ -64,11 +64,32 @@ test('a lost connection comes back, and nothing is missed', async ({ slowView, s
     await expect(slowView.names()).toHaveCount(2);
 });
 
-test('the page says so if the folder is gone', async ({ view, folder }) => {
+test('the list is live again after a proxy could not reach the server', async ({
+    slowView, slowServer, folder, page,
+}) => {
+    await slowView.open();
+    const refusal = () => page.waitForResponse((it) => isWatching(it.request()) && it.status() === 502);
+    const first = refusal();
+    slowServer.isUnavailable = true; // as while kdav starts again
+    slowServer.disconnect();
+    await first; // after which the browser does not try again
+    await refusal();
+    slowServer.isUnavailable = false;
+    await folder.write('a');
+    await expect(slowView.names()).toHaveText(['a'], { timeout: 10_000 });
+    await folder.write('b');
+    await expect(slowView.names()).toHaveCount(2);
+});
+
+test('the page says so if the folder is gone, and does not keep asking', async ({ view, folder, page }) => {
     await folder.write('a');
     await view.open();
+    const questions = view.requests('HEAD');
     await folder.delete();
     await expect(view.failures.last()).toHaveText('This folder It is not there any more.', { timeout: 15_000 });
+    await expect.poll(() => questions.length).toBe(1);
+    await page.waitForTimeout(3500); // it would have asked again
+    expect(questions).toHaveLength(1);
 });
 
 test('the keyboard focus stays where it is', async ({ view, folder, page }) => {
