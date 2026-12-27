@@ -16,6 +16,7 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.runBlocking
+import java.net.BindException
 import java.nio.file.Path
 import kotlin.system.exitProcess
 
@@ -41,7 +42,12 @@ private fun serve(file: Path) {
         throw ConfigException(e.message.orEmpty(), e)
     }
     val authentication = if (accounts.isEmpty()) null else Authentication(accounts, config.behindHttpsProxy)
-    server(store, authentication, config.host, config.port, config.behindHttpsProxy).start(wait = true)
+    val server = server(store, authentication, config.host, config.port, config.behindHttpsProxy)
+    try {
+        server.start(wait = true)
+    } catch (e: BindException) {
+        throw ConfigException("Cannot listen on port ${config.port} of ${config.host}: ${e.message}", e)
+    }
 }
 
 /** Finds problems with acting as a Linux user now, not when they first log in. */

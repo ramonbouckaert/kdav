@@ -12,6 +12,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.net.InetAddress
+import java.net.UnknownHostException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
@@ -71,6 +72,12 @@ internal class Config(
                 .getOrElse { throw ConfigException("Cannot open the \"root\" directory ${config.root}", it) }
             if (file.toRealPath().startsWith(root)) {
                 throw ConfigException("$file must not be inside $root, where users could get at it")
+            }
+            if (config.port !in 0..65535) throw ConfigException("There is no \"port\" ${config.port}")
+            try {
+                InetAddress.getByName(config.host)
+            } catch (e: UnknownHostException) {
+                throw ConfigException("Cannot find the \"host\" ${config.host}", e)
             }
             return config
         }

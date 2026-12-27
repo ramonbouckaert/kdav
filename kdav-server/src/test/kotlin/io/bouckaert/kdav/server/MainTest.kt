@@ -3,6 +3,8 @@ package io.bouckaert.kdav.server
 import io.bouckaert.kdav.PasswordHash
 import org.junit.jupiter.api.io.TempDir
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -54,11 +56,11 @@ class MainTest {
         assertFalse("\tat " in output, output)
     }
 
-    private fun config(root: Path, vararg linuxUsers: String): Path {
+    private fun config(root: Path, vararg linuxUsers: String, port: Int = 0): Path {
         val users = linuxUsers.map { LinuxServer.user("$it-user", "secret", it) }
         val file = directory.resolve("config.json")
         file.writeText(
-            """{ "root": "$root", "port": 0, "behindHttpsProxy": true, "users": [${users.joinToString()}] }""",
+            """{ "root": "$root", "port": $port, "behindHttpsProxy": true, "users": [${users.joinToString()}] }""",
         )
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
         return file
@@ -121,6 +123,13 @@ class MainTest {
 
     @Test
     fun `only ZFS can be served`() = assertRefuses("not ZFS", kdav("${config(Path.of("/proc"))}"))
+
+    @Test
+    fun `a port that another program uses cannot be used`() {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use {
+            assertRefuses("Cannot listen on port ${it.localPort}", kdav("${config(served, port = it.localPort)}"))
+        }
+    }
 
     @Test
     fun `every Linux user must be able to open the root`() {
