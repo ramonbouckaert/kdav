@@ -3,7 +3,7 @@
 import { arrivals, list, table } from './page';
 import { inOrder, linkOf, prepare, type Row, updateLinks } from './rows';
 import { restoreSelection } from './selection';
-import { listIsCurrent, reportList } from './status';
+import { forgetClosed, listIsCurrent, reportList } from './status';
 import { Failure, send } from './webdav';
 
 const allowed = table.dataset.can!.split(' ');
@@ -67,6 +67,7 @@ let loading = new AbortController();
 export function showOther(rows: Rows, found?: Row[]): Promise<void> {
     source = rows;
     loading.abort();
+    forgetClosed();
     if (found !== undefined) {
         show(found);
         return Promise.resolve();

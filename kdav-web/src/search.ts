@@ -4,7 +4,7 @@
  */
 
 import { element } from './dom';
-import { type Rows, refresh, showFolder, showOther } from './list';
+import { type Rows, showFolder, showOther } from './list';
 import { header, table } from './page';
 import { currentOrder, fold, linkOf, prepare } from './rows';
 import { selectNext } from './selection';
@@ -55,7 +55,7 @@ const more = element('button', {
     textContent: 'Show more',
     onclick: () => {
         limit = MANY;
-        void refresh();
+        void showOther(results);
     },
 });
 

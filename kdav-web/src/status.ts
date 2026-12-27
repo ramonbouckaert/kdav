@@ -6,7 +6,7 @@ import { Failure } from './webdav';
 const message = element('p');
 const progress = element('progress');
 const failures = element('ul', { role: 'alert' });
-const button = element('button', { type: 'button', onclick: () => cancel === null ? closeStatus() : cancel() });
+const button = element('button', { type: 'button', onclick: () => cancel === null ? hideFailures() : cancel() });
 
 export const statusBox = element('section', { id: 'status', hidden: true }, message, progress, failures, button);
 
@@ -28,9 +28,15 @@ function update() {
     statusBox.hidden = !isInProgress() && failures.childElementCount === 0;
 }
 
-export function closeStatus() {
+function hideFailures() {
     failures.replaceChildren();
     update();
+}
+
+/** Makes room for what comes of something that somebody does now. */
+export function closeStatus() {
+    listFailure = null;
+    hideFailures();
 }
 
 /** Until [endProgress], people can see what happens and stop it with [onCancel]. */
@@ -56,24 +62,32 @@ function itemFor(name: string, failure: unknown): HTMLElement {
     return element('li', {}, element('b', { textContent: name }), ` ${reason}`);
 }
 
-/** Says why something that somebody wanted has not happened. That stays until they close it or change something else. */
+/** Says why something that somebody wanted has not happened, until they close that or change something else. */
 export function report(name: string, failure: unknown) {
     const item = itemFor(name, failure);
     if (failures.lastElementChild?.textContent !== item.textContent) failures.append(item); // or it would say it twice
     update();
 }
 
-/** Why the list is not current. */
+/** Why the list is not current. If somebody has closed that, it is not in the box any more. */
 let listFailure: HTMLElement | null = null;
 
-/** Says why the list could not be loaded, until [listIsCurrent] or until there is another reason. */
+/**
+ * Says why the list could not be loaded, until [listIsCurrent] or until there is another reason. The page tries that
+ * again by itself, so if somebody has closed the same reason, this does not show it again before [forgetClosed].
+ */
 export function reportList(name: string, failure: unknown) {
     const item = itemFor(name, failure);
-    if (listFailure?.isConnected && listFailure.textContent === item.textContent) return;
+    if (listFailure?.textContent === item.textContent) return;
     listFailure?.remove();
     listFailure = item;
     failures.append(item);
     update();
+}
+
+/** For when somebody wants to see something else in the list, and has to know if that fails for the same reason. */
+export function forgetClosed() {
+    if (!listFailure?.isConnected) listFailure = null;
 }
 
 export function listIsCurrent() {

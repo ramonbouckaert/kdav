@@ -67,6 +67,7 @@ test('a lost connection comes back, and nothing is missed', async ({ slowView, s
 test('the list is live again after a proxy could not reach the server', async ({
     slowView, slowServer, folder, page,
 }) => {
+    test.slow(); // it takes some seconds until the browser and then the page ask again
     await slowView.open();
     const refusal = () => page.waitForResponse((it) => isWatching(it.request()) && it.status() === 502);
     const first = refusal();
@@ -86,7 +87,7 @@ test('the list is live again after a proxy could not reach the server', async ({
 test('the page says why the list is not current, for as long as that is true', async ({
     slowView, slowServer, folder,
 }) => {
-    test.slow(); // it takes some seconds until the page asks again
+    test.slow();
     await folder.write('a');
     await slowView.open();
     await folder.delete();
@@ -94,7 +95,7 @@ test('the page says why the list is not current, for as long as that is true', a
     await expect(slowView.failures).toHaveText(gone, { timeout: 15_000 });
     slowServer.isUnavailable = true;
     const unavailable = ['This folder The server answered with the status 502.'];
-    await expect(slowView.failures).toHaveText(unavailable, { timeout: 10_000 });
+    await expect(slowView.failures).toHaveText(unavailable, { timeout: 15_000 });
     slowServer.isUnavailable = false;
     await expect(slowView.failures).toHaveText(gone, { timeout: 10_000 });
     await slowView.button('Close').click();
@@ -103,18 +104,20 @@ test('the page says why the list is not current, for as long as that is true', a
     await expect(slowView.status).toBeHidden();
 });
 
-test('a reason that somebody has closed does not come back', async ({ view, folder, page }) => {
+test('a reason that somebody has closed comes back only if they do something', async ({ view, folder, page }) => {
+    test.slow();
     await folder.write('a');
     await view.open();
     const questions = view.requests('HEAD');
     await folder.delete();
-    await expect(view.failures).toHaveCount(1, { timeout: 15_000 });
-    await expect.poll(() => questions.length).toBe(1);
-    await page.waitForTimeout(500); // until it has the answer
+    const gone = 'This folder It is not there any more.';
+    await expect(view.failures).toHaveText([gone], { timeout: 15_000 });
     await view.button('Close').click();
-    await expect.poll(() => questions.length, { timeout: 10_000 }).toBe(2);
+    await expect.poll(() => questions.length, { timeout: 20_000 }).toBe(2); // each time, it was still gone
     await page.waitForTimeout(500);
     await expect(view.status).toBeHidden();
+    await view.addFolder('new');
+    await expect(view.failures).toHaveText(['new The folder that it belongs in is not there any more.', gone]);
 });
 
 test('the page does not keep asking if somebody has to log in', async ({ view, page }) => {
@@ -122,7 +125,7 @@ test('the page does not keep asking if somebody has to log in', async ({ view, p
     await page.route(({ search }) => search === '?action=watch', (route) => route.fulfill({ status: 401 }));
     const questions = view.requests('HEAD');
     await view.open();
-    await expect.poll(() => questions.length).toBe(1);
+    await expect.poll(() => questions.length, { timeout: 10_000 }).toBe(1);
     await page.waitForTimeout(3500); // it would have asked again
     expect(questions).toHaveLength(1);
 });

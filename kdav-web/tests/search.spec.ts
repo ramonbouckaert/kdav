@@ -206,6 +206,9 @@ test.describe('searching', () => {
         await expect(view.failures).toHaveText(['The search The connection to the server was lost.']);
         await expect(view.note).toHaveText(isMore); // which is still true
         await view.button('Close').click();
+        await view.button('Show more').click();
+        await expect(view.failures).toHaveCount(1); // somebody has asked again, so they have to know
+        await view.button('Close').click();
         await view.search.fill('a');
         await expect(view.failures).toHaveCount(1);
         await expect(view.note).toBeHidden();
