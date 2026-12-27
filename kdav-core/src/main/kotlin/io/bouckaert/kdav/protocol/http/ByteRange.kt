@@ -1,7 +1,7 @@
 package io.bouckaert.kdav.protocol.http
 
 /** One range of bytes. Without the first number, the second says how many there are at the end of the file. */
-private val byteRange = Regex("""bytes=\s*(\d*)-(\d*)\s*""", RegexOption.IGNORE_CASE)
+internal val byteRange = Regex("""bytes=\s*(\d*)-(\d*)\s*""", RegexOption.IGNORE_CASE)
 
 /**
  * The part that a `Range` [header] asks for, of a file with this [length] (RFC 9110 section 14). It is empty if the
@@ -22,4 +22,4 @@ internal fun parseRange(header: String, length: Long): LongRange? {
 }
 
 /** No file is as long as the highest number, so it can stand for those that are higher. */
-private fun String.toPosition(): Long = toLongOrNull() ?: Long.MAX_VALUE
+internal fun String.toPosition(): Long = toLongOrNull() ?: Long.MAX_VALUE

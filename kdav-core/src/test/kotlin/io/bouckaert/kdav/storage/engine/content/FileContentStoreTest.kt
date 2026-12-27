@@ -2,6 +2,7 @@ package io.bouckaert.kdav.storage.engine.content
 
 import io.bouckaert.kdav.StoreTestScope
 import io.bouckaert.kdav.changedStore
+import io.bouckaert.kdav.storage.Offset
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Quota
 import io.bouckaert.kdav.storage.ResourcePath
@@ -16,8 +17,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.channels.ReadableByteChannel
+import java.nio.channels.WritableByteChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import kotlin.io.path.createDirectory
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.listDirectoryEntries
@@ -81,6 +86,129 @@ class FileContentStoreTest {
             assertEquals(size, text.length)
             assertEquals(1, text.toSet().size)
         }
+    }
+
+    private fun part(text: String, offset: Offset, during: () -> Unit = {}) = Upload(offset = offset) {
+        it.write(ByteBuffer.wrap(text.toByteArray()))
+        during()
+    }
+
+    @Test
+    fun `replacing a part keeps the rest, hard links and what is recorded`() = storeTest {
+        put("one two")
+        val path = directory.resolve("a")
+        Files.createLink(directory.resolve("b"), path)
+        Files.setAttribute(path, "user:other", ByteBuffer.wrap("kept".toByteArray()))
+        store.updateProperties(file) { textProperty("p", "kept too") }
+        val result = store.put(file, part("TWO!", Offset.FromStart(4))) {}
+        assertEquals(8, result.resource.length)
+        assertEquals("one TWO!", directory.resolve("b").readText())
+        assertEquals("kept", String(Files.getAttribute(path, "user:other") as ByteArray))
+        assertEquals("kept too", result.resource.properties.values.single().textContent)
+    }
+
+    @Test
+    fun `concurrent additions are all kept`() = storeTest {
+        put("")
+        val parts = (1..100).map { "$it".padStart(4) }
+        parts.map { async(Dispatchers.IO) { store.put(file, part(it, Offset.FromEnd(0))) {} } }.awaitAll()
+        assertEquals(parts, directory.resolve("a").readText().chunked(4).sorted())
+    }
+
+    @Test
+    fun `an unfinished part changes nothing and leaves nothing behind`() = storeTest {
+        put("one")
+        assertFailsWith<IllegalStateException> {
+            store.put(file, part("tw", Offset.FromStart(0)) { error("connection lost") }) {}
+        }
+        assertEquals("one", directory.resolve("a").readText())
+        assertEquals(listOf("a"), directory.listDirectoryEntries().map { it.name })
+    }
+
+    @Test
+    fun `a part of a file that is deleted during the upload is not stored`() = storeTest {
+        for ((offset, content) in mapOf(Offset.FromStart(3) to null, Offset.FromStart(0) to "new")) {
+            put("old")
+            val upload = part("new", offset) { directory.resolve("a").deleteExisting() }
+            val result = runCatching { store.put(file, upload) {} }
+            if (content == null) assertEquals(Reason.NotFound, (result.exceptionOrNull() as StoreException).reason)
+            val left = directory.listDirectoryEntries().associate { it.name to it.readText() }
+            assertEquals(listOfNotNull(content).associateBy { "a" }, left)
+        }
+    }
+
+    @Test
+    fun `a gap does not make a file longer than the whole dataset`() = storeTest {
+        put("one")
+        val quota = store.find(ResourcePath(emptyList()))!!.quota!!
+        val capacity = quota.available + quota.used
+        for (start in listOf(capacity * 2, Long.MAX_VALUE)) {
+            val error = assertFailsWith<StoreException> { store.put(file, part("x", Offset.FromStart(start))) {} }
+            assertEquals(Reason.DiskFull, error.reason)
+        }
+        assertEquals("one", directory.resolve("a").readText())
+        assertEquals(50_000_001, store.put(file, part("x", Offset.FromStart(50_000_000))) {}.resource.length)
+        // Another program can have made one that is longer, and there it goes on.
+        FileChannel.open(directory.resolve("a"), StandardOpenOption.WRITE).use {
+            it.write(ByteBuffer.allocate(1), capacity * 2)
+        }
+        assertEquals(capacity * 2 + 2, store.put(file, part("x", Offset.FromEnd(0))) {}.resource.length)
+    }
+
+    /** A [channel] that never takes all it is given at once, which is how ZFS can behave if space is short. */
+    private class ShortChannel(private val channel: FileChannel) : FileChannel() {
+        var written = 0L
+
+        override fun write(source: ByteBuffer, position: Long): Int {
+            val part = source.slice().limit((source.remaining() + 1) / 2)
+            return channel.write(part, position).also {
+                source.position(source.position() + it)
+                written += it
+            }
+        }
+
+        override fun size(): Long = channel.size()
+        override fun implCloseChannel() = channel.close()
+
+        // Nothing here needs these.
+        override fun read(target: ByteBuffer) = throw UnsupportedOperationException()
+        override fun read(targets: Array<ByteBuffer>, offset: Int, length: Int) = throw UnsupportedOperationException()
+        override fun read(target: ByteBuffer, position: Long) = throw UnsupportedOperationException()
+        override fun write(source: ByteBuffer) = throw UnsupportedOperationException()
+        override fun write(sources: Array<ByteBuffer>, offset: Int, length: Int) = throw UnsupportedOperationException()
+        override fun position() = throw UnsupportedOperationException()
+        override fun position(position: Long) = throw UnsupportedOperationException()
+        override fun truncate(size: Long) = throw UnsupportedOperationException()
+        override fun force(metaData: Boolean) = throw UnsupportedOperationException()
+        override fun transferTo(position: Long, count: Long, target: WritableByteChannel) =
+            throw UnsupportedOperationException()
+        override fun transferFrom(source: ReadableByteChannel, position: Long, count: Long) =
+            throw UnsupportedOperationException()
+        override fun map(mode: MapMode, position: Long, size: Long) = throw UnsupportedOperationException()
+        override fun lock(position: Long, size: Long, shared: Boolean) = throw UnsupportedOperationException()
+        override fun tryLock(position: Long, size: Long, shared: Boolean) = throw UnsupportedOperationException()
+    }
+
+    @Test
+    fun `a part is stored as a whole even if that takes several writes`() = storeTest {
+        put("one two")
+        val real = testFileSystem()
+        val created = mutableListOf<ShortChannel>()
+        var isUploaded = false
+        val fileSystem = object : FileSystem by real {
+            // So little that it has to try with a spare file, which is the only one that is created after this.
+            override fun quota(path: Path): Quota = Quota(available = 1, used = 100).also { isUploaded = true }
+
+            override fun create(path: Path, isPrivate: Boolean): FileChannel {
+                val channel = real.create(path, isPrivate)
+                return if (isUploaded) ShortChannel(channel).also { created += it } else channel
+            }
+
+            override fun openToWrite(path: Path): FileChannel = ShortChannel(real.openToWrite(path))
+        }
+        changedStore(directory, fileSystem).put(file, part("TWO!", Offset.FromStart(4))) {}
+        assertEquals("one TWO!", directory.resolve("a").readText())
+        assertEquals(4L + 2 * 1024 * 1024, created.single().written)
     }
 
     @Test

@@ -25,11 +25,11 @@ internal object ZfsFileContents : FileContents {
         else FileChannel.open(path, CREATE_NEW, WRITE)
 
     /** Uses copy_file_range, which ZFS turns into a block clone. */
-    override fun clone(source: FileChannel, sink: FileChannel): Long {
+    override fun clone(source: FileChannel, sink: FileChannel, start: Long): Long {
         val size = source.size()
         var position = 0L
         while (position < size) {
-            val count = source.transferTo(position, size - position, sink.position(position))
+            val count = source.transferTo(position, size - position, sink.position(start + position))
             if (count == 0L) break // another program has just truncated the source
             position += count
         }

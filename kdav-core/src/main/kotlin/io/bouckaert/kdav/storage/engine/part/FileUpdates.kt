@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.part
 
+import io.bouckaert.kdav.storage.Offset
 import io.bouckaert.kdav.storage.filesystem.Entry
 import java.nio.channels.FileChannel
 import java.nio.file.Path
@@ -12,12 +13,13 @@ internal interface FileUpdates {
     fun update(copy: Entry, existing: Entry)
 
     /**
-     * Fails if there is no room for a copy of [content] beside [target]. Running out while overwriting a file would
-     * destroy the old content without storing the new, so this has to be known first.
+     * Fails if there is no room for a copy of [content] beside [target], or in it at the [offset]. Running out while
+     * overwriting a file would destroy the old content without storing the new, so this has to be known first.
      */
-    fun requireRoom(content: FileChannel, target: Entry)
+    fun requireRoom(content: FileChannel, target: Entry, offset: Offset? = null)
 
-    fun replaceContent(content: FileChannel, target: Entry)
+    /** Makes [content] all that is in [target], or with an [offset] only what is there. */
+    fun replaceContent(content: FileChannel, target: Entry, offset: Offset? = null)
 
     /** Stops the modification time at a URL going backwards, or staying the same, when its content changes. */
     fun ensureNewer(path: Path, replaced: FileTime)

@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.protocol.method.read
 
 import io.bouckaert.kdav.Privilege
+import io.bouckaert.kdav.protocol.content.acceptPatch
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.method.ComplianceClasses
 import io.bouckaert.kdav.protocol.method.DavMethod
@@ -23,7 +24,9 @@ internal object OptionsMethod : DavMethod {
         call.response.header(HttpHeaders.DAV, ComplianceClasses.of(resource))
         if (resource != null) call.response.header("DASL", GRAMMARS)
         call.response.header("MS-Author-Via", "DAV") // tells Microsoft's clients to use WebDAV (MS-WDVSE section 2.2.2)
-        allow(SupportedMethods.of(resource))
+        val methods = SupportedMethods.of(resource)
+        allow(methods)
+        if (HttpMethod.Patch in methods) call.acceptPatch()
         call.respond(HttpStatusCode.OK)
     }
 }

@@ -55,6 +55,7 @@ internal class FileContentStore(
             paths.require(target, isDirectory = false)
             // Checked again when the upload is complete. Checking now saves a pointless upload.
             val existing = fileSystem.entry(target)
+            if (existing == null) requireStart(upload)
             locks.requireToken(existing ?: files.existing(target.parent), lockTokens)
             ordering.requirePlace(target, position, lockTokens)
             target to (existing != null && !fileSystem.permissions.canChange(target.parent))
@@ -125,8 +126,14 @@ internal class FileContentStore(
         }
     }
 
+    /** Fails if the [upload] is for a part of a file that has something before it, because there is no file. */
+    private fun requireStart(upload: Upload) {
+        if (upload.offset != null && upload.offset.of(size = 0) > 0) throw StoreException(Reason.NotFound)
+    }
+
     /** Returns null if something else has just taken the name. */
     private fun create(received: Received, target: Path, check: (parent: Entry) -> Unit): PutResult? {
+        requireStart(received.upload)
         val parent = files.existing(target.parent)
         val file = received.file.path
         coordinator.change(parent) {
@@ -154,7 +161,7 @@ internal class FileContentStore(
     private fun overwrite(received: Received, existing: Entry, check: (Resource?) -> Unit): PutResult? {
         if (existing.isDirectory) throw StoreException(Reason.IsCollection)
         // Before holding up other changes, because it can take a while.
-        received.file.openToRead().use { updates.requireRoom(it, existing) }
+        received.file.openToRead().use { updates.requireRoom(it, existing, received.upload.offset) }
         val parent = if (received.position == null) null else files.existing(existing.path.parent)
         return coordinator.change(listOfNotNull(existing, parent)) {
             val current = fileSystem.entry(existing.path)
@@ -173,7 +180,7 @@ internal class FileContentStore(
     private fun overwrite(received: Received, current: Entry) {
         metadata.write(current.path, Schema.redirect, null)
         record(received, current.path)
-        received.file.openToRead().use { updates.replaceContent(it, current) }
+        received.file.openToRead().use { updates.replaceContent(it, current, received.upload.offset) }
         // The client's time counts, even if it makes the file older.
         received.upload.modified?.let { changeIfOwner { updates.setModified(current.path, it) } }
     }

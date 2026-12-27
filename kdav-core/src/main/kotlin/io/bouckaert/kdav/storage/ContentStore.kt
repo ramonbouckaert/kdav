@@ -6,7 +6,10 @@ package io.bouckaert.kdav.storage
  * See [ResourceStore] for the parameters that functions have in common.
  */
 public interface ContentStore {
-    /** Creates a non-collection with what is in the [upload], or replaces the content of one. */
+    /**
+     * Creates a non-collection with what is in the [upload], or replaces the content of one. An upload with an
+     * [offset][Upload.offset] replaces only a part. It can create something too, but only if nothing comes before it.
+     */
     public suspend fun put(
         path: ResourcePath,
         upload: Upload,

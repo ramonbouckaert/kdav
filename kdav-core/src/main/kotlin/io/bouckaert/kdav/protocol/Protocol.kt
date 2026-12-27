@@ -32,6 +32,7 @@ import io.bouckaert.kdav.protocol.method.read.SearchMethod
 import io.bouckaert.kdav.protocol.method.supportedMethods
 import io.bouckaert.kdav.protocol.method.write.AclMethod
 import io.bouckaert.kdav.protocol.method.write.OrderpatchMethod
+import io.bouckaert.kdav.protocol.method.write.PatchMethod
 import io.bouckaert.kdav.protocol.method.write.PostMethod
 import io.bouckaert.kdav.protocol.method.write.ProppatchMethod
 import io.bouckaert.kdav.protocol.method.write.PutMethod
@@ -96,6 +97,7 @@ internal object Protocol {
             ReportMethod(reports),
             SearchMethod(BasicSearchSchema(propertiesOfResources)),
             PutMethod,
+            PatchMethod,
             PostMethod,
             ProppatchMethod(rules),
             AclMethod,

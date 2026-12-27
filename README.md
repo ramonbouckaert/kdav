@@ -55,6 +55,10 @@ After a change to `index.html`, build and restart kdav. If kdav is not at `http:
 To let people open a folder in their WebDAV client from a web page, link to the folder's URL with
 `?action=davmount` added (RFC 4709). The client has to support that.
 
+Clients can change a part of a file, or add something to it, without sending the rest. They do that with `PATCH`, in the
+[format of SabreDAV](https://sabre.io/dav/http-patch/). [webdavfs](https://github.com/miquels/webdavfs), which mounts a
+server as a file system on Linux, needs it to let programs write.
+
 ## Configuration
 
 `kdav-server` reads the file given as its argument, or `config.json` in the current directory:

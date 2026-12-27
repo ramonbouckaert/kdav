@@ -12,8 +12,8 @@ class OptionsMethodTest {
             "/" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
                 "GET, HEAD, POST, BIND, UNBIND, REBIND, ORDERPATCH",
             "/a" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
-                "GET, HEAD, PUT",
-            "/missing" to "OPTIONS, PUT, MKCOL, LOCK, MKREDIRECTREF",
+                "GET, HEAD, PUT, PATCH",
+            "/missing" to "OPTIONS, PUT, PATCH, MKCOL, LOCK, MKREDIRECTREF",
             "/ref" to "OPTIONS, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK, REPORT, ACL, SEARCH, " +
                 "UPDATEREDIRECTREF",
         )

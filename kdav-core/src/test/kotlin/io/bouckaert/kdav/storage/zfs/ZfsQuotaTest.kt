@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.storage.zfs
 
 import io.bouckaert.kdav.createTestDirectory
+import io.bouckaert.kdav.storage.Offset
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
@@ -49,16 +50,16 @@ class ZfsQuotaTest {
     /** Data that ZFS cannot compress. */
     private fun data(sixteenths: Int, seed: Int) = Random(seed).nextBytes((limit * sixteenths / 16).toInt())
 
-    private suspend fun put(name: String, content: ByteArray) =
-        store.put(ResourcePath(listOf(name)), Upload { sink ->
+    private suspend fun put(name: String, content: ByteArray, offset: Offset? = null) =
+        store.put(ResourcePath(listOf(name)), Upload(offset = offset) { sink ->
             // In small pieces, as they arrive from the network.
             for (start in content.indices step 4096) {
                 sink.write(ByteBuffer.wrap(content, start, minOf(4096, content.size - start)))
             }
         }) {}
 
-    private suspend fun assertExceeded(name: String, content: ByteArray) {
-        val error = assertFailsWith<StoreException> { put(name, content) }
+    private suspend fun assertExceeded(name: String, content: ByteArray, offset: Offset? = null) {
+        val error = assertFailsWith<StoreException> { put(name, content, offset) }
         assertEquals(Reason.QuotaExceeded, error.reason)
     }
 
@@ -87,6 +88,23 @@ class ZfsQuotaTest {
         val new = data(4, seed = 3) // fits, but only after making sure
         put("a", new)
         assertContentEquals(new, directory.resolve("a").readBytes())
+    }
+
+    @Test
+    fun `replacing a part keeps the old content if the new does not fit`() = runBlocking<Unit> {
+        val old = data(6, seed = 1)
+        put("a", old)
+        // Not at the start of a record, so ZFS cannot share the space of the upload.
+        val offset = Offset.FromStart(1000)
+        assertExceeded("a", data(6, seed = 2), offset) // fits as an upload, but not twice
+        assertContentEquals(old, directory.resolve("a").readBytes())
+        assertEquals(listOf("a"), directory.listDirectoryEntries().map { it.name })
+
+        val new = data(4, seed = 3) // fits, but only after making sure
+        put("a", new, offset)
+        new.copyInto(old, 1000)
+        assertContentEquals(old, directory.resolve("a").readBytes())
+        assertEquals(listOf("a"), directory.listDirectoryEntries().map { it.name })
     }
 
     @Test

@@ -2,10 +2,12 @@ package io.bouckaert.kdav.storage.engine.operation
 
 import io.bouckaert.kdav.StoreTestScope
 import io.bouckaert.kdav.User
+import io.bouckaert.kdav.storage.Offset
 import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.storeTest
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.time.Instant
 import kotlin.io.path.appendText
 import kotlin.test.Test
@@ -75,6 +77,23 @@ class OpenFilesTest {
             store.delete(file) {}
             assertRestIsOld(rest)
         }
+    }
+
+    /** Uploads [text] to a part of the file. */
+    private suspend fun StoreTestScope.update(text: String, offset: Offset) =
+        store.put(file, Upload(offset = offset) { it.write(ByteBuffer.wrap(text.toByteArray())) }) {}
+
+    @Test
+    fun `the rest of a file cannot be read if a part of it is overwritten`() = readingTest { rest ->
+        update("D", Offset.FromStart(2))
+        assertFailsWith<IOException> { rest.readBytes() }
+    }
+
+    @Test
+    fun `it can if something is added`() = readingTest { rest ->
+        update("er", Offset.FromEnd(0))
+        update("", Offset.FromStart(0))
+        assertEquals("lder", rest.readBytes().decodeToString()) // a client gets only as much as it was told at first
     }
 
     @Test

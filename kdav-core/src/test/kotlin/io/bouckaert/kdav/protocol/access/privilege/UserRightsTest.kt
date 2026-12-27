@@ -21,6 +21,7 @@ class UserRightsTest {
     fun `a user cannot do what is denied to them`() {
         val setup = mapOf("/a" to "PUT", "/b" to "PUT", "/c" to "MKCOL", "/d" to "MKCOL")
         val toReference = "Apply-To-Redirect-Ref" to "T"
+        val update = arrayOf("Content-Type" to "application/x-sabredav-partialupdate", "X-Update-Range" to "append")
         val patch = "<propertyupdate xmlns='DAV:'><set><prop><x/></prop></set></propertyupdate>"
         val isDenied: Map<String, Pair<Set<Privilege>, suspend WebDavTestScope.() -> Int>> = mapOf(
             "OPTIONS" to (setOf(Read) to { status("OPTIONS", "/a") }),
@@ -29,6 +30,8 @@ class UserRightsTest {
             "PROPFIND" to (setOf(Read) to { status("PROPFIND", "/") }),
             "PUT over a file" to (setOf(WriteContent) to { status("PUT", "/a", body = "new") }),
             "PUT" to (setOf(Bind) to { status("PUT", "/new", body = "new") }),
+            "PATCH" to (setOf(WriteContent) to { status("PATCH", "/a", *update, body = "new") }),
+            "PATCH of nothing" to (setOf(Bind) to { status("PATCH", "/new", *update, body = "new") }),
             "POST" to (setOf(Bind) to { status("POST", "/", body = "new") }),
             "MKCOL" to (setOf(Bind) to { status("MKCOL", "/new") }),
             "DELETE" to (setOf(Unbind) to { status("DELETE", "/a") }),

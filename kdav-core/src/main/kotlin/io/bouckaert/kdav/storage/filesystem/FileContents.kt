@@ -15,8 +15,11 @@ internal interface FileContents {
     /** Creates a file, which must not exist, and opens it to write. If it [isPrivate], nobody else can read it. */
     fun create(path: Path, isPrivate: Boolean = false): FileChannel
 
-    /** Makes [sink] start with everything in [source], and returns the size of that. The two can share their space. */
-    fun clone(source: FileChannel, sink: FileChannel): Long
+    /**
+     * Writes everything in [source] to [sink], from the [start] that is given, and returns how much that was. If [sink]
+     * is shorter than that, there are zeros in between, which take no space. The two can share theirs.
+     */
+    fun clone(source: FileChannel, sink: FileChannel, start: Long = 0): Long
 
     fun setModified(path: Path, time: FileTime)
 

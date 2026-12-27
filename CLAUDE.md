@@ -109,8 +109,9 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
 - Changes go through `coordinator.change(entries) { }`. It holds `changes` for reading and the mutexes, striped by
   inode, of all entries. Take all of them in one call: nesting can deadlock. Changes to WebDAV locks go through
   `changeLocks`, which holds `changes` for writing.
-- Files are overwritten in place, while clients can still be reading them. Do that only with `FileUpdates`, which first
-  tells `OpenFiles`, so that nobody gets the start of one version and the rest of another.
+- Files are overwritten in place, as a whole or only a part (`Upload.offset`), while clients can still be reading them.
+  Do that only with `FileUpdates`, which first tells `OpenFiles`, so that nobody gets the start of one version and the
+  rest of another. It also makes sure that there is room before it changes anything.
 - `User.paths` limits a user to some paths, like file permissions that belong to paths. `AllowedPaths` checks that, and
   everything that reads or changes a file for a user has to ask it, for each member too if it is about a whole
   collection. Without its path, a resource has no `access`. What is added to a collection or removed from it needs only

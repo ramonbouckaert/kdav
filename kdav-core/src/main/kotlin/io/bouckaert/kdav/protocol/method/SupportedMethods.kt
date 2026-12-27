@@ -29,10 +29,11 @@ internal object SupportedMethods {
     private val redirect = common + UPDATEREDIRECTREF
     private val collection =
         common + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Post, BIND, UNBIND, REBIND, ORDERPATCH)
-    private val file = common + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put)
+    private val file = common + listOf(HttpMethod.Get, HttpMethod.Head, HttpMethod.Put, HttpMethod.Patch)
 
     /** For a URL that has nothing. */
-    private val unmapped = listOf(HttpMethod.Options, HttpMethod.Put, MKCOL, LOCK, MKREDIRECTREF)
+    private val unmapped =
+        listOf(HttpMethod.Options, HttpMethod.Put, HttpMethod.Patch, MKCOL, LOCK, MKREDIRECTREF)
     val principal = listOf(HttpMethod.Options, PROPFIND, REPORT)
 
     /** For the files of the page that shows a collection. */

@@ -45,6 +45,12 @@ class AllowedPathsTest {
         for (path in paths) directory.resolve(path).apply { parent.createDirectories() }.writeText(path)
     }
 
+    /** Adds something to the end of a file, or creates it. */
+    private suspend fun WebDavTestScope.update(path: String) = send("PATCH", path, "new".toByteArray()) {
+        headers["Content-Type"] = "application/x-sabredav-partialupdate"
+        headers["X-Update-Range"] = "append"
+    }
+
     private val patch = "<propertyupdate xmlns='DAV:'><set><prop><x/></prop></set></propertyupdate>"
     private val toReference = "Apply-To-Redirect-Ref" to "T"
 
@@ -64,6 +70,8 @@ class AllowedPathsTest {
         "REPORT" to (setOf("/a") to { send("REPORT", "/a", "<expand-property xmlns='DAV:'/>") }),
         "PUT" to (setOf("/new") to { send("PUT", "/new", "new") }),
         "PUT over a file" to (setOf("/a") to { send("PUT", "/a", "new") }),
+        "PATCH" to (setOf("/a") to { update("/a") }),
+        "PATCH of nothing" to (setOf("/new") to { update("/new") }),
         "POST" to (setOf("/new") to { send("POST", "/", "new") { headers["Slug"] = "new" } }),
         "MKCOL" to (setOf("/new/") to { send("MKCOL", "/new") }),
         "MKREDIRECTREF" to (setOf("/new") to { changeRedirect("MKREDIRECTREF", "/new", "/a") }),

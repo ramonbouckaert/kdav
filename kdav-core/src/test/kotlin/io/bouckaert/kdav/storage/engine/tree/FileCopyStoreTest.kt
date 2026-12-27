@@ -162,7 +162,7 @@ class FileCopyStoreTest {
     /** A store where the content of files cannot be copied because of this [failure]. */
     private fun StoreTestScope.storeWith(failure: IOException) = testFileSystem().let { real ->
         changedStore(directory, object : FileSystem by real {
-            override fun clone(source: FileChannel, sink: FileChannel): Long = throw failure
+            override fun clone(source: FileChannel, sink: FileChannel, start: Long): Long = throw failure
         })
     }
 
