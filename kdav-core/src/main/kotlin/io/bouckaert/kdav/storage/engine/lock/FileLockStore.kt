@@ -123,8 +123,20 @@ internal class FileLockStore(
             val lock = files.find(path)?.let { locks.on(it) }.orEmpty().find { it.token == token }
             if (lock != null && lock.creator != user) throw StoreException(Reason.Forbidden)
             val root = lock?.let { files.find(it.root) }
-            root?.let { records.update(it, token, timeout) }
-            root != null
+            if (root == null) return@changeLocks false
+            // Removing a lock is always possible, because it only gives the paths back to others.
+            if (timeout != null) requireAllowed(root, lock)
+            records.update(root, token, timeout)
+            true
         }
+    }
+
+    /**
+     * Fails if the [lock] on [root] covers any path that the user may not use, and so could not lock now. They may have
+     * been able to use it when they took out the lock.
+     */
+    private fun requireAllowed(root: Entry, lock: Lock) {
+        paths.require(root)
+        if (paths.isLimited && lock.isInfinite) files.forEachWithin(root) { paths.require(it) }
     }
 }

@@ -218,6 +218,23 @@ class AllowedPathsTest {
         }
 
     @Test
+    fun `a lock can only be removed once some of what it covers is not allowed`() {
+        for ((lost, locked) in listOf("/a" to "/a", "/c/" to "/c/", "/c/x" to "/c/")) {
+            var user = User("a")
+            webDavTest(user = { user }) {
+                files("a", "c/x")
+                val token = lockToken(locked)
+                suspend fun refresh() = lock(locked, "If" to "(<$token>)", body = null).status.value
+                user = User("a", paths = Regex("(?!/b$).*"))
+                assertEquals(200, refresh(), locked)
+                user = User("a", paths = Regex("(?!${Regex.escape(lost)}$).*"))
+                assertEquals(403, refresh(), "$locked without $lost")
+                assertEquals(204, unlock(locked, token).status.value)
+            }
+        }
+    }
+
+    @Test
     fun `a collection is copied without what cannot be read`() = limitedTest("/new/.*|/c/|.*x") {
         files("c/a", "c/x")
         assertEquals(listOf("/c/a"), multiStatus(transfer("COPY", "/c/", "/new/")).hrefs)
