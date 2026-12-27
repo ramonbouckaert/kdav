@@ -1,5 +1,7 @@
 package io.bouckaert.kdav.authentication
 
+import java.time.Duration
+import java.time.Instant
 import java.time.InstantSource
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -18,13 +20,24 @@ class NoncesTest {
     }
 
     @Test
-    fun `only so many nonces are remembered, so logins cannot fill up the memory`() {
-        val first = nonces.create()
+    fun `only so many nonces are remembered, but none that is forgotten can be used again`() {
+        var now = Instant.parse("2026-01-01T00:00:00Z")
+        val nonces = Nonces({ now }, capacity = 3)
+        fun create() = nonces.create().also { now += Duration.ofMillis(1) }
+        val unused = create()
+        val first = create()
         assertTrue(nonces.use(first, 1))
-        assertFalse(nonces.use(first, 1), "while it is remembered, a repeat is caught")
         // More than the memory holds, each its own nonce, as a flood of logins would send.
-        repeat(3) { assertTrue(nonces.use(nonces.create(), 1)) }
-        // The first is forgotten now, so its count can be used again, as if the nonce were too old.
-        assertTrue(nonces.use(first, 1), "the oldest nonce was forgotten")
+        val others = List(3) { create() }
+        for (nonce in others) assertTrue(nonces.use(nonce, 1))
+        // Somebody may have overheard the request that the first was used for, and be waiting for this.
+        assertFalse(nonces.use(first, 1), "a repeated count")
+        assertFalse(nonces.use(first, 2), "a new count")
+        assertFalse(nonces.use(unused, 1), "older than one that was forgotten")
+        for (nonce in others) {
+            assertFalse(nonces.use(nonce, 1), "still remembered")
+            assertTrue(nonces.use(nonce, 2), "still valid")
+        }
+        assertTrue(nonces.use(create(), 1), "the new one that the client gets")
     }
 }
