@@ -25,7 +25,7 @@ internal class SortOrder(orderBy: Element) {
         val isDescending = it.child(dav("descending")) != null
         if (isDescending && it.child(dav("ascending")) != null) badRequest()
         Criterion(it.property(), isDescending, it.isCaseless)
-    }
+    }.distinctBy { it.property to it.isCaseless } // what is the same by the first is the same by any others
 
     /** What to [compare]. It has null for properties that are not defined. */
     fun keys(resource: Described): List<Scalar?> =

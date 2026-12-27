@@ -23,6 +23,9 @@ private class ConditionParser {
     /** How many more there can be. Each has to be looked at for every resource. */
     private var room = MAX_OPERATORS
 
+    /** How many more characters there can be in patterns. Each can have to be compared with every one of a value. */
+    private var roomInPatterns = MAX_IN_PATTERNS
+
     /** The only condition in [parent]. */
     fun only(parent: Element): Condition = parent.childElements.singleOrNull()?.let { condition(it) } ?: badRequest()
 
@@ -80,7 +83,10 @@ private class ConditionParser {
     /** RFC 5323 section 5.15. */
     private fun like(operator: Element): Condition {
         val name = operator.property()
-        val pattern = Pattern(operator.literal(), operator.isCaseless)
+        val text = operator.literal()
+        roomInPatterns -= text.length
+        if (roomInPatterns < 0) unprocessable()
+        val pattern = Pattern(text, operator.isCaseless)
         return Condition { resource -> resource.value(name)?.text?.let { pattern.matches(it) } }
     }
 
@@ -126,6 +132,9 @@ private class ConditionParser {
 
     private companion object {
         const val MAX_OPERATORS = 1000
+
+        /** Much more than the longest name has. */
+        const val MAX_IN_PATTERNS = 2000
         const val LITERAL = "literal"
         const val TYPED_LITERAL = "typed-literal"
     }

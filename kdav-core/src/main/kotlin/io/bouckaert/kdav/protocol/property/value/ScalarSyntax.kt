@@ -30,15 +30,25 @@ private val integerDatatypes: Map<String, Pair<BigDecimal?, BigDecimal?>> = mapO
 internal val comparableDatatypes: Set<String> =
     textDatatypes + realDatatypes + momentDatatypes + integerDatatypes.keys + setOf("boolean", "decimal")
 
+/**
+ * How long a value can be that is not text. The time that it takes to make sense of a number or a time can grow with the
+ * square of the length, and a search does that for each of its operators and every resource.
+ */
+private const val MAX_LENGTH = 1000
+
 private val integerSyntax = Regex("[+-]?[0-9]++")
 private val decimalSyntax = Regex("[+-]?(?:[0-9]++(?:\\.[0-9]*+)?|\\.[0-9]++)")
 private val realSyntax = Regex("${decimalSyntax.pattern}(?:[eE][+-]?[0-9]++)?")
 private val calendars by lazy { DatatypeFactory.newInstance() }
 
-/** What [text] means as one of the [comparableDatatypes], or null if it is not a value of that [type]. */
+/**
+ * What [text] means as one of the [comparableDatatypes], or null if it is not a value of that [type] or too long to find
+ * out.
+ */
 internal fun scalar(type: String, text: String, isCaseless: Boolean = false): Scalar? {
     if (type in textDatatypes) return Scalar.Text(if (isCaseless) text.foldCase() else text)
     val value = text.trim(' ', '\t', '\r', '\n')
+    if (value.length > MAX_LENGTH) return null
     return when (type) {
         "boolean" -> when (value) {
             "true", "1" -> Scalar.Truth(true)

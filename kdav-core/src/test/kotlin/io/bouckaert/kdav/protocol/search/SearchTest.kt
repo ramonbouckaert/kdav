@@ -35,6 +35,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.measureTime
 
 /** kdav's own choices in searching. RFC conformance is tested in `standards`. */
 class SearchTest {
@@ -134,6 +135,28 @@ class SearchTest {
     }
 
     @Test
+    fun `patterns can have only so many characters together`() = webDavTest {
+        filesWith("/a" to "a".repeat(1000))
+        assertEquals(listOf("/a"), found(compare("like", "a".repeat(1000))))
+        val pattern = compare("like", "%" + "a".repeat(999))
+        assertEquals(listOf("/a"), found("<and>${pattern.repeat(2)}</and>"))
+        assertEquals(422, requestSearch(searchBody("<and>${pattern.repeat(3)}</and>")).status.value)
+    }
+
+    @Test
+    fun `a property that is repeated in the order counts only once`() = webDavTest {
+        filesWith("/a" to "x", "/b" to "X", "/c" to "a")
+        val order = "<order caseless='yes'><prop><x:x/></prop></order>"
+        val opposite = "<order caseless='yes'><prop><x:x/></prop><descending/></order>"
+        val caseful = "<order><prop><x:x/></prop></order>"
+        assertEquals(listOf("/c", "/b", "/a"), sorted(order + opposite.repeat(98) + caseful))
+        // Values that are the same have to be compared to the end, which would take very long to do 100 times.
+        filesWith(*Array(150) { "/$it" to "x".repeat(30_000) })
+        val time = measureTime { assertEquals(153, sorted(order.repeat(100)).size) }
+        assertTrue(time.inWholeSeconds < 10, "took $time")
+    }
+
+    @Test
     fun `a search can have only so many scopes, and looks at each place once`() {
         var listings = 0
         val wrap = { store: ResourceStore ->
@@ -199,6 +222,24 @@ class SearchTest {
             }
             for (value in invalid.split(' ') + "") assertNull(scalar(type, value), "$type $value")
         }
+    }
+
+    /** Making sense of one takes time that grows with the square of its length, for each file and each comparison. */
+    @Test
+    fun `numbers and times that are too long are only text`() = webDavTest {
+        val digits = "7".repeat(900_000)
+        for ((type, start) in listOf("integer" to "", "decimal" to "0.", "double" to "", "time" to "10:00:00.")) {
+            assertNotNull(scalar(type, start + digits.take(900)), type)
+            assertNull(scalar(type, start + digits), type)
+        }
+        send("PUT", "/a", "x".repeat(8))
+        val length = "<getcontentlength/>"
+        val time = measureTime {
+            assertEquals(listOf("/a"), found(compare("gt", digits, property = length))) // 8 comes after 7
+            assertEquals(emptyList(), found(compare("lt", digits, property = length)))
+        }
+        assertTrue(time.inWholeSeconds < 10, "took $time")
+        assertEquals(422, requestSearch(searchBody(compareTyped("gt", "xs:integer", digits.take(2000), length))).status.value)
     }
 
     @Test
