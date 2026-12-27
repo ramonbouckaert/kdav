@@ -2,7 +2,7 @@
 
 import { refreshAfterChange } from './list';
 import { isInProgress } from './status';
-import { hasStatus, pathOf, send, urlOf } from './webdav';
+import { type Failure, pathOf, send, urlOf } from './webdav';
 
 const PATH = `${pathOf([])}?action=watch`;
 
@@ -12,6 +12,8 @@ const PAUSE = 3000;
 let changes: EventSource | null = null;
 /** What connects again after the pause. */
 let timer: number | undefined;
+/** The status of the last refusal since there was a connection. */
+let refusal: number | null = null;
 
 const isVisible = () => document.visibilityState === 'visible';
 
@@ -22,7 +24,10 @@ function update() {
 function connect() {
     if (changes !== null && changes.readyState !== EventSource.CLOSED) return;
     const source = new EventSource(urlOf(PATH));
-    source.onopen = update; // for what has changed while there was no connection
+    source.onopen = () => {
+        refusal = null;
+        update(); // for what has changed while there was no connection
+    };
     source.onmessage = update;
     source.onerror = () => {
         // If the connection was lost, the browser makes a new one. If the server has refused, this shows why.
@@ -34,14 +39,19 @@ function connect() {
 }
 
 /**
- * Connects when there is an answer again. While kdav starts again, a proxy in front of it refuses everything, and the
- * browser takes that for the last word. If kdav itself refuses, it would only do so again.
+ * Connects when nothing refuses that any more, which browsers do not try. A proxy refuses everything while kdav starts
+ * again, and kdav if the folder is gone, which can come back.
  */
 async function connectAgain() {
     try {
         await send('HEAD', PATH);
     } catch (failure) {
-        if (isVisible() && hasStatus(failure, 0, 502, 503, 504)) timer = window.setTimeout(connectAgain, PAUSE);
+        if (!isVisible()) return;
+        const { status } = failure as Failure;
+        if (status !== refusal) update(); // so that the page says this reason, and not the one before
+        refusal = status;
+        // The browser can ask for a password each time, which nobody wants to see again and again.
+        if (status !== 401) timer = window.setTimeout(connectAgain, PAUSE);
         return;
     }
     if (isVisible()) connect();

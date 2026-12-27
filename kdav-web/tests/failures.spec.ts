@@ -106,6 +106,12 @@ test('the folder itself can be gone', async ({ view, folder }) => {
         'This folder It is not there any more.',
     ]);
     await expect(view.names()).toHaveText(['a']); // which is the last that anybody knows
+
+    await folder.write('b');
+    await view.setVisible(true);
+    await expect(view.names()).toHaveText(['b']);
+    // The other one is true again, but the new folder is still missing.
+    await expect(view.failures).toHaveText(['new The folder that it belongs in is not there any more.']);
 });
 
 /** What an administrator, a proxy or a full disk can cause. */

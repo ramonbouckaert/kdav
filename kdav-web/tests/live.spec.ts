@@ -73,20 +73,55 @@ test('the list is live again after a proxy could not reach the server', async ({
     slowServer.isUnavailable = true; // as while kdav starts again
     slowServer.disconnect();
     await first; // after which the browser does not try again
+    await expect(slowView.failures).toHaveText(['This folder The server answered with the status 502.']);
     await refusal();
     slowServer.isUnavailable = false;
     await folder.write('a');
     await expect(slowView.names()).toHaveText(['a'], { timeout: 10_000 });
+    await expect(slowView.status).toBeHidden(); // it is not true any more
     await folder.write('b');
     await expect(slowView.names()).toHaveCount(2);
 });
 
-test('the page says so if the folder is gone, and does not keep asking', async ({ view, folder, page }) => {
+test('the page says why the list is not current, for as long as that is true', async ({
+    slowView, slowServer, folder,
+}) => {
+    test.slow(); // it takes some seconds until the page asks again
+    await folder.write('a');
+    await slowView.open();
+    await folder.delete();
+    const gone = ['This folder It is not there any more.'];
+    await expect(slowView.failures).toHaveText(gone, { timeout: 15_000 });
+    slowServer.isUnavailable = true;
+    const unavailable = ['This folder The server answered with the status 502.'];
+    await expect(slowView.failures).toHaveText(unavailable, { timeout: 10_000 });
+    slowServer.isUnavailable = false;
+    await expect(slowView.failures).toHaveText(gone, { timeout: 10_000 });
+    await slowView.button('Close').click();
+    await folder.write('b');
+    await expect(slowView.names()).toHaveText(['b'], { timeout: 10_000 });
+    await expect(slowView.status).toBeHidden();
+});
+
+test('a reason that somebody has closed does not come back', async ({ view, folder, page }) => {
     await folder.write('a');
     await view.open();
     const questions = view.requests('HEAD');
     await folder.delete();
-    await expect(view.failures.last()).toHaveText('This folder It is not there any more.', { timeout: 15_000 });
+    await expect(view.failures).toHaveCount(1, { timeout: 15_000 });
+    await expect.poll(() => questions.length).toBe(1);
+    await page.waitForTimeout(500); // until it has the answer
+    await view.button('Close').click();
+    await expect.poll(() => questions.length, { timeout: 10_000 }).toBe(2);
+    await page.waitForTimeout(500);
+    await expect(view.status).toBeHidden();
+});
+
+test('the page does not keep asking if somebody has to log in', async ({ view, page }) => {
+    // The browser would ask for a password every time.
+    await page.route(({ search }) => search === '?action=watch', (route) => route.fulfill({ status: 401 }));
+    const questions = view.requests('HEAD');
+    await view.open();
     await expect.poll(() => questions.length).toBe(1);
     await page.waitForTimeout(3500); // it would have asked again
     expect(questions).toHaveLength(1);

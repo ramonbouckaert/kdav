@@ -137,10 +137,14 @@ function narrowed(words: string[]): HTMLTableRowElement[] | null {
     return rows.length <= FEW ? rows : null; // the last ones can be more
 }
 
+/** What the note says about the results for [text] that the list has, if it has any. */
+let summary: [message: string, ...others: Node[]] = [''];
+
 function sayCount(count: number) {
-    if (count === 0) say(`Nothing here has “${text}” in its name.`);
-    else if (count <= limit) say('');
-    else say(`There are more than these ${limit}. `, ...limit < MANY ? [more] : []);
+    if (count === 0) summary = [`Nothing here has “${text}” in its name.`];
+    else if (count <= limit) summary = [''];
+    else summary = [`There are more than these ${limit}. `, ...limit < MANY ? [more] : []];
+    say(...summary);
 }
 
 /** Has the server find everything whose name has all of the words in [text]. Folders come first, as always. */
@@ -164,6 +168,9 @@ const results: Rows = async (signal) => {
             return [html, known.get(html) ?? row];
         }));
         return [...known.values()];
+    } catch (failure) {
+        if (!signal.aborted) say(...summary); // instead of that it is searching
+        throw failure;
     } finally {
         clearTimeout(isSlow);
     }
@@ -178,6 +185,7 @@ function update() {
     // So that it is still there after opening one of the results and coming back.
     history.replaceState({ search: text }, '');
     limit = FEW;
+    summary = [''];
     if (!isSearching()) {
         say('');
         return void showFolder();

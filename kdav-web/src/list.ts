@@ -3,7 +3,7 @@
 import { arrivals, list, table } from './page';
 import { inOrder, linkOf, prepare, type Row, updateLinks } from './rows';
 import { restoreSelection } from './selection';
-import { report } from './status';
+import { listIsCurrent, reportList } from './status';
 import { Failure, send } from './webdav';
 
 const allowed = table.dataset.can!.split(' ');
@@ -105,9 +105,11 @@ async function loadUntilCurrent() {
         const { signal } = loading;
         try {
             const rows = await source(signal);
-            if (!signal.aborted) show(rows);
+            if (signal.aborted) continue;
+            show(rows);
+            listIsCurrent();
         } catch (failure) {
-            if (!signal.aborted) report(source === members ? 'This folder' : 'The search', failure);
+            if (!signal.aborted) reportList(source === members ? 'This folder' : 'The search', failure);
         }
     }
     refreshing = null;

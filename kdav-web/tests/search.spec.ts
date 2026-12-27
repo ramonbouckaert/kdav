@@ -189,6 +189,45 @@ test.describe('searching', () => {
         await expect(view.note).toBeHidden();
     });
 
+    test('does not say that it goes on after it has failed', async ({ view, folder }) => {
+        for (let it = 0; it < 201; it++) await folder.write(`x${it}`);
+        await view.open();
+        let isBroken = false;
+        await view.intercept('SEARCH', async (route) => {
+            if (!isBroken) return route.fallback();
+            await expect(view.note).toHaveText('Searching…');
+            await route.abort();
+        });
+        const isMore = 'There are more than these 200. Show more';
+        await view.search.fill('x');
+        await expect(view.note).toHaveText(isMore);
+        isBroken = true;
+        await view.button('Show more').click();
+        await expect(view.failures).toHaveText(['The search The connection to the server was lost.']);
+        await expect(view.note).toHaveText(isMore); // which is still true
+        await view.button('Close').click();
+        await view.search.fill('a');
+        await expect(view.failures).toHaveCount(1);
+        await expect(view.note).toBeHidden();
+    });
+
+    test('says why it has failed until it works, or until nobody searches', async ({ view, folder }) => {
+        await folder.write('a');
+        await view.open();
+        let isBroken = true;
+        await view.intercept('SEARCH', (route) => isBroken ? route.abort() : route.fallback());
+        await view.search.fill('a');
+        await expect(view.failures).toHaveCount(1);
+        await view.search.fill('');
+        await expect(view.status).toBeHidden();
+        await view.search.fill('b');
+        await expect(view.failures).toHaveCount(1);
+        isBroken = false;
+        await view.search.fill('a');
+        await expect(view.names()).toHaveText(['a']);
+        await expect(view.status).toBeHidden();
+    });
+
     test('says once why it fails', async ({ view, folder }) => {
         await folder.write('a');
         await view.open();

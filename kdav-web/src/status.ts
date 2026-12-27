@@ -50,10 +50,34 @@ export function endProgress() {
     update();
 }
 
-export function report(name: string, failure: unknown) {
+function itemFor(name: string, failure: unknown): HTMLElement {
     if (!(failure instanceof Failure)) console.error(failure);
     const reason = failure instanceof Failure ? failure.message : 'It cannot be read.';
-    const item = element('li', {}, element('b', { textContent: name }), ` ${reason}`);
+    return element('li', {}, element('b', { textContent: name }), ` ${reason}`);
+}
+
+/** Says why something that somebody wanted has not happened. That stays until they close it or change something else. */
+export function report(name: string, failure: unknown) {
+    const item = itemFor(name, failure);
     if (failures.lastElementChild?.textContent !== item.textContent) failures.append(item); // or it would say it twice
+    update();
+}
+
+/** Why the list is not current. */
+let listFailure: HTMLElement | null = null;
+
+/** Says why the list could not be loaded, until [listIsCurrent] or until there is another reason. */
+export function reportList(name: string, failure: unknown) {
+    const item = itemFor(name, failure);
+    if (listFailure?.isConnected && listFailure.textContent === item.textContent) return;
+    listFailure?.remove();
+    listFailure = item;
+    failures.append(item);
+    update();
+}
+
+export function listIsCurrent() {
+    listFailure?.remove();
+    listFailure = null;
     update();
 }
