@@ -28,7 +28,7 @@ internal class Removal(
      * on: a mount point cannot be removed.
      */
     fun findObstacles(path: Path, device: Long, lockTokens: Set<String>, failures: Failures) {
-        val entry = fileSystem.entry(path) ?: return // a symlink or special file
+        val entry = fileSystem.entry(path) ?: return failures.collectOther(path) { requireOther(path, path) }
         failures.collect(entry) {
             paths.require(entry)
             if (entry.device != device) throw StoreException(Reason.Forbidden)
@@ -39,6 +39,11 @@ internal class Removal(
             locks.requirePathToken(entry, files.pathOf(entry), lockTokens)
             if (entry.isDirectory) for (child in childrenOf(path)) findObstacles(child, device, lockTokens, failures)
         }
+    }
+
+    /** Fails if there is a symlink or special file at [path] that the user may not delete from its [place]. */
+    private fun requireOther(path: Path, place: Path) {
+        if (paths.isLimited && fileSystem.exists(path)) paths.require(place, isDirectory = false)
     }
 
     /** Everything but `.zfs`: removing entries in there would destroy snapshots. */
@@ -52,22 +57,37 @@ internal class Removal(
         obstacles.requireNone()
     }
 
-    /** Returns whether [path] is gone. A directory is kept if anything in it could not be deleted. */
-    fun delete(path: Path, device: Long, lockTokens: Set<String>, failures: Failures): Boolean {
+    /**
+     * Returns whether [path] is gone. A directory is kept if anything in it could not be deleted. If it has been hidden,
+     * [place] is where it was before, because that decides whether the user may delete it.
+     */
+    fun delete(
+        path: Path,
+        device: Long,
+        lockTokens: Set<String>,
+        failures: Failures,
+        place: Path = path,
+    ): Boolean {
+        var isGone = false
         val entry = fileSystem.entry(path)
         if (entry == null) {
-            fileSystem.deleteIfExists(path) // a symlink or special file
-            return true
+            failures.collectOther(path) {
+                requireOther(path, place)
+                fileSystem.deleteIfExists(path)
+                isGone = true
+            }
+            return isGone
         }
-        var isGone = false
         failures.collect(entry) {
-            paths.require(entry)
+            paths.require(place, entry.isDirectory)
             // Never empty a dataset that is mounted inside this one: its mount point cannot be removed.
             if (entry.device != device) throw StoreException(Reason.Forbidden)
             locks.requirePathToken(entry, files.pathOf(entry), lockTokens)
             // A failure does not stop the rest being deleted.
             val isEmpty = !entry.isDirectory ||
-                childrenOf(path).map { delete(it, device, lockTokens, failures) }.all { it }
+                childrenOf(path)
+                    .map { delete(it, device, lockTokens, failures, place.resolve(it.fileName)) }
+                    .all { it }
             if (isEmpty) {
                 transfer.unlinking(entry) { fileSystem.deleteIfExists(path) }
                 isGone = true
@@ -76,9 +96,13 @@ internal class Removal(
         return isGone
     }
 
-    /** Deletes something that is hidden, as far as possible. */
-    fun discard(temporary: Path) {
-        fileSystem.entry(temporary)?.let { delete(temporary, it.device, emptySet(), Failures(files, fileSystem)) }
+    /**
+     * Deletes something that is hidden, as far as possible, and returns whether it was there and is gone. If it was
+     * not always hidden, [place] is where it was before.
+     */
+    fun discard(hidden: Path, place: Path = hidden): Boolean {
+        val entry = fileSystem.entry(hidden) ?: return false
+        return delete(hidden, entry.device, emptySet(), Failures(files, fileSystem), place)
     }
 
     /**
@@ -98,9 +122,12 @@ internal class Removal(
                 parent.rename(aside.fileName, path.fileName)
                 throw e
             }
-            discard(aside)
-            // This is for the rest if the parent has been moved.
-            if (!parent.delete(aside.fileName)) logger.warn("Could not delete all of {}. The rest is {}", path, aside)
+            if (discard(aside, path)) return
+            // This is for the rest if the parent has been moved. It would also delete what is at paths that the user may
+            // not use.
+            if (paths.isLimited || !parent.delete(aside.fileName)) {
+                logger.warn("Could not delete all of {}. The rest is {}", path, aside)
+            }
         }
     }
 

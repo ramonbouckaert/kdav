@@ -19,6 +19,7 @@ import io.ktor.http.HttpStatusCode
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
+import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
@@ -193,6 +194,28 @@ class AllowedPathsTest {
         val left = directory.resolve("c").toFile().walk().filter { it.isFile }.map { it.name to it.parentFile.name }
         assertEquals(setOf("a" to "c", "x" to "e"), left.toSet())
     }
+
+    @Test
+    fun `symlinks stay where that is not allowed, which is a failure of their collection`() =
+        limitedTest("/(.*/)?|/new|.*x") {
+            files("new", "c/x", "d/x")
+            val links = listOf("c/link1", "c/link2", "c/linkx").map { directory.resolve(it) }
+            for (link in links) link.createSymbolicLinkPointingTo(Path.of("/nowhere"))
+            for (request in listOf<suspend () -> HttpResponse>(
+                { changeBinding("UNBIND", "/", "c") },
+                { transfer("MOVE", "/new", "/c") },
+                { transfer("COPY", "/new", "/c") },
+                { transfer("COPY", "/d/", "/c/") },
+            )) {
+                val response = request()
+                assertTrue(response.status.value in listOf(403, 207), "${response.status}")
+                assertEquals(4, directory.resolve("c").listDirectoryEntries().size)
+            }
+            val result = send("DELETE", "/c/")
+            assertTrue(result.status.value in listOf(403, 207), "${result.status}")
+            val left = directory.resolve("c").listDirectoryEntries().map { it.name }
+            assertEquals(listOf("link1", "link2"), left.sorted())
+        }
 
     @Test
     fun `a collection is copied without what cannot be read`() = limitedTest("/new/.*|/c/|.*x") {

@@ -1,22 +1,28 @@
 package io.bouckaert.kdav.storage.engine.tree
 
+import io.bouckaert.kdav.User
 import io.bouckaert.kdav.changedStore
 import io.bouckaert.kdav.storage.MemberException
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.SystemUser
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.filesystem.OpenDirectory
 import io.bouckaert.kdav.storeTest
 import io.bouckaert.kdav.testFileSystem
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class RemovalTest {
@@ -51,5 +57,35 @@ class RemovalTest {
             assertEquals(path("c/mount") to Reason.Forbidden, failure.path to failure.cause.reason)
         }
         assertTrue(mount.resolve("a").exists())
+    }
+
+    @Test
+    fun `what is added to a collection at the last moment stays if the user may not use its path`() = storeTest {
+        val collection = directory.toRealPath().resolve("c")
+        val real = testFileSystem()
+        var isAdded = false
+        val changed = changedStore(directory, object : FileSystem by real {
+            override fun actingAs(user: SystemUser?): FileSystem = this
+
+            // This is the first thing that is done after checking what is in the collection.
+            override fun open(directory: Path): OpenDirectory {
+                if (!isAdded && directory == collection.parent) {
+                    isAdded = true
+                    collection.resolve("d/secret").writeText("secret")
+                    collection.resolve("d/x").writeText("x")
+                }
+                return real.open(directory)
+            }
+        })
+        for ((paths, left) in mapOf("/|/c/(.*/)?|/c/.*x" to listOf("secret"), ".*" to emptyList(), null to emptyList())) {
+            collection.resolve("d").createDirectories()
+            isAdded = false
+            changed.actingAs(User("a", paths = paths?.let { Regex(it) })).unbind(path("c"))
+            assertTrue(isAdded)
+            assertFalse(collection.exists())
+            val files = directory.toFile().walk().filter { it.isFile }.toList()
+            assertEquals(left, files.map { it.name }, "$paths")
+            directory.listDirectoryEntries().forEach { it.toFile().deleteRecursively() }
+        }
     }
 }
