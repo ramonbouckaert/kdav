@@ -1,10 +1,15 @@
 package io.bouckaert.kdav.storage.engine.resource
 
+import io.bouckaert.kdav.changedStore
 import io.bouckaert.kdav.dav
 import io.bouckaert.kdav.protocol.resource.contentLanguage
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.filesystem.Entry
+import io.bouckaert.kdav.storage.filesystem.FilePermissions
+import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storeTest
+import io.bouckaert.kdav.testFileSystem
 import io.bouckaert.kdav.textProperty
 import io.bouckaert.kdav.xml.CONTENT_LANGUAGE
 import io.bouckaert.kdav.xml.davElement
@@ -15,7 +20,9 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -62,6 +69,26 @@ class FilePropertyStoreTest {
         }
         assertEquals(StoreException.Reason.InsufficientStorage, error.reason)
         assertEquals("x".repeat(room), store.find(file)!!.properties.values.single().textContent)
+    }
+
+    @Test
+    fun `nothing changes if the permission to execute cannot`() = storeTest {
+        put("x")
+        store.updateProperties(file) { textProperty("p", "1") }
+        val real = testFileSystem()
+        val changed = changedStore(directory, object : FileSystem by real {
+            override val permissions = object : FilePermissions by real.permissions {
+                override fun setExecutable(file: Entry, isExecutable: Boolean) = throw AccessDeniedException("a")
+            }
+        })
+        val before = store.find(file)!!
+        val error = assertFailsWith<StoreException> {
+            changed.updateProperties(file, modified = Instant.EPOCH, isExecutable = true) { textProperty("p", "2") }
+        }
+        assertEquals(StoreException.Reason.NotPermitted, error.reason)
+        val after = store.find(file)!!
+        assertEquals(before.modified to before.etag, after.modified to after.etag)
+        assertEquals("1", after.properties.values.single().textContent)
     }
 
     private fun language(value: String) = mapOf(CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, value))

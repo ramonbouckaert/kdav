@@ -42,8 +42,8 @@ internal class FilePropertyStore(
             // The content stays the same, and so does the entity tag if this is the time that the file has already.
             val time = modified?.takeIf { it.epochSecond != current.modified.to(TimeUnit.SECONDS) }
             time?.let { updates.setModified(current.path, it) }
-            isExecutable?.let { fileSystem.permissions.setExecutable(current, it) }
             try {
+                isExecutable?.let { fileSystem.permissions.setExecutable(current, it) }
                 metadata.writeProperties(current.path, updated)
             } catch (e: Exception) {
                 if (time != null) fileSystem.setModified(current.path, current.modified)
