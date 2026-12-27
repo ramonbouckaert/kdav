@@ -3,6 +3,7 @@ package io.bouckaert.kdav.protocol.method.lock
 import io.bouckaert.kdav.protocol.access.privilege.MissingPrivilege
 import io.bouckaert.kdav.protocol.access.privilege.MissingPrivilegesException
 import io.bouckaert.kdav.protocol.access.privilege.find
+import io.bouckaert.kdav.protocol.condition.IfHeader
 import io.bouckaert.kdav.protocol.condition.NOT_IN_SCOPE
 import io.bouckaert.kdav.protocol.condition.checkPreconditions
 import io.bouckaert.kdav.protocol.exchange.Exchange
@@ -20,11 +21,11 @@ import io.ktor.server.response.respond
 internal object UnlockMethod : DavMethod {
     override val name = UNLOCK
 
-    private val codedUrl = Regex("<([^<>\\s]+)>")
+    private val codedUrl = Regex(IfHeader.CODED_URL)
 
     override suspend fun Exchange.answer() {
         val header = call.request.headers[HttpHeaders.LockToken].orEmpty().trim()
-        val token = codedUrl.matchEntire(header)?.groupValues?.get(1) ?: badRequest()
+        val token = if (codedUrl.matches(header)) header.trim('<', '>') else badRequest()
         call.checkPreconditions(store.find(target.path, urls))
         val isDone = try {
             store.unlock(target.path, token)

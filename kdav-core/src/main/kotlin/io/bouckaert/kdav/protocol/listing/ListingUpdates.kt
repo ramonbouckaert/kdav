@@ -1,13 +1,8 @@
 package io.bouckaert.kdav.protocol.listing
 
 import io.bouckaert.kdav.protocol.exchange.Exchange
-import io.bouckaert.kdav.protocol.http.respondHead
+import io.bouckaert.kdav.protocol.http.respondInParts
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
-import io.ktor.server.request.httpMethod
-import io.ktor.server.response.header
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.delay
@@ -30,27 +25,26 @@ private val SILENCE = 25.seconds
  * what the user may see then.
  */
 internal suspend fun Exchange.sendUpdates() {
-    call.response.header(HttpHeaders.CacheControl, "no-store")
-    call.response.header("X-Accel-Buffering", "no") // or nginx would keep the events until there are enough
     val type = ContentType.Text.EventStream
-    if (call.request.httpMethod == HttpMethod.Head) return call.respondHead(HttpStatusCode.OK, type, length = null)
-    // The response starts when nothing can be missed any more, so the page only has to load the list after that.
-    store.watch(target.path) { changes ->
-        val messages = channelFlow {
-            send(NOTHING)
-            val reminder = launch {
-                while (true) {
-                    delay(SILENCE)
-                    send(NOTHING)
+    call.respondInParts(type, caching = "no-store") {
+        // The response starts when nothing can be missed any more, so the page only has to load the list after that.
+        store.watch(target.path) { changes ->
+            val messages = channelFlow {
+                send(NOTHING)
+                val reminder = launch {
+                    while (true) {
+                        delay(SILENCE)
+                        send(NOTHING)
+                    }
                 }
+                changes.collect { send(CHANGED) }
+                reminder.cancel()
             }
-            changes.collect { send(CHANGED) }
-            reminder.cancel()
-        }
-        call.respondBytesWriter(type) {
-            messages.collect {
-                writeStringUtf8(it)
-                flush()
+            call.respondBytesWriter(type) {
+                messages.collect {
+                    writeStringUtf8(it)
+                    flush()
+                }
             }
         }
     }

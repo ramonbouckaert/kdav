@@ -53,9 +53,11 @@ internal class IfHeader private constructor(private val lists: List<StateList>) 
     }
 
     companion object {
+        /** What RFC 4918 section 10.1 calls a Coded-URL, such as a lock token in a header. */
+        const val CODED_URL = """<[^<>\s]+>"""
+
         // The grammar in RFC 4918 section 10.4.2. Possessive, because Java would otherwise need a deep stack for a long
         // header.
-        private const val CODED_URL = """<[^<>\s]+>"""
         private const val CONDITION = """((?i:Not)\s*)?(?:($CODED_URL)|\[(?:W/)?("[^"]*")])"""
         private const val LIST = """\(\s*(?:$CONDITION\s*)++\)"""
         private val condition = Regex(CONDITION)

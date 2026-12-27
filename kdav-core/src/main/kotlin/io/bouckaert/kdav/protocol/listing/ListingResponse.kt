@@ -2,14 +2,10 @@ package io.bouckaert.kdav.protocol.listing
 
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.exchange.contentLocation
-import io.bouckaert.kdav.protocol.http.respondHead
+import io.bouckaert.kdav.protocol.http.respondInParts
 import io.bouckaert.kdav.protocol.resource.pageContentType
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.Resource
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
-import io.ktor.server.request.httpMethod
 import io.ktor.server.response.header
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.utils.io.ByteWriteChannel
@@ -28,8 +24,8 @@ private val versions = ListingVersions()
 internal suspend fun Exchange.sendListing(collection: Resource) {
     contentLocation(isCollection = true)
     val listing = listing(collection)
-    respondInParts(caching = "private, no-cache") { // it is for this user, and soon outdated
-        if (listing.isSorted) return@respondInParts sendSorted(listing)
+    respondPage(caching = "private, no-cache") { // it is for this user, and soon outdated
+        if (listing.isSorted) return@respondPage sendSorted(listing)
         // If the collection cannot be read, this fails before the response starts, so that it can still set the status.
         store.membersInParts(target.path) { parts ->
             call.respondBytesWriter(pageContentType) {
@@ -60,7 +56,7 @@ private suspend fun Exchange.sendSorted(listing: Listing) {
 internal suspend fun Exchange.sendRows(collection: Resource) {
     val listing = listing(collection)
     val known = call.request.queryParameters["since"]?.let { versions.find(it) }
-    respondInParts(caching = "no-store") { // the script itself keeps them
+    respondPage(caching = "no-store") { // the script itself keeps them
         store.membersInParts(target.path) { parts ->
             call.respondBytesWriter(pageContentType) { writeRows(listing, parts, known) }
         }
@@ -68,13 +64,10 @@ internal suspend fun Exchange.sendRows(collection: Resource) {
 }
 
 /** Runs [answer], which sends a page, unless the client only wants to know the headers. */
-private suspend fun Exchange.respondInParts(caching: String, answer: suspend () -> Unit) {
-    call.response.header(HttpHeaders.CacheControl, caching)
-    call.response.header("X-Accel-Buffering", "no") // or nginx would keep the start until there is more
+private suspend fun Exchange.respondPage(caching: String, answer: suspend () -> Unit) {
     // Another site could show the page as its own, and trick people into clicking on something here.
     call.response.header("Content-Security-Policy", "frame-ancestors 'self'")
-    if (call.request.httpMethod != HttpMethod.Head) return answer()
-    call.respondHead(HttpStatusCode.OK, pageContentType, length = null)
+    call.respondInParts(pageContentType, caching, answer)
 }
 
 private fun Exchange.listing(collection: Resource) =
