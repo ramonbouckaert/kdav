@@ -22,7 +22,13 @@ import java.io.IOException
 
 internal const val MAX_XML_BODY = 1024 * 1024L
 
-private val externalEntity = Regex("""<!(DOCTYPE|ENTITY)\s[^>\[]*\s(SYSTEM|PUBLIC)\s""")
+/**
+ * A `DOCTYPE` or `ENTITY` declaration with an external identifier. This runs only after the parser has already
+ * rejected the body, to tell that case apart. The gap between the keyword and `SYSTEM`/`PUBLIC` is bounded, because
+ * an external identifier always follows within a few characters, and an unbounded `[^>\[]*` before a part that is
+ * not there makes matching take time that grows with the square of the length of a crafted body.
+ */
+private val externalEntity = Regex("""<!(DOCTYPE|ENTITY)\s[^>\[]{0,256}?\s(SYSTEM|PUBLIC)\s""")
 
 /** Whether the body is declared to be XML. One that is not declared to be anything gets the benefit of the doubt. */
 internal val ApplicationCall.hasXmlBody: Boolean
