@@ -68,7 +68,8 @@ function say(message: string, ...others: Node[]) {
 }
 
 /** Without the characters that XML cannot have, which no key types but which can be pasted. */
-const wordsIn = (some: string) => some.replace(/[\u0000-\u001f\ufffe\uffff]/g, '').split(/\s+/);
+const wordsIn = (some: string) =>
+    some.split(/\s+/).map((it) => it.replace(/[\u0000-\u001f\ufffe\uffff]/g, ''));
 
 const escape = (some: string) => some.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
 

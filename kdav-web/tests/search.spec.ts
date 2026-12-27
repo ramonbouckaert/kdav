@@ -63,8 +63,12 @@ test.describe('searching', () => {
     test('finds names that have all of the words', async ({ view, folder }) => {
         for (const name of ['Holiday Photos 2026', 'photos', '2026']) await folder.create(name);
         await view.open();
-        await view.search.fill('  2026  photo ');
-        await expect(view.names()).toHaveText(['Holiday Photos 2026/']);
+        for (const words of ['  2026  photo ', '2026\tphoto']) { // a tab can be pasted
+            await view.search.fill(words);
+            await expect(view.names()).toHaveText(['Holiday Photos 2026/']);
+            await view.search.fill('');
+            await expect(view.names()).toHaveCount(3);
+        }
     });
 
     test('takes every character as it is', async ({ view, folder }) => {
