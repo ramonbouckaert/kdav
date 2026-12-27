@@ -16,16 +16,16 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.header
 
 /**
- * Does what COPY and MOVE have in common. [transfer] makes the change, and calls `check` right before it with what is
- * at the target and at the destination.
+ * Does what COPY and MOVE have in common, for the [resource] at the target. [transfer] makes the change, and calls
+ * `check` right before it with what is at the target and at the destination by then.
  */
 internal suspend fun Exchange.transfer(
+    resource: Resource,
     transfer: suspend (destination: Target, check: (Resource, Resource?) -> Unit) -> TransferResult,
 ) {
     val overwrite = call.overwrite
     val reference = call.request.headers[HttpHeaders.Destination] ?: badRequest()
     val destination = urls.resolve(reference) ?: throw DavException(HttpStatusCode.BadGateway)
-    val isCollection = find().isCollection
     val result = transfer(destination) { source, replaced ->
         call.checkPreconditions(source)
         if (replaced != null && !overwrite) throw DavException(HttpStatusCode.PreconditionFailed)
@@ -33,6 +33,6 @@ internal suspend fun Exchange.transfer(
         if (destination.hasTrailingSlash && !source.isCollection && replaced?.isCollection != true) conflict()
     }
     if (result.failures.isNotEmpty()) return respondFailures(destination, result.failures)
-    if (result.created) call.response.header(HttpHeaders.Location, urls.href(destination.path, isCollection))
+    if (result.created) call.response.header(HttpHeaders.Location, urls.href(destination.path, resource.isCollection))
     respondStored(destination, result.resource, result.created)
 }

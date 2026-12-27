@@ -14,9 +14,9 @@ internal object CopyMethod : DavMethod {
     override val name = COPY
 
     override suspend fun Exchange.answer() {
-        rights.require(target, Privilege.Read)
-        val recurse = call.isInfinite ?: if (find().isCollection) badRequest() else true
-        transfer { destination, check ->
+        val resource = find(Privilege.Read)
+        val recurse = call.isInfinite ?: if (resource.isCollection) badRequest() else true
+        transfer(resource) { destination, check ->
             val parent = store.find(destination.path.parent, urls)
             val position = position(destination.parent)
             store.copy(target.path, destination.path, recurse, call.lockTokens, position) { source, replaced ->

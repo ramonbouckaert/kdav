@@ -35,9 +35,8 @@ internal class ProppatchMethod(private val rules: PropertyRules) : DavMethod {
     override val name = PROPPATCH
 
     override suspend fun Exchange.answer() {
-        rights.require(target, Privilege.WriteProperties)
+        val resource = find(Privilege.WriteProperties)
         val changes = parseProppatch(call.receiveXml())
-        val resource = find()
         call.checkPreconditions(resource)
         val refusals = rules.refusals(changes, resource)
             .ifEmpty { make(changes, changes.fileTime.takeIf { resource.canChangeFile }) }

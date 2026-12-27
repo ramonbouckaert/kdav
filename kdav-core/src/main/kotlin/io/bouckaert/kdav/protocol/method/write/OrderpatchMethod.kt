@@ -19,10 +19,9 @@ internal object OrderpatchMethod : DavMethod {
     override val name = ORDERPATCH
 
     override suspend fun Exchange.answer() {
-        rights.require(target, Privilege.WriteProperties)
-        val request = OrderRequest(call.receiveXml())
-        val collection = find()
+        val collection = find(Privilege.WriteProperties)
         requireSupported(collection)
+        val request = OrderRequest(call.receiveXml())
         call.checkPreconditions(collection)
         val failures = store.reorder(target.path, request.placements, call.lockTokens) { current ->
             call.checkPreconditions(current)

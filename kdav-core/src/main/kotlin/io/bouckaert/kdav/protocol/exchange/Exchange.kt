@@ -40,11 +40,13 @@ internal class Exchange(
      * The target, which must exist, and for which the user must have all of [privileges]. A trailing slash is allowed
      * only on collections.
      */
-    suspend fun find(vararg privileges: Privilege): Resource {
+    suspend fun find(vararg privileges: Privilege): Resource =
+        findIfThere(*privileges)?.takeIf { target.canName(it.isCollection) } ?: notFound()
+
+    /** What is at the target, if anything is. The user must have all of [privileges] for that. */
+    suspend fun findIfThere(vararg privileges: Privilege): Resource? {
         rights.requireNotDenied(target, *privileges) // whether or not there is anything there
-        val resource = store.find(target.path, urls)
-        rights.require(target, resource, *privileges)
-        return resource?.takeIf { target.canName(it.isCollection) } ?: notFound()
+        return store.find(target.path, urls).also { rights.require(target, it, *privileges) }
     }
 
     /** What is at the [target], which the user must be allowed to read. */

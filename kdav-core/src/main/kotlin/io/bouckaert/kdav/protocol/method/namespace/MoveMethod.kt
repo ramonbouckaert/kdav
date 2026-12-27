@@ -16,8 +16,9 @@ internal object MoveMethod : DavMethod {
 
     override suspend fun Exchange.answer() {
         rights.require(target.parent, Privilege.Unbind)
-        if (call.isInfinite != true && find().isCollection) badRequest()
-        transfer { destination, check ->
+        val resource = find()
+        if (resource.isCollection && call.isInfinite != true) badRequest()
+        transfer(resource) { destination, check ->
             val collection = destination.parent
             val parent = store.find(collection.path, urls)
             rights.require(collection, parent, Privilege.Bind)

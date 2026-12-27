@@ -22,10 +22,9 @@ internal object PostMethod : DavMethod {
 
     override suspend fun Exchange.answer() {
         if (call.isFromAnotherSite) forbidden()
-        rights.require(target, Privilege.Bind)
-        val request = UploadRequest(call)
-        val collection = find()
+        val collection = find(Privilege.Bind)
         requireSupported(collection)
+        val request = UploadRequest(call)
         call.checkPreconditions(collection)
         val member = store.addMember(
             target.path,
