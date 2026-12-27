@@ -14,7 +14,7 @@ dependencies {
 }
 
 kotlin {
-    jvmToolchain(27)
+    jvmToolchain(libs.versions.java.get().toInt())
 }
 
 // Netty and kdav-core call native code, which a future Java release will block without this.

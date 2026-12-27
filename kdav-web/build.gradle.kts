@@ -28,7 +28,7 @@ tasks.assemble {
 }
 
 val installedServer = project(":kdav-server").layout.buildDirectory.dir("install/kdav-server")
-val java = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(27) }
+val java = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(libs.versions.java.get()) }
 
 val test = tasks.register<NpmTask>("test") {
     description = "Tests the page in browsers, with a real server."

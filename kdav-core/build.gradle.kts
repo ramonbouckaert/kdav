@@ -19,7 +19,7 @@ dependencies {
 
 kotlin {
     explicitApi()
-    jvmToolchain(27)
+    jvmToolchain(libs.versions.java.get().toInt())
 }
 
 tasks.processResources {
@@ -31,5 +31,5 @@ tasks.processResources {
 tasks.test {
     useJUnitPlatform()
     maxParallelForks = 6 // every test class has its own directory
-    jvmArgs("--enable-native-access=ALL-UNNAMED") // for SystemError
+    jvmArgs("--enable-native-access=ALL-UNNAMED") // for storage.linux
 }

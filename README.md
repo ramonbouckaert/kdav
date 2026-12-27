@@ -132,7 +132,7 @@ is for somebody who may use only the folder `photos`, and of that only JPEG file
 - The path starts at `root`, like `/photos/2026/a.jpg`. That of a folder ends with a slash, and `/` is the `root`
   itself.
 - The expression has to match all of the path, so `/photos/` alone does not include what is in there. It has the
-  [syntax of Java](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Pattern.html), and in
+  [syntax of Java](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html), and in
   JSON, each backslash has to be there twice.
 - To look in a folder, users need its path too. Without `/`, they cannot start at the top, but have to know the URL of
   something that they may use. In a folder that they may look in, they see the names of all files, but not what is in

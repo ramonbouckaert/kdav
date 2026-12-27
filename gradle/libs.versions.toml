@@ -1,4 +1,5 @@
 [versions]
+java = "27" # and in .github/workflows/build.yml
 kotlin = "2.5.0"
 ktor = "3.6.3"
 kover = "0.9.11"
