@@ -23,6 +23,9 @@ interface Fixtures {
 export const urlOf = (server: string, folder: Folder) => `${server}/${encodeURIComponent(basename(folder.path))}/`;
 
 export const test = base.extend<Fixtures>({
+    // Needs the folder first, so that the pages are closed before it is deleted. They would notice that, and make
+    // requests while the test ends.
+    context: async ({ folder: _, context }, use) => use(context),
     // A script that fails can leave a page that looks right, so no test may cause an error that nothing handles.
     page: async ({ page }, use) => {
         const errors: Error[] = [];
