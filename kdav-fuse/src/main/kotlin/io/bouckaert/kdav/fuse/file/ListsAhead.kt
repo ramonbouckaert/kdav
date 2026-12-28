@@ -78,6 +78,13 @@ internal class ListsAhead(
         return question?.takeIf { isUseful }
     }
 
+    /** Forgets what is too old to be used. */
+    @Synchronized
+    fun forgetOld() {
+        questions.values.removeIf { !it.isCurrent }
+        folders.values.removeIf { !it.isCurrent }
+    }
+
     private fun remember(path: String, listing: Listing) {
         folders.remove(path)
         if (listing.count > MAX_FILES) return

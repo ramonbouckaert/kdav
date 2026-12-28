@@ -70,6 +70,22 @@ class FilesAheadTest {
     }
 
     @Test
+    fun `only what is too old is forgotten`() {
+        files.open("/d/10")
+        asked(8) { files.open("/d/11") }
+        files.forgetOld()
+        assertEquals("12", read(files.open("/d/12")))
+        Thread.sleep(500) // until the answers are there
+        pass(Duration.ofSeconds(1))
+        files.forgetOld()
+        assertEquals(names.subList(4, 12), asked(8) { assertNull(files.open("/d/13")) })
+        Thread.sleep(500)
+        pass(Duration.ofMinutes(1))
+        files.forgetOld()
+        assertEquals(emptyList(), asked(0) { assertNull(files.open("/d/14")) })
+    }
+
+    @Test
     fun `what we have changed since is not used`() {
         files.open("/d/10")
         files.open("/d/11")

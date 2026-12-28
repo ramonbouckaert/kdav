@@ -152,6 +152,25 @@ class ReadAheadTest {
         assertEquals(3, ranges.count { it == 0 to 4 })
     }
 
+    /** Like a player that somebody has paused. The blocks are for all files, so others may need them more. */
+    @Test
+    fun `what a program does not go on to read is given back`() {
+        repeat(3) { read(it * MIB / 4, MIB / 4) }
+        awaitRanges(3)
+        val before = ranges.toList()
+        fun free() = generateSequence { blocks.take() }.toList().onEach(blocks::giveBack).size
+        now += Duration.ofMinutes(2).toNanos() - 1
+        ahead.forgetOld()
+        read(3 * MIB / 4, 5)
+        assertEquals(before, ranges.toList(), "it is still there")
+        now += Duration.ofMinutes(2).toNanos()
+        assertEquals(true, free() < 6)
+        ahead.forgetOld()
+        assertEquals(6, free())
+        read(3 * MIB / 4 + 5, 5)
+        assertEquals(before.size + 1, ranges.size)
+    }
+
     /** RFC 9110 section 14.4 allows that. */
     @Test
     fun `a server need not say how long the file is`() {

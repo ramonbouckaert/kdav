@@ -58,6 +58,13 @@ internal class FilesAhead(
         return question?.takeUnless { kernel.hasChanged(path, it.change) }?.start
     }
 
+    /** Forgets what is too old to be used. */
+    @Synchronized
+    fun forgetOld() {
+        questions.values.removeIf { !it.start.isCurrent }
+        folders.values.removeIf { !it.isCurrent }
+    }
+
     private fun askFor(path: String, size: Long) {
         // If the kernel still has the content, only the version is needed.
         val isUseful = size in 1..Start.SIZE && path !in questions && kernel.cached(path) == null

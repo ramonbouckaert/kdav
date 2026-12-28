@@ -34,13 +34,15 @@ private fun run(options: Options) {
     }
     val client = WebDavClient(url, login)
     check(client, url.toString())
+    val files = RemoteFiles(client)
     val mount = try {
-        Mount(RemoteFiles(client)).apply { start(options.folder, url.toString(), options.mountOptions) }
+        Mount(files).apply { start(options.folder, url.toString(), options.mountOptions) }
     } catch (e: FuseMountFailedException) {
         throw Failed("Cannot mount at ${options.folder}: ${e.message}")
     } catch (_: IllegalArgumentException) {
         throw Failed("Cannot mount at ${options.folder}") // libfuse has already said why
     }
+    files.keepSmall()
     // SIGTERM and Ctrl+C start this. It unmounts, which ends the wait below, and then that is closed again in vain.
     Runtime.getRuntime().addShutdownHook(Thread(mount::close))
     mount.awaitEnd()

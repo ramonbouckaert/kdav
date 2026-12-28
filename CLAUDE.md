@@ -221,6 +221,10 @@ Rules that are easy to break:
   replaced by an older one after that, or have too many requests with zstd (`zstdBodies`), so a refusal is no error:
   everything that is compressed is in `codings.use { }`, which does it again without. Requests ask for `identity` in
   `Accept-Encoding`, except for lists of folders.
+- Java collects garbage only when there is no room for more, and would always have all of its heap by then. So
+  `Housekeeping` looks every 10 seconds whether that is worth it, and first has everything forgotten that is too old to
+  be used. Whatever remembers something large needs a `forgetOld` that `RemoteFiles.forgetOld` calls, and must work if
+  that comes at any time. The heap only becomes smaller with the options for it in `build.gradle.kts`.
 - What is written is sent later (`OpenFile.settle`). Whatever reads attributes or content has to settle first, and an
   error has to reach the program at its next write, flush or close. If the program sets the date before that, as `cp -a`
   does, both are in one request (`OpenFile.setModified`).

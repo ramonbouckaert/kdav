@@ -8,6 +8,7 @@ import io.bouckaert.kdav.fuse.client.WebDavClient
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Everything that a program can do with the files on the server. */
 internal class RemoteFiles(
@@ -296,6 +297,23 @@ internal class RemoteFiles(
     private fun settleIn(folder: String) =
         synchronized(open) { open.values.filter { it.path.isIn(folder.trimEnd('/')) } }.forEach { it.settle() }
 
+    /** Forgets what is too old to be used. Returns whether that has left [Blocks] to Java. */
+    fun forgetOld(): Boolean {
+        siblings.forgetOld()
+        filesAhead.forgetOld()
+        listsAhead.forgetOld()
+        synchronized(starts) {
+            starts.removeIf { start -> (!start.isCurrent).also { isOld -> if (isOld) start.forget() } }
+        }
+        synchronized(open) { open.values.flatMap { it.handles } }.forEach { it.forgetOld() }
+        return blocks.forgetUnneeded()
+    }
+
+    /** From now on, this gives memory back while it is not needed. */
+    fun keepSmall() {
+        timer.scheduleWithFixedDelay(Housekeeping(this)::run, PERIOD, PERIOD, TimeUnit.SECONDS)
+    }
+
     /** Sends everything that has been written. */
     fun settle() = settleIn("/")
 
@@ -308,6 +326,9 @@ internal class RemoteFiles(
         const val TRIES = 4
 
         const val MAX_STARTS = 16
+
+        /** Of [keepSmall], in seconds. */
+        const val PERIOD = 10L
 
         /** How many files a folder can have if the kernel's attributes of them are remembered. */
         const val MAX_REMEMBERED = 1000

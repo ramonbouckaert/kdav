@@ -50,6 +50,9 @@ internal class ReadAhead(
     private var end = 0L
     private var inOrder = 0L
 
+    /** When that was. */
+    private var time = now()
+
     /** Fills [memory] from the version [etag], and returns how many bytes there were. */
     fun read(path: String, etag: String, offset: Long, memory: ByteBuffer): Int {
         val first = memory.position()
@@ -76,6 +79,7 @@ internal class ReadAhead(
         val isInOrder = offset in end - tolerance..end + tolerance
         inOrder = if (isInOrder) inOrder + count else count.toLong()
         end = if (isInOrder) maxOf(end, offset + count) else offset + count
+        time = now()
         // Nothing will be read from these anymore.
         while (ahead.size > 1 && ahead.first().end + tolerance <= offset) drop(ahead.removeFirst())
     }
@@ -157,6 +161,12 @@ internal class ReadAhead(
         forget()
     }
 
+    /** Like [clear] if the program has read nothing for a while. If it goes on, this asks for the same again. */
+    @Synchronized
+    fun forgetOld() {
+        if (now() - time >= REMEMBERED) clear()
+    }
+
     private fun forgetStart() {
         start?.forget()
         start = null
@@ -192,5 +202,8 @@ internal class ReadAhead(
 
         /** In nanoseconds. */
         val CURRENT = Duration.ofSeconds(1).toNanos()
+
+        /** Longer than it takes to play a block of music. */
+        val REMEMBERED = Duration.ofMinutes(2).toNanos()
     }
 }

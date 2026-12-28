@@ -320,6 +320,19 @@ class SiblingsTest {
     }
 
     @Test
+    fun `only a list that is too old is forgotten`() {
+        directory.resolve("a").writeText("a")
+        counted("/d", 2)
+        askOnce()
+        assertNotNull(siblings.find("/d/a"))
+        siblings.forgetOld()
+        assertEquals(emptyList(), server.requestsOf { assertNotNull(siblings.find("/d/a")) })
+        pass(500)
+        siblings.forgetOld()
+        assertEquals(listOf("PROPFIND /d/"), server.requestsOf { assertNotNull(siblings.find("/d/a")) })
+    }
+
+    @Test
     fun `without a list, each file is asked for`() {
         counted("/d", 2)
         server.intercept = { 500 }

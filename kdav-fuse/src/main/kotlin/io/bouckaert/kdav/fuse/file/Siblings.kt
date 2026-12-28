@@ -169,8 +169,9 @@ internal class Siblings(
         }
     }
 
-    /** These can be large. */
-    private fun forgetOld() {
+    /** Forgets lists that are not used anymore, because they can be large. */
+    @Synchronized
+    fun forgetOld() {
         for (folder in folders.values) if (folder.members?.isCurrent == false) folder.members = null
     }
 

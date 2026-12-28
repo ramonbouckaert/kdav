@@ -30,6 +30,14 @@ application {
         "-XX:+UseSerialGC",
         "-XX:TieredStopAtLevel=1",
         "-Xmx64m",
+        // Only a very large folder needs all of that. These keep little for new objects, and give back what is free
+        // whenever Housekeeping has it collected. By default, Java would do that only bit by bit, or not at all.
+        "-XX:MaxNewSize=8m",
+        "-XX:MinHeapFreeRatio=10",
+        "-XX:MaxHeapFreeRatio=30",
+        "-XX:-ShrinkHeapInSteps",
+        // The same for what is outside the heap, in milliseconds. This takes a few of them each time.
+        "-XX:TrimNativeHeapInterval=30000",
         // For HTTP. Larger buffers and one thread less to wait for take less of the processor.
         "-Djdk.httpclient.bufsize=65536",
         "-Djdk.internal.httpclient.tcp.selector.useVirtualThreads=never",
@@ -41,11 +49,14 @@ application {
 
 tasks.startScripts {
     doLast {
-        // By default, the C library keeps free memory for each thread, which is a third of all that kdav-fuse has.
+        // By default, the C library keeps free memory for each thread, which is a third of all that kdav-fuse has. On
+        // ARM, it also asks Linux for 2 MB at a time, even if only a few bytes of that are needed.
         val start = "\nexec "
         val script = unixScript.readText()
         check(start in script)
-        unixScript.writeText(script.replace(start, "\nexport MALLOC_ARENA_MAX=${'$'}{MALLOC_ARENA_MAX:-1}$start"))
+        val settings = listOf("MALLOC_ARENA_MAX" to "1", "GLIBC_TUNABLES" to "glibc.malloc.hugetlb=0")
+            .joinToString("") { (name, value) -> "\nexport $name=${'$'}{$name:-$value}" }
+        unixScript.writeText(script.replace(start, settings + start))
     }
 }
 

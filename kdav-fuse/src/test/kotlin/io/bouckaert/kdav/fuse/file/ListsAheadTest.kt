@@ -97,6 +97,18 @@ class ListsAheadTest {
     }
 
     @Test
+    fun `only what is too old is forgotten`() {
+        asked(3) { list(0) }
+        awaitAnswers()
+        lists.forgetOld()
+        assertEquals(listOf(3, 4, 5), asked(3) { list(1) })
+        now += Duration.ofMinutes(10).toNanos()
+        awaitAnswers()
+        lists.forgetOld()
+        assertEquals(listOf(2), asked(1) { list(2) })
+    }
+
+    @Test
     fun `if there is no answer, it is asked again`() {
         server.intercept = { if (it == "PROPFIND /${names[1]}/") 500 else null }
         asked(3) { list(0) }

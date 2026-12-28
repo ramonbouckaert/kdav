@@ -154,6 +154,9 @@ internal class Handle(
         if (version != null && version == from) version = next
     }
 
+    /** Forgets what was read ahead if the program does not go on to read. */
+    fun forgetOld() = ahead.forgetOld()
+
     fun close() = ahead.clear()
 
     private companion object {

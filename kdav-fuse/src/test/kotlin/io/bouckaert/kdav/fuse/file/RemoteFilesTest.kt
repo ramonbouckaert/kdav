@@ -241,6 +241,16 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
     // Reading
 
     @Test
+    fun `a program can go on to read after a long time`() {
+        a.writeText("hello")
+        val file = open("/a")
+        now += Duration.ofMinutes(2).toNanos()
+        assertFalse(files.forgetOld(), "there were no blocks")
+        assertEquals("hello", file.read(0, 10))
+        files.close(file)
+    }
+
+    @Test
     fun `a large file is read in few requests`() {
         val content = Random(1).nextBytes((5 shl 20) + 1000)
         a.writeBytes(content)

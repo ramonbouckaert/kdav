@@ -278,7 +278,8 @@ the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mou
 - Symbolic links must be relative, because the server cannot know what is on your computer. There are no hard links and
   no extended attributes.
 
-It takes about 110 MB of memory, however large the files are, and up to 170 MB if a folder has very many of them.
+It takes about 120 MB of memory while there is little to do, and 20 MB more while programs use many files, however large
+these are. libfuse needs another 15 MB for every 100,000 files, for as long as Linux remembers their names.
 
 ## Tests
 
