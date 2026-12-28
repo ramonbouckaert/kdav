@@ -12,10 +12,18 @@ internal class RemoteFiles(
     private val client: WebDavClient,
     private val kernel: KernelView = KernelView(),
     private val blocks: Blocks = Blocks(),
-    private val folders: FoldersAhead = FoldersAhead(client),
+    private val now: () -> Long = System::nanoTime,
 ) : AutoCloseable {
+    private val folders = FoldersAhead(client, now)
+    private val siblings = Siblings(client, kernel, now)
+    private val filesAhead = FilesAhead(client, kernel, now)
+    private val listsAhead = ListsAhead(client, kernel, now)
+
     /** Files by their paths. */
     private val open = HashMap<String, OpenFile>()
+
+    /** Of the files that were opened last. If nobody reads them, they would take much memory together. */
+    private val starts = ArrayDeque<Start>()
     private val timer = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "late writes").apply { isDaemon = true }
     }
@@ -23,31 +31,57 @@ internal class RemoteFiles(
     /** The attributes of what is at [path], for the kernel. */
     fun attributes(path: String): Attributes {
         settle(path)
-        return kernel.tell(path) { folders.find(path) }
+        return kernel.tell(path) { folders.find(path) { siblings.find(path) } }
     }
 
     fun list(path: String): Listing {
         settleIn(path)
-        val listing = Listing()
-        listing.add(".", Attributes(isFolder = true))
-        listing.add("..", Attributes(isFolder = true))
-        client.list(path, listing::add)
+        val listing = listsAhead.list(path)
+        siblings.counted(path, listing.count)
+        filesAhead.listed(path, listing)
         return listing
+    }
+
+    /** The kernel has got the [attributes] of the file with this [name] from the [listing] of a [folder]. */
+    fun toldInList(folder: String, listing: Listing, name: String, attributes: Attributes) {
+        // More than that would only take the place of files that are used.
+        if (listing.count > MAX_REMEMBERED || name == "." || name == "..") return
+        kernel.toldInList(pathIn(folder, name), attributes, listing.change)
     }
 
     /** Opens a file, and deletes what is in it if [clears]. */
     fun open(path: String, isWritable: Boolean, isAppending: Boolean = false, clears: Boolean = false): Handle {
         if (clears) {
-            val handle = add(path, version = null, isWritable, isDirect = isAppending)
+            val handle = add(path, attributes = null, isWritable, isDirect = isAppending)
             return handle.also { orClose(it) { it.file.resize(0) } }
         }
         settle(path)
-        val attributes = kernel.checkOpened(path) { client.find(path) }
+        var start = if (isWritable) null else filesAhead.open(path)
+        var isAsked = start != null
+        val attributes = kernel.checkOpened(path) { told ->
+            // If this is asked twice, the first answer was too old.
+            if (!isAsked) start = startFor(path, told, isWritable)
+            isAsked = false
+            start?.await()?.attributes?.copy(isExecutable = told.isExecutable)
+                ?: siblings.find(path) ?: client.find(path)
+        }
         if (attributes.isFolder) throw FileException(Failure.IsFolder)
         if (!attributes.isFile) throw FileException(Failure.TooManyLinks)
         // A program that still reads an older version must not get anything of this one from the kernel.
         val isShared = synchronized(open) { open[path] }?.hasReaderOfOther(attributes.etag) ?: false
-        return add(path, attributes.etag, isWritable, isDirect = isAppending || isShared)
+        start?.let(::remember)
+        return add(path, attributes, isWritable, isDirect = isAppending || isShared, start)
+    }
+
+    /** Asks for the start of a file together with its attributes, if the program is going to need it. */
+    private fun startFor(path: String, told: Attributes, isWritable: Boolean): Start? {
+        val isNeeded = !isWritable && told.isFile && told.size > 0 && kernel.cached(path) == null
+        return if (isNeeded) Start(client, path, told.size, now) else null
+    }
+
+    private fun remember(start: Start) = synchronized(starts) {
+        starts.addLast(start)
+        if (starts.size > MAX_STARTS) starts.removeFirst().forget()
     }
 
     /** Creates a file and opens it. If there is one, it is opened, unless this [isExclusive]. */
@@ -67,18 +101,26 @@ internal class RemoteFiles(
             return open(path, isWritable, isAppending, clears)
         }
         if (isExecutable) client.setExecutable(path, true)
-        kernel.changed(path, attributes.copy(isExecutable = isExecutable))
-        folders.changed(path)
-        return add(path, attributes.etag, isWritable, isDirect = isAppending)
+        val created = attributes.copy(isExecutable = isExecutable)
+        kernel.changed(path, created)
+        changed(path)
+        return add(path, created, isWritable, isDirect = isAppending)
     }
 
-    private fun add(path: String, version: String?, isWritable: Boolean, isDirect: Boolean): Handle {
+    private fun add(
+        path: String,
+        attributes: Attributes?,
+        isWritable: Boolean,
+        isDirect: Boolean,
+        start: Start? = null,
+    ): Handle {
+        val version = attributes?.etag
         val keepsCache = !isDirect && version != null && version == kernel.cached(path)
         kernel.setCached(path, version.takeUnless { isDirect })
         return synchronized(open) {
             val file = open.getOrPut(path) { OpenFile(path, client, kernel, blocks, timer) }
-            if (version != null) file.etag = version
-            Handle(file, version.takeUnless { isWritable }, keepsCache, isDirect, client, kernel, blocks)
+            attributes?.let(file::know)
+            Handle(file, version.takeUnless { isWritable }, keepsCache, isDirect, client, kernel, blocks, start)
                 .also { file.handles += it }
         }
     }
@@ -110,12 +152,11 @@ internal class RemoteFiles(
 
     /** What is at [path], also if no program has it open. */
     private fun fileAt(path: String): OpenFile =
-        synchronized(open) { open[path] } ?: OpenFile(path, client, kernel, blocks, timer)
+        synchronized(open) { open[path] } ?: OpenFile(path, client, kernel, blocks, timer).apply {
+            kernel.known(path)?.let(::know)
+        }
 
-    fun setExecutable(path: String, isExecutable: Boolean) {
-        client.setExecutable(path, isExecutable)
-        kernel.changed(path)
-    }
+    fun setExecutable(path: String, isExecutable: Boolean) = fileAt(path).setExecutable(isExecutable)
 
     fun createFolder(path: String) {
         val attributes = try {
@@ -124,8 +165,9 @@ internal class RemoteFiles(
             throw if (e.status == NOT_ALLOWED) FileException(Failure.Exists) else e
         }
         kernel.changed(path, attributes)
-        folders.changed(path)
+        changed(path)
         folders.used(path)
+        siblings.created(path)
     }
 
     fun createLink(path: String, target: String) {
@@ -151,7 +193,12 @@ internal class RemoteFiles(
 
     private fun gone(path: String) {
         kernel.gone(path)
+        changed(path)
+    }
+
+    private fun changed(path: String) {
         folders.changed(path)
+        siblings.changed(path)
     }
 
     /** Moves something. This replaces a file, or an empty folder if [from] is one too, unless it [keepsOther]. */
@@ -219,6 +266,11 @@ internal class RemoteFiles(
 
     private companion object {
         const val TRIES = 4
+
+        const val MAX_STARTS = 16
+
+        /** How many files a folder can have if the kernel's attributes of them are remembered. */
+        const val MAX_REMEMBERED = 1000
         const val NOT_FOUND = 404
         const val NOT_ALLOWED = 405
         const val CONDITION_FAILED = 412

@@ -8,6 +8,7 @@ import io.ktor.client.statement.bodyAsBytes
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -19,6 +20,45 @@ import kotlin.test.assertTrue
 class MethodTest {
     private val HttpResponse.allowed: Set<String>
         get() = headers.getAll("Allow")!!.flatMap { it.split(',') }.map { it.trim() }.toSet()
+
+    /** The ETag and the date of this answer. */
+    private val HttpResponse.validators: List<String?> get() = listOf("ETag", "Last-Modified").map { headers[it] }
+
+    /**
+     * [Section 8.8](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8):
+     *
+     * > In a successful response to a state-changing request, validator fields describe the new representation that has
+     * > replaced the prior selected representation as a result of processing the request.
+     *
+     * Each of these requests makes another version of the file: PUT the first one, then PATCH with a longer end, and
+     * PROPPATCH with another date. The last PROPPATCH changes neither the content nor the date. After each, GET must
+     * have the same ETag and date as the answer. A folder has no content that these could be about.
+     */
+    @Test
+    fun `8_8 the answer to a change has the validators of the new version`() = webDavTest {
+        suspend fun check(method: String, body: String, vararg headers: Pair<String, String>): List<String?> {
+            val answer = send(method, "/a", body) { for ((name, value) in headers) this.headers[name] = value }
+            assertEquals(send("GET", "/a").validators, answer.validators, "$method $body")
+            assertFalse(null in answer.validators, "$method $body")
+            return answer.validators
+        }
+        fun set(property: String) =
+            "<propertyupdate xmlns='DAV:'><set><prop>$property</prop></set></propertyupdate>"
+
+        val created = check("PUT", "hello")
+        val partial = "application/x-sabredav-partialupdate"
+        val longer = check("PATCH", " world", "Content-Type" to partial, "X-Update-Range" to "append")
+        assertNotEquals(created.first(), longer.first())
+        val minimal = "Prefer" to "return=minimal"
+        val dated = check("PROPPATCH", set("<lastmodified>1000000000000</lastmodified>"), minimal)
+        assertNotEquals(longer.first(), dated.first())
+        assertEquals("Sun, 09 Sep 2001 01:46:40 GMT", dated.last())
+        val name = set("<displayname>a</displayname>")
+        assertEquals(dated, check("PROPPATCH", name, minimal))
+        val folder = send("PROPPATCH", "/", name) { headers["Prefer"] = "return=minimal" }
+        assertEquals(204, folder.status.value)
+        assertEquals(listOf(null, null), folder.validators)
+    }
 
     /**
      * [Section 9.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1):
@@ -79,19 +119,19 @@ class MethodTest {
      * > successful response to PUT unless the request's representation data was saved without any transformation
      * > applied to the content ... and the validator field value reflects the new representation.
      *
-     * kdav does send the ETag. So a client may keep what it has uploaded and never ask for it again. For that to be
-     * right, GET has to return the same ETag and each byte as it was. The content has all of the 256 possible bytes,
+     * kdav does send both. So a client may keep what it has uploaded and never ask for it again. For that to be
+     * right, GET has to return the same ones and each byte as it was. The content has all of the 256 possible bytes,
      * and begins and ends with some that programs like to change: a byte order mark, and line ends of two kinds.
      */
     @Test
-    fun `9_3_4 a file is stored as it was sent, and has the ETag that PUT returned`() = webDavTest {
+    fun `9_3_4 a file is stored as it was sent, and has the validators that PUT returned`() = webDavTest {
         val content = byteArrayOf(-17, -69, -65) + ByteArray(256) { it.toByte() } + "\r\n\n\r ".toByteArray()
         for (type in listOf("text/plain; charset=utf-16", "application/xml", "application/octet-stream")) {
             val put = send("PUT", "/a", content) { headers["Content-Type"] = type }
             val get = send("GET", "/a")
             assertContentEquals(content, get.bodyAsBytes(), type)
-            assertEquals(put.headers["ETag"], get.headers["ETag"], type)
-            assertNotEquals(null, put.headers["ETag"], type)
+            assertEquals(put.validators, get.validators, type)
+            assertFalse(null in put.validators, type)
         }
     }
 

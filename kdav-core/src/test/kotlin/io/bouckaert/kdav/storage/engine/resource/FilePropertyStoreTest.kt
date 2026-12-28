@@ -27,6 +27,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 class FilePropertyStoreTest {
@@ -69,6 +70,17 @@ class FilePropertyStoreTest {
         }
         assertEquals(StoreException.Reason.InsufficientStorage, error.reason)
         assertEquals("x".repeat(room), store.find(file)!!.properties.values.single().textContent)
+    }
+
+    @Test
+    fun `the resource is returned as it is after the change`() = storeTest {
+        put("x")
+        val before = store.find(file)!!
+        val changed = store.updateProperties(file, modified = Instant.EPOCH) { textProperty("p", "1") }
+        val after = store.find(file)!!
+        assertNotEquals(before.etag, changed.etag)
+        assertEquals(after.etag to after.modified, changed.etag to changed.modified)
+        assertEquals(setOf(dav("p")), changed.properties.keys)
     }
 
     @Test

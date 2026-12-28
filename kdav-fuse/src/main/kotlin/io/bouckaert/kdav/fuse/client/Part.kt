@@ -7,4 +7,6 @@ internal class Part(
     val etag: String?,
     /** Whether there is nothing after it. */
     val isEnd: Boolean,
+    /** How long the whole file is. Null if the server does not say. */
+    val size: Long? = null,
 )

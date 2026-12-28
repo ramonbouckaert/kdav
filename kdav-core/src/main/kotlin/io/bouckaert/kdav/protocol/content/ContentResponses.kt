@@ -86,7 +86,7 @@ internal suspend fun Exchange.respondRepresentation(
 
 /**
  * Reports that this [resource] is now at [target], where there was nothing if it [isNew]. If the request itself had the
- * content, the answer has the [etag] of that.
+ * content, the answer has the [etag] of that, and when it was modified.
  */
 internal suspend fun Exchange.respondStored(
     target: Target,
@@ -95,7 +95,7 @@ internal suspend fun Exchange.respondStored(
     etag: String? = null,
 ) {
     if (respondRepresentation(target, if (isNew) HttpStatusCode.Created else HttpStatusCode.OK, resource)) return
-    etag?.let { call.response.header(HttpHeaders.ETag, it) }
+    if (etag != null) resource?.let { call.validators(it, coding = null) }
     call.respond(if (isNew) HttpStatusCode.Created else HttpStatusCode.NoContent)
 }
 
@@ -104,7 +104,7 @@ private fun ApplicationCall.negotiateCoding(path: ResourcePath, resource: Resour
     negotiateCoding(resource.contentTypeAt(path), resource.length, resource.etag)
 
 /** With [isResumed], the client has the rest of the file and its headers, and needs only the entity tag. */
-private fun ApplicationCall.validators(resource: Resource, coding: Coding?, isResumed: Boolean = false) {
+internal fun ApplicationCall.validators(resource: Resource, coding: Coding?, isResumed: Boolean = false) {
     resource.etag?.let { response.header(HttpHeaders.ETag, it.withCoding(coding)) }
     if (!isResumed) response.header(HttpHeaders.LastModified, resource.lastModified)
 }

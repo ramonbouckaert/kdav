@@ -97,7 +97,7 @@ internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: Stri
         session, files, allowed, fileSystem, coordinator, describer, metadata, locks, ordering, updates, hidden,
     )
     val properties: PropertyStore =
-        FilePropertyStore(session, allowed, fileSystem, coordinator, describer, metadata, locks, updates)
+        FilePropertyStore(session, files, allowed, fileSystem, coordinator, describer, metadata, locks, updates)
     val permissions: PermissionStore =
         FilePermissionStore(session, allowed, fileSystem.permissions, coordinator, describer, locks)
     val collections: CollectionStore = FileCollectionStore(

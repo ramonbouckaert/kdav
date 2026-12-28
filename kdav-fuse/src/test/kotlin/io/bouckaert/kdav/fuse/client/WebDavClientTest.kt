@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.time.Instant
+import java.util.concurrent.ExecutionException
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
@@ -107,8 +108,8 @@ class WebDavClientTest {
         val created = client.create("/a")
         assertEquals(client.find("/a"), created)
         assertRefused(412) { client.create("/a") }
-        val etag = client.write("/a", Place.At(2), bytes("cd"), created.etag)
-        assertEquals(client.find("/a").etag, etag)
+        val version = client.write("/a", Place.At(2), bytes("cd"), created.etag)
+        assertEquals(client.find("/a"), Attributes(size = 4, modified = version.modified!!, etag = version.etag))
         assertRefused(412) { client.write("/a", Place.At(0), bytes("x"), created.etag) }
         client.write("/a", Place.At(0), bytes("ab"), null)
         client.write("/a", Place.End, bytes("ef"), null)
@@ -121,11 +122,44 @@ class WebDavClientTest {
     }
 
     @Test
+    fun `a file can be opened and read with one request`() {
+        directory.resolve("a").writeText("hello world")
+        val memory = ByteBuffer.allocate(5)
+        val opening = client.startOpening("/a", memory).get()!!
+        assertEquals(client.find("/a"), opening.attributes)
+        assertEquals("hello", Charsets.UTF_8.decode(opening.content).toString())
+        directory.resolve("d").createDirectory()
+        for (path in listOf("/x", "/d")) assertNull(client.startOpening(path, memory).get(), path)
+        // Without any of these, it is not certain what this is.
+        val date = "Last-Modified: Tue, 14 Nov 2023 22:13:20 GMT"
+        val headers = listOf("Content-Range: bytes 0-4/5", "ETag: \"e\"", date)
+        for (missing in listOf(null) + headers) {
+            val rest = (headers - missing).joinToString("\n")
+            FakeServer.always("HTTP/1.1 206 Partial Content\n$rest\nContent-Length: 5\n\nhello").use {
+                val answer = WebDavClient(it.url).startOpening("/a", ByteBuffer.allocate(5)).get()
+                assertEquals(missing == null, answer != null, "$missing")
+            }
+        }
+    }
+
+    @Test
+    fun `a short list can be asked for ahead`() {
+        repeat(3) { directory.resolve("$it").writeText("x".repeat(it)) }
+        val sizes = buildMap { client.startListing("/").get()() { name, attributes -> put(name, attributes.size) } }
+        assertEquals(mapOf("0" to 0L, "1" to 1L, "2" to 2L), sizes)
+        assertRefused(404) { client.startListing("/x").get()() { _, _ -> } }
+        val long = FakeServer.multiStatus(FakeServer.resource("/" + "a".repeat(200_000)))
+        FakeServer.always(long).use {
+            assertFailsWith<ExecutionException> { WebDavClient(it.url).startListing("/").get() }
+        }
+    }
+
+    @Test
     fun `only the start of a file is kept`() {
         val content = Random(1).nextBytes(5 shl 19)
         val file = directory.resolve("a").apply { writeBytes(content) }
-        val etag = client.shorten("/a", 5L shl 18, client.find("/a").etag!!)
-        assertEquals(client.find("/a").etag, etag)
+        val version = client.shorten("/a", 5L shl 18, client.find("/a").etag!!)
+        assertEquals(client.find("/a").etag, version.etag)
         assertContentEquals(content.copyOf(5 shl 18), file.readBytes())
         assertRefused(412) { client.shorten("/a", 1, "\"other\"") }
     }

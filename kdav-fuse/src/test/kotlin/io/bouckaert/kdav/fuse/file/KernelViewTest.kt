@@ -32,7 +32,7 @@ class KernelViewTest {
     @Test
     fun `one system call needs the server only once`() {
         assertEquals(old, view.tell("/a", find(old)))
-        assertEquals(old, view.checkOpened("/a", find(new)))
+        assertEquals(old, view.checkOpened("/a") { find(new)() })
         assertEquals(1, searches)
         pass(Duration.ofSeconds(1))
         assertEquals(new, view.tell("/a", find(new)))
@@ -51,7 +51,7 @@ class KernelViewTest {
         assertNull(view.known("/a"))
         view.changed("/a", old)
         assertEquals(old, view.tell("/a", missing), "we have made it")
-        pass(Duration.ofMillis(20))
+        pass(Duration.ofMillis(500))
         assertFailsWith<StatusException> { view.tell("/a", missing) }
         pass(Duration.ofMillis(20))
         assertEquals(new, view.tell("/a", find(new)), "somebody else has made it")
@@ -81,19 +81,19 @@ class KernelViewTest {
 
     @Test
     fun `the kernel looks again if it has the wrong size or time`() {
-        assertStale { view.checkOpened("/a", find(old)) }
+        assertStale { view.checkOpened("/a") { find(old)() } }
         view.find("/a", find(old))
-        assertStale { view.checkOpened("/a", find(old)) }
+        assertStale { view.checkOpened("/a") { find(old)() } }
         assertEquals(1, searches)
         view.tell("/a", find(old))
-        assertEquals(old, view.checkOpened("/a", find(old)))
+        assertEquals(old, view.checkOpened("/a") { find(old)() })
         pass(Duration.ofSeconds(1))
-        assertEquals(old, view.checkOpened("/a", find(old)))
+        assertEquals(old, view.checkOpened("/a") { find(old)() })
         pass(Duration.ofSeconds(1))
-        assertStale { view.checkOpened("/a", find(new)) }
+        assertStale { view.checkOpened("/a") { find(new)() } }
         view.tell("/a", find(new))
         pass(Duration.ofSeconds(1))
-        assertStale { view.checkOpened("/a", find(new.copy(modified = 2))) }
+        assertStale { view.checkOpened("/a") { find(new.copy(modified = 2))() } }
     }
 
     @Test
@@ -137,6 +137,75 @@ class KernelViewTest {
         view.changed("/ab", old)
         assertEquals(old, view.find("/ab", find(new)))
         assertNull(view.cached("/unknown"))
+    }
+
+    /** The list of a folder has no ETags, and does not say where links lead. */
+    @Test
+    fun `what the kernel has from a list is enough to open a file, but not to answer it`() {
+        val listed = old.copy(etag = null)
+        view.toldInList("/a", listed, view.change)
+        assertEquals(listed, view.known("/a"))
+        assertEquals(false, view.isFolder("/a"))
+        assertTrue(view.hasSize("/a", 5))
+        assertEquals(old, view.checkOpened("/a") { old.also { _ -> assertEquals(listed, it) } })
+        // The answer to that question has more, and must not be lost.
+        view.tell("/a", find(old))
+        view.toldInList("/a", listed, view.change)
+        assertEquals(old, view.find("/a", find(new)))
+        pass(Duration.ofMillis(20))
+        view.toldInList("/a", listed, view.change)
+        view.toldInList("/a", listed, view.change)
+        assertEquals(new, view.find("/a", find(new)))
+        // The list can be older than what we have done since.
+        val before = view.change
+        view.changed("/a", new)
+        view.toldInList("/a", listed, before)
+        assertEquals(new, view.known("/a"))
+    }
+
+    @Test
+    fun `the kernel gets what we have made of a file for half a second`() {
+        view.changed("/a", new)
+        pass(Duration.ofMillis(499))
+        assertEquals(new, view.tell("/a", find(old)))
+        assertEquals(old, view.find("/a", find(old)), "only the kernel does")
+        view.changed("/a", new)
+        pass(Duration.ofMillis(500))
+        assertEquals(old, view.tell("/a", find(old)))
+    }
+
+    @Test
+    fun `what we have changed is known`() {
+        val before = view.change
+        for (path in listOf("/d/a", "/e/f/b")) view.changed(path)
+        view.gone("/c")
+        for (path in listOf("/d/a", "/e/f/b", "/c")) {
+            assertTrue(view.hasChanged(path, before), path)
+            assertFalse(view.hasChanged(path, view.change), path)
+        }
+        assertFalse(view.hasChanged("/d", before))
+        for ((folder, isChanged) in mapOf("/d" to true, "/e" to true, "/x" to false)) {
+            assertEquals(isChanged, view.hasChangedIn(folder, before), folder)
+            assertFalse(view.hasChangedIn(folder, view.change), folder)
+        }
+    }
+
+    /** If a folder is moved away and another one takes its place, everything in it can be different. */
+    @Test
+    fun `what is in a folder that we have moved has changed too`() {
+        view.changed("/d/a")
+        val before = view.change
+        view.gone("/d")
+        for (path in listOf("/d/a", "/d/e/f")) {
+            assertTrue(view.hasChanged(path, before), path)
+            assertTrue(view.hasChangedIn(path, before), path)
+        }
+        assertFalse(view.hasChanged("/dd/a", before))
+        // This one may be forgotten soon, and then nothing is certain.
+        repeat(4096) { view.toldInList("/x/$it", old, view.change) }
+        assertTrue(view.hasChanged("/d/a", before))
+        assertTrue(view.hasChanged("/dd/a", before))
+        assertFalse(view.hasChanged("/dd/a", view.change))
     }
 
     @Test

@@ -10,7 +10,7 @@ internal class ContentRange private constructor(
     val coding: Coding?,
     val first: Long,
     private val last: Long,
-    private val size: Long?,
+    val size: Long?,
 ) {
     val length: Long get() = last - first + 1
 

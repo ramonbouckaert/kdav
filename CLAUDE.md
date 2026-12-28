@@ -203,7 +203,8 @@ Rules that are easy to break:
 - The kernel keeps what it is told: the attributes and names for a second, and the content until `KernelView.cached`
   differs from the ETag when a program opens the file. Every change goes through `KernelView`, so that this stays right.
 - Large memory comes only from `Blocks`, of which there are 16. If there is none, things must work without one. What is
-  written is compressed into a second block, so without that it is sent as it is.
+  written is compressed into a second block, so without that it is sent as it is. A `Start` has memory of its own, so
+  only the last few keep it (`RemoteFiles.remember`).
 - `ServerCodings` knows what the server can compress, from the answer to OPTIONS at the start. The server can be
   replaced by an older one after that, or have too many requests with zstd (`zstdBodies`), so a refusal is no error:
   everything that is compressed is in `codings.use { }`, which does it again without. Requests ask for `identity` in
@@ -211,9 +212,19 @@ Rules that are easy to break:
 - What is written is sent later (`OpenFile.settle`). Whatever reads attributes or content has to settle first, and an
   error has to reach the program at its next write, flush or close.
 - Each request is a round trip, which can take longer than everything else, so none may be sent without need. The kernel
-  asks for one folder of a path after the other, and `FoldersAhead` asks for all of them when it asks for the first. Its
-  answers are used once and within a second, because this must not become a cache. Whatever makes, moves or deletes
-  something has to call `FoldersAhead.changed`.
+  and programs ask for one thing after the other, and these classes ask for what comes next at the same time:
+  - `FoldersAhead` for all folders of a path when the kernel asks for the first.
+  - `Siblings` for a list of a small folder when the kernel asks for a second file in it.
+  - `FilesAhead` and `ListsAhead` for the next files or folders when a program goes through them in order, which
+    `Succession` finds out. `Start` is a file's attributes and its first bytes in one request.
+  - `ReadAhead` for the next part of a file. The kernel sends two reads at the same time, so they arrive in any order.
+
+  This must not become a cache: answers are used within a second at most, and all but those of `Siblings` only once.
+  None may be used if we have changed something since (`KernelView.hasChanged`). Whatever makes, moves or deletes
+  something has to call `RemoteFiles.changed`.
+- The answer to a change has the ETag and the date of the new version, so `OpenFile` knows its attributes without
+  asking, but only if the last version was the one that it knew. Older servers do not say the date, or anything after
+  PROPPATCH, and then it asks.
 - A move first goes by what the kernel has been told in the last second (`KernelView.known`). That is safe only because
   the server compares it (`If`, `Overwrite: F`). If it refuses, `RemoteFiles` asks and tries again.
 - For a folder, the kernel must get all attributes with the names. If it has to ask for each file, `ls -l` takes minutes

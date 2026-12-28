@@ -62,17 +62,49 @@ internal class WebDavClient(
     private fun notFound(path: String) = StatusException(NOT_FOUND, "PROPFIND $path")
 
     /**
-     * Calls [found] with the name of everything in the folder at [path], without ETags. Returns the attributes of the
-     * folder itself, or null if the server does not say them.
+     * Calls [found] with the name of everything in the folder at [path]. ETags are a large part of the answer, so they
+     * are only there [withETags]. Returns the attributes of the folder itself, or null if the server does not say them.
      */
-    fun list(path: String, found: (name: String, attributes: Attributes) -> Unit): Attributes? {
+    fun list(
+        path: String,
+        withETags: Boolean = false,
+        found: (name: String, attributes: Attributes) -> Unit,
+    ): Attributes? {
         var folder: Attributes? = null
-        propfind(path, depth = 1, PROPERTIES_IN_LIST) { href, properties ->
-            val name = urls.nameIn(path, href)
-            if (name != null) found(name, attributes(path.trimEnd('/') + "/" + name, properties))
-            else if (urls.isAt(path, href)) folder = attributes(path, properties)
+        propfind(path, depth = 1, if (withETags) PROPERTIES else PROPERTIES_IN_LIST) { href, properties ->
+            addMember(path, href, properties, found) { folder = it }
         }
         return folder
+    }
+
+    /**
+     * Like [list], but does not wait, and fails if the list is long. Whoever waits for the answer has to read it with
+     * the function in it, because that takes too long for the thread that serves all connections.
+     */
+    fun startListing(path: String): CompletableFuture<(found: (name: String, attributes: Attributes) -> Unit) -> Unit> {
+        val request = propfindRequest(path, depth = 1, PROPERTIES_IN_LIST)
+        request.setHeader("Accept-Encoding", codings.accepted)
+        return http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_LIST)).thenApply { answer ->
+            { found ->
+                answer.check()
+                decoded(answer.body().inputStream(), answer.headers()).use {
+                    readProperties(it) { href, properties -> addMember(path, href, properties, found) { } }
+                }
+            }
+        }
+    }
+
+    /** Calls [member] or [self] for what is at [href], in the list of the folder at [path]. */
+    private fun addMember(
+        path: String,
+        href: String,
+        properties: Properties,
+        member: (name: String, attributes: Attributes) -> Unit,
+        self: (Attributes) -> Unit,
+    ) {
+        val name = urls.nameIn(path, href)
+        if (name != null) member(name, attributes(path.trimEnd('/') + "/" + name, properties))
+        else if (urls.isAt(path, href)) self(attributes(path, properties))
     }
 
     /** Null if the server does not say. */
@@ -115,6 +147,29 @@ internal class WebDavClient(
         return Fetch(http.start(request, reception), reception) { part(it, etag, coding) }
     }
 
+    /**
+     * Asks for the attributes of a file and as much of its start as fits into [memory], both with one request, and does
+     * not wait. Null if there is no such answer, for whatever reason: [find] then says what there is. The server does
+     * not say here whether the file can be executed.
+     */
+    fun startOpening(path: String, memory: ByteBuffer): CompletableFuture<Opening?> {
+        val coding = codings.ofParts
+        val request = rangeRequest(path, etag = null, offset = 0, memory, coding)
+        return http.start(request, Reception(0, memory, coding)).handle { response, _ ->
+            response?.let { opening(it, memory, coding) }
+        }
+    }
+
+    private fun opening(response: HttpResponse<Int>, memory: ByteBuffer, coding: Coding?): Opening? {
+        if (response.statusCode() != PARTIAL) return null
+        val attributes = Attributes(
+            size = ContentRange.parse(response.header("Content-Range"), coding)?.size ?: return null,
+            modified = parseDate(response.header("Last-Modified")) ?: return null,
+            etag = response.etag ?: return null,
+        )
+        return Opening(attributes, memory.slice(0, response.body()))
+    }
+
     private fun rangeRequest(
         path: String,
         etag: String?,
@@ -135,9 +190,8 @@ internal class WebDavClient(
         if (response.statusCode() != PARTIAL) return Part(0, response.etag, isEnd = true)
         // A cache on the way may not know If-Match. Parts of different versions must not be put together.
         if (etag != null && response.etag != etag) throw StatusException(CHANGED, response.request().toString())
-        val header = response.headers().firstValue("Content-Range").orElse("")
-        val range = ContentRange.parse(header, coding)
-        return Part(response.body(), response.etag, isEnd = range?.isEnd == true)
+        val range = ContentRange.parse(response.header("Content-Range"), coding)
+        return Part(response.body(), response.etag, isEnd = range?.isEnd == true, range?.size)
     }
 
     /** Creates an empty file, but only if there is nothing yet. */
@@ -146,15 +200,17 @@ internal class WebDavClient(
     /** Those of something that the server has just made, which has nothing in it. */
     private val HttpResponse<*>.attributesOfNew: Attributes
         get() {
-            val date = headers().firstValue("Date").orElse("")
-            return Attributes(modified = parseDate(date) ?: Instant.now().epochSecond, etag = etag)
+            val modified = version.modified ?: parseDate(header("Date")) ?: Instant.now().epochSecond
+            return Attributes(modified = modified, etag = etag)
         }
+
+    private val HttpResponse<*>.version: Version get() = Version(etag, parseDate(header("Last-Modified")))
 
     /**
      * Writes the rest of [content] at a [place] in a file that exists, if that is still the version [etag] or if that
-     * is null. Returns the ETag of the new version. The content is only compressed if there is [memory] for that.
+     * is null. Returns the new version. The content is only compressed if there is [memory] for that.
      */
-    fun write(path: String, place: Place, content: ByteBuffer, etag: String?, memory: ByteBuffer? = null): String? =
+    fun write(path: String, place: Place, content: ByteBuffer, etag: String?, memory: ByteBuffer? = null): Version =
         codings.use { coding ->
             val encoded = if (memory == null) null else coding?.compress(content, memory)
             val range = when (place) {
@@ -167,15 +223,15 @@ internal class WebDavClient(
                 .header("If-Match", etag ?: "*")
             if (encoded != null) request.header("Content-Encoding", coding?.label)
             // The same content at the same place can be written twice. At the end, it would be there twice.
-            send(request, isRepeatable = place is Place.At).etag
+            send(request, isRepeatable = place is Place.At).version
         }
 
     /** Leaves nothing in a file. The server does not say whether that can still be executed. */
     fun clear(path: String): Attributes =
         send(request("PUT", path).header("If-Match", "*"), isRepeatable = true).attributesOfNew
 
-    /** Leaves only the first [size] bytes of the version [etag] of a file. Returns the ETag of the new version. */
-    fun shorten(path: String, size: Long, etag: String): String? = codings.use { coding ->
+    /** Leaves only the first [size] bytes of the version [etag] of a file. Returns the new version. */
+    fun shorten(path: String, size: Long, etag: String): Version = codings.use { coding ->
         // The server has no request for this, so what is left has to come here and go back.
         val content = StartOfFile(size, coding) { offset, memory ->
             startReading(path, etag, offset, memory).part.thenAccept {
@@ -185,22 +241,30 @@ internal class WebDavClient(
         val request = request("PUT", path, content).header("If-Match", etag)
         if (coding != null) request.header("Content-Encoding", coding.label)
         try {
-            send(request, extraTime = Duration.ofSeconds(size / SLOWEST)).etag
+            send(request, extraTime = Duration.ofSeconds(size / SLOWEST)).version
         } catch (e: IOException) {
             // That of reading, which the client puts inside its own.
             throw e.cause as? StatusException ?: e.cause as? UnitRefusedException ?: e
         }
     }
 
-    /** Sets when a file was modified. The server knows that itself for folders and links, and refuses it. */
-    fun setModified(path: String, time: Instant) = change(path, "<lastmodified>${time.toEpochMilli()}</lastmodified>")
+    /**
+     * Sets when a file was modified, if it is still the version [etag] or if that is null. The server knows the time
+     * itself for folders and links, and refuses this. Returns the new version, or nothing if the server is old.
+     */
+    fun setModified(path: String, time: Instant, etag: String? = null): Version =
+        change(path, "<lastmodified>${time.toEpochMilli()}</lastmodified>", etag)
 
-    fun setExecutable(path: String, isExecutable: Boolean) =
+    /** Returns the version that the file has then, which is mostly the same, or nothing if the server is old. */
+    fun setExecutable(path: String, isExecutable: Boolean): Version =
         change(path, "<executable xmlns=\"$APACHE\">${if (isExecutable) "T" else "F"}</executable>")
 
-    private fun change(path: String, property: String) {
+    private fun change(path: String, property: String, etag: String? = null): Version {
         val body = "<propertyupdate xmlns=\"DAV:\"><set><prop>$property</prop></set></propertyupdate>"
-        send(xmlRequest("PROPPATCH", path, body).header("Prefer", "return=minimal"), isRepeatable = true)
+        val request = xmlRequest("PROPPATCH", path, body).header("Prefer", "return=minimal")
+        if (etag != null) request.header("If-Match", etag)
+        // If only the answer to the first one was lost, the second one finds another version and is refused.
+        return send(request, isRepeatable = true).version
     }
 
     fun createFolder(path: String): Attributes =
@@ -289,13 +353,14 @@ internal class WebDavClient(
         else BodySubscribers.replacing(InputStream.nullInputStream())
     }
 
-    private fun decoded(stream: AnswerStream, headers: HttpHeaders): BodySubscriber<InputStream> {
+    private fun decoded(stream: AnswerStream, headers: HttpHeaders): BodySubscriber<InputStream> =
+        if (headers.codings.isEmpty()) stream else BodySubscribers.mapping(stream) { decoded(it, headers) }
+
+    private fun decoded(stream: InputStream, headers: HttpHeaders): InputStream {
         val names = headers.codings.ifEmpty { return stream }
         val coding = names.singleOrNull()?.let { Coding.find(it) }
-        return BodySubscribers.mapping(stream) {
-            if (coding != null) DecodingStream(it, coding)
-            else it.use { throw ProtocolException("The server has compressed the answer in an unknown way: $names") }
-        }
+        return if (coding != null) DecodingStream(stream, coding)
+        else stream.use { throw ProtocolException("The server has compressed the answer in an unknown way: $names") }
     }
 
     /** Sends a [request] whose answer has little in it. */
@@ -320,6 +385,9 @@ internal class WebDavClient(
         if (statusCode() !in SUCCESS) throw StatusException(statusCode(), request().toString())
     }
 
+    /** The value of the header with this [name], or nothing if there is none. */
+    private fun HttpResponse<*>.header(name: String): String = headers().firstValue(name).orElse("")
+
     private val HttpResponse<*>.etag: String? get() = headers().firstValue("ETag").orElse(null)?.takeIfStrong()
 
     override fun close() = http.close()
@@ -332,6 +400,9 @@ internal class WebDavClient(
 
         /** In bytes, for what should be nothing or the reason why something has failed. */
         const val MAX_ANSWER = 1L shl 20
+
+        /** The same for a list that nobody waits for yet. This is enough for about a thousand files. */
+        const val MAX_LIST = 128L shl 10
         const val PARTIAL_UPDATE = "sabredav-partialupdate"
 
         const val PROPERTIES_IN_LIST = "<resourcetype/><getcontentlength/><getlastmodified/><reftarget/>" +

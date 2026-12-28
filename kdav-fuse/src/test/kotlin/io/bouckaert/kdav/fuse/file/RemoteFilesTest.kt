@@ -46,7 +46,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
     private val client = server.client(codings)
     private val blocks = Blocks(4)
     private var now = 0L
-    private val files = RemoteFiles(client, KernelView { now }, blocks, FoldersAhead(client) { now })
+    private val files = RemoteFiles(client, KernelView { now }, blocks) { now }
     private val directory = server.directory
     private val a = directory.resolve("a")
 
@@ -430,6 +430,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertTrue(isKept())
         first.write("two", 0)
         assertTrue(isKept(), "The kernel has seen this change")
+        Thread.sleep(50) // Otherwise the next version can have the same time.
         a.writeText("six")
         first.write("t", 0)
         assertFalse(isKept(), "It has not seen this one")
@@ -604,6 +605,156 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
     }
 
     // What takes only as many requests as it has to, because each is a round trip
+
+    /** The kernel gets the attributes of all files in the folder at [path], like for `ls -l`. */
+    private fun list(path: String = "/") {
+        now += Duration.ofSeconds(2).toNanos()
+        val listing = files.list(path)
+        listing.forEachFrom(0) { name, attributes, _ ->
+            files.toldInList(path, listing, name, attributes)
+            true
+        }
+    }
+
+    @Test
+    fun `a file from a list is opened and read with one request`() {
+        a.writeText("hello")
+        list()
+        val requests = server.requestsOf {
+            val file = files.open("/a", isWritable = false)
+            assertEquals("hello", file.read(0, 4096))
+            files.close(file)
+        }
+        assertEquals(listOf("GET /a"), requests)
+        a.writeText("another")
+        now += Duration.ofMillis(20).toNanos()
+        assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
+        assertEquals("another", open("/a").read(0, 4096))
+        list()
+        a.deleteExisting()
+        a.createDirectory()
+        assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
+    }
+
+    @Test
+    fun `an empty file or one to write is only looked for`() {
+        a.writeText("")
+        directory.resolve("b").writeText("b")
+        list()
+        assertEquals(listOf("PROPFIND /a"), server.requestsOf { files.close(files.open("/a", isWritable = false)) })
+        // Somebody who needs a second file may need more of them.
+        assertEquals(listOf("PROPFIND /"), server.requestsOf { files.close(files.open("/b", isWritable = true)) })
+    }
+
+    @Test
+    fun `all files of a folder are read with one request for each`() {
+        val names = (10..29).map { "$it" }
+        for (name in names) directory.resolve(name).writeText("this is $name")
+        list()
+        val requests = server.requestsOf {
+            for (name in names) {
+                val file = files.open("/$name", isWritable = false)
+                assertEquals("this is $name", file.read(0, 4096))
+                files.close(file)
+            }
+        }
+        assertEquals(names.map { "GET /$it" }, requests.sorted())
+        // The kernel has the content now, so only the versions are needed.
+        list()
+        val again = server.requestsOf {
+            for (name in names) {
+                val file = files.open("/$name", isWritable = false)
+                assertTrue(file.keepsCache)
+                files.close(file)
+            }
+        }
+        assertEquals(listOf("PROPFIND /10", "PROPFIND /"), again)
+    }
+
+    @Test
+    fun `files that nobody reads do not fill the memory`() {
+        val names = (1..17).map { "$it" }
+        for (name in names) directory.resolve(name).writeText(name)
+        list()
+        val opened = names.reversed().map { files.open("/$it", isWritable = false) }
+        val requests = server.requestsOf { opened.forEach { assertTrue(it.read(0, 100).isNotEmpty()) } }
+        assertEquals(1, requests.count { it.startsWith("GET /17") }, "$requests")
+        opened.forEach(files::close)
+    }
+
+    @Test
+    fun `new files in a new folder are not looked for`() {
+        val requests = server.requestsOf {
+            files.createFolder("/d")
+            for (name in listOf("a", "b")) {
+                assertFails(Failure.NotFound) { files.attributes("/d/$name") }
+                files.close(create("/d/$name", isExclusive = true))
+            }
+        }
+        assertEquals(listOf("MKCOL /d/", "PUT /d/a", "PUT /d/b"), requests)
+    }
+
+    @Test
+    fun `a file that we have changed is known without asking`() {
+        val file = create("/a")
+        val changes = listOf<() -> Unit>(
+            { file.write("hello world", 0) }, { file.write("HE", 0) }, { file.write("!!", 10) },
+            { files.resize("/a", 20) }, { files.resize("/a", 5) }, { files.setExecutable("/a", true) },
+            { files.setModified("/a", Instant.ofEpochSecond(1_000_000_000)) }, { files.resize("/a", 0) },
+        )
+        for ((index, change) in changes.withIndex()) {
+            var known: Attributes? = null
+            val requests = server.requestsOf {
+                change()
+                known = files.attributes("/a")
+            }
+            // To give it another size, it has to know which one it has.
+            val isResized = index in 3..4
+            assertEquals(isResized, requests.any { it.startsWith("PROPFIND") }, "$index: $requests")
+            assertEquals(look("/a"), known, "$index")
+        }
+        files.close(file)
+    }
+
+    @Test
+    fun `a new time for a file that is not open takes one request`() {
+        val time = Instant.ofEpochSecond(1_000_000_000)
+        a.writeText("hello")
+        look("/a")
+        assertEquals(listOf("PROPPATCH /a"), server.requestsOf { files.setModified("/a", time) })
+        assertEquals(5, files.attributes("/a").size)
+        look("/a")
+        assertEquals(listOf("PROPPATCH /a"), server.requestsOf { files.setExecutable("/a", true) })
+        assertTrue(files.attributes("/a").isExecutable)
+    }
+
+    /** Otherwise the kernel would get the size of a file that is not there anymore. */
+    @Test
+    fun `what somebody else has changed is asked for`() {
+        a.writeText("hello")
+        look("/a")
+        a.writeText("another")
+        val requests = server.requestsOf { files.setModified("/a", Instant.ofEpochSecond(1_000_000_000)) }
+        assertEquals(listOf("PROPPATCH /a", "PROPPATCH /a", "PROPFIND /a"), requests)
+        assertEquals(look("/a"), files.attributes("/a"))
+        assertEquals(7, files.attributes("/a").size)
+        a.writeText("one more")
+        files.setExecutable("/a", true)
+        assertEquals(8, files.attributes("/a").size)
+        server.intercept = { if (it == "PROPPATCH /a") 500 else null }
+        assertFails(Failure.InputOutput) { files.setModified("/a", Instant.EPOCH) }
+    }
+
+    /** Before this, kdav did not say which version it had made. */
+    @Test
+    fun `an old server is asked for the new version`() = FakeServer.agreeing().use {
+        val old = RemoteFiles(WebDavClient(it.url))
+        old.setModified("/a", Instant.EPOCH)
+        assertEquals(listOf("PROPPATCH /a", "PROPFIND /a"), it.requests.map(Any::toString))
+        old.attributes("/a")
+        old.setExecutable("/a", true)
+        assertEquals("PROPPATCH /a", it.requests.last().toString())
+    }
 
     @Test
     fun `an emptied file is known without asking`() {

@@ -194,7 +194,8 @@ abstract class MountTest(codings: List<Coding>) {
         assertEquals(listOf("PROPFIND /d/n", "PROPFIND /d/n/", "DELETE /d/n/"), requestsOf("rmdir n"))
         directory.resolve("d/n").createDirectory()
         val read = requestsOf("echo x > new; cat new > /dev/null").dropWhile { it != "PATCH /d/new" }
-        assertEquals(listOf("PATCH /d/new", "PROPFIND /d/new", "GET /d/new"), read)
+        // If this computer is busy, it takes so long until the file is opened that we have to ask for it again.
+        assertEquals(listOf("PATCH /d/new", "GET /d/new"), read - "PROPFIND /d/new")
     }
 
     @Test

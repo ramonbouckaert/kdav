@@ -311,7 +311,7 @@ class CodingTest {
                     val more = ByteBuffer.wrap(text.toByteArray())
                     val next = if (shortens) client.shorten("/a", 5000, etag)
                     else client.write("/a", Place.End, more, etag, memory)
-                    client.write("/a", Place.End, more, next, memory)
+                    client.write("/a", Place.End, more, next.etag, memory)
                     assertEquals((if (shortens) text.take(5000) else text + text) + text, file.readText())
                     val label = best?.label
                     assertEquals(if (refuses && best != null) listOf(label, null, null) else listOf(label, label), sent)

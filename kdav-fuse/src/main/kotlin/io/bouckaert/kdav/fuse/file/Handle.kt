@@ -22,8 +22,9 @@ internal class Handle(
     private val client: WebDavClient,
     private val kernel: KernelView,
     blocks: Blocks,
+    start: Start? = null,
 ) {
-    private val ahead = ReadAhead(client, blocks)
+    private val ahead = ReadAhead(client, blocks, start)
 
     /** The last few bytes that were read, and where they start. */
     private val last = ByteBuffer.allocate(if (version == null) 0 else SAMPLE).limit(0)

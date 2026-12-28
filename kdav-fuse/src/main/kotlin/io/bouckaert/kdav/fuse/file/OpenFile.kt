@@ -1,7 +1,9 @@
 package io.bouckaert.kdav.fuse.file
 
+import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.Place
 import io.bouckaert.kdav.fuse.client.StatusException
+import io.bouckaert.kdav.fuse.client.Version
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -28,6 +30,11 @@ internal class OpenFile(
     /** The last version that is known. */
     @Volatile
     var etag: String? = null
+        private set
+
+    /** The attributes of that version, which they also have in them. Null if we do not know all of them. */
+    @Volatile
+    private var attributes: Attributes? = null
 
     /** What has been written but not sent, and where it goes. */
     private var unsent: ByteBuffer? = null
@@ -38,6 +45,13 @@ internal class OpenFile(
 
     /** Whether a program is still reading another version than [current]. */
     fun hasReaderOfOther(current: String?): Boolean = handles.any { it.version != null && it.version != current }
+
+    /** The server has just said that these are the [attributes] of the file. This does not wait for what is sent. */
+    fun know(attributes: Attributes) {
+        if (attributes.etag == null) return
+        this.attributes = attributes
+        etag = attributes.etag
+    }
 
     @Synchronized
     fun write(content: ByteBuffer, at: Place) {
@@ -103,14 +117,16 @@ internal class OpenFile(
 
     private fun send(content: ByteBuffer, memory: ByteBuffer?) {
         // If the file is still the version that we know, we know what the next one has, too.
-        val known = etag.takeIf { place is Place.At }
+        val start = place
+        val known = etag.takeIf { start is Place.At }
+        val end = if (start is Place.At) start.offset + content.remaining() else 0
         val next = try {
             client.write(path, place, content, known, memory)
         } catch (e: StatusException) {
             if (e.status != CHANGED || known == null) throw e
-            return changed(client.write(path, place, content, null, memory), from = null)
+            return changed(client.write(path, place, content, null, memory).etag, from = null, now = null)
         }
-        changed(next, from = known)
+        changed(next, from = known) { maxOf(it, end) }
     }
 
     /** Leaves only the first [size] bytes, or adds zeros until there are so many. */
@@ -120,38 +136,64 @@ internal class OpenFile(
         if (size == 0L) {
             val before = kernel.known(path)
             val cleared = client.clear(path)
-            changed(cleared.etag, from = etag)
-            // Programs mostly look at what they have just opened, and this way it need not be asked for.
-            if (before != null) kernel.changed(path, cleared.copy(isExecutable = before.isExecutable))
+            changed(cleared.etag, from = etag, now = before?.let { cleared.copy(isExecutable = it.isExecutable) })
             return kernel.setCached(path, etag)
         }
         val current = client.find(path)
         val version = current.etag ?: throw FileException(Failure.InvalidArgument)
-        if (size > current.size) {
-            changed(client.write(path, Place.At(size - 1), ByteBuffer.allocate(1), version), from = version)
-        } else if (size < current.size) {
-            changed(client.shorten(path, size, version), from = version)
-        }
+        if (size == current.size) return
+        val next = if (size > current.size) client.write(path, Place.At(size - 1), ByteBuffer.allocate(1), version)
+        else client.shorten(path, size, version)
+        attributes = current
+        changed(next, from = version) { size }
     }
 
     @Synchronized
     fun setModified(time: Instant) {
         settle()
-        client.setModified(path, time)
-        // This makes another version, but the server does not say which.
-        val attributes = client.find(path)
-        changed(attributes.etag, from = etag)
+        val known = attributes?.etag
+        val next = try {
+            known?.let { client.setModified(path, time, it) }
+        } catch (e: StatusException) {
+            if (e.status != CHANGED) throw e
+            null
+        }
+        if (next?.etag != null && next.modified != null) return changed(next, from = known) { it }
+        if (next == null) client.setModified(path, time)
+        // This makes another version, but an old server does not say which.
+        val current = client.find(path)
+        changed(current.etag, from = known.takeIf { next != null }, now = current)
+    }
+
+    @Synchronized
+    fun setExecutable(isExecutable: Boolean) {
+        settle()
+        val version = client.setExecutable(path, isExecutable)
+        // This makes no other version. So if it is still the one that we know, nothing else is different.
+        attributes = attributes?.takeIf { it.etag == version.etag }?.copy(isExecutable = isExecutable)
         kernel.changed(path, attributes)
     }
 
     /**
-     * We have changed the file, and this is the [next] version. Apart from that change, it is the same as the version
-     * [from]. That is null if somebody else can have changed it too.
+     * Like the other one, where the server says what is [next]. The file had a size, from which [size] makes the new
+     * one. Programs mostly look at what they have just changed, and this way it need not be asked for.
      */
-    private fun changed(next: String?, from: String?) {
+    private fun changed(next: Version, from: String?, size: (before: Long) -> Long) {
+        val before = attributes?.takeIf { from != null && it.etag == from }
+        val now = if (before == null || next.etag == null || next.modified == null) null
+        else before.copy(size = size(before.size), modified = next.modified, etag = next.etag)
+        changed(next.etag, from, now)
+    }
+
+    /**
+     * We have changed the file, and this is the [next] version. Apart from that change, it is the same as the version
+     * [from]. That is null if somebody else can have changed it too. Its attributes are those [now], if we know them.
+     */
+    private fun changed(next: String?, from: String?, now: Attributes?) {
         for (handle in handles) handle.changed(next, from)
         kernel.setCached(path, if (from != null && from == kernel.cached(path)) next else null)
-        kernel.changed(path)
+        kernel.changed(path, now)
+        attributes = now
         etag = next
     }
 
@@ -160,6 +202,7 @@ internal class OpenFile(
     fun found(now: String?, before: String?) {
         if (now == before || etag != before) return
         etag = now
+        attributes = null
         kernel.setCached(path, null)
     }
 

@@ -10,7 +10,10 @@ import java.io.DataOutputStream
  * What is in a folder. The kernel asks for that in parts, and there can be any number of files, so this has them in as
  * few bytes as possible. The position of a file is where it starts in those.
  */
-internal class Listing {
+internal class Listing(
+    /** What [KernelView.change] was before the server was asked for this. */
+    val change: Long = 0,
+) {
     private class Bytes : ByteArrayOutputStream() {
         fun from(position: Int) = DataInputStream(ByteArrayInputStream(buf, position, count - position))
     }
@@ -18,7 +21,12 @@ internal class Listing {
     private val bytes = Bytes()
     private val output = DataOutputStream(bytes)
 
+    /** How many files there are. */
+    var count = 0
+        private set
+
     fun add(name: String, attributes: Attributes) = with(output) {
+        count++
         val kind = if (attributes.isFolder) FOLDER else if (attributes.target != null) LINK else 0
         writeByte(kind or if (attributes.isExecutable) EXECUTABLE else 0)
         writeLong(attributes.size)

@@ -33,6 +33,9 @@ application {
         // For HTTP. Larger buffers and one thread less to wait for take less of the processor.
         "-Djdk.httpclient.bufsize=65536",
         "-Djdk.internal.httpclient.tcp.selector.useVirtualThreads=never",
+        // With HTTP/3, what does not fit into this is lost, and the server then sends more slowly. Linux allows less
+        // by default, but would give even less than that without this.
+        "-Djdk.httpclient.quic.receiveBufferSize=2097152",
     )
 }
 

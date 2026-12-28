@@ -3,6 +3,7 @@ package io.bouckaert.kdav.protocol.method.write
 import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.protocol.condition.checkPreconditions
 import io.bouckaert.kdav.protocol.condition.lockTokens
+import io.bouckaert.kdav.protocol.content.validators
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.exchange.contentLocation
 import io.bouckaert.kdav.protocol.http.MINIMAL
@@ -21,8 +22,10 @@ import io.bouckaert.kdav.protocol.property.update.isExecutable
 import io.bouckaert.kdav.protocol.property.update.outcome
 import io.bouckaert.kdav.protocol.property.update.parseProppatch
 import io.bouckaert.kdav.protocol.property.update.refusedFor
+import io.bouckaert.kdav.protocol.resource.hasContent
 import io.bouckaert.kdav.protocol.response.respondMultiStatus
 import io.bouckaert.kdav.protocol.response.response
+import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.ktor.http.HttpStatusCode
@@ -38,10 +41,14 @@ internal class ProppatchMethod(private val rules: PropertyRules) : DavMethod {
         val resource = find(Privilege.WriteProperties)
         val changes = parseProppatch(call.receiveXml())
         call.checkPreconditions(resource)
-        val refusals = rules.refusals(changes, resource)
-            .ifEmpty { make(changes, changes.fileTime.takeIf { resource.canChangeFile }) }
+        var changed: Resource? = null
+        val refusals = rules.refusals(changes, resource).ifEmpty {
+            make(changes, changes.fileTime.takeIf { resource.canChangeFile }) { changed = it }
+        }
         if (refusals.isEmpty() && call.preferences.isMinimal) {
             call.preferencesApplied(MINIMAL)
+            // The time of a file is part of its version, so the client would have to ask for the new one.
+            changed?.takeIf { it.hasContent }?.let { call.validators(it, coding = null) }
             return call.respond(HttpStatusCode.NoContent)
         }
         contentLocation(resource.isCollection)
@@ -52,13 +59,18 @@ internal class ProppatchMethod(private val rules: PropertyRules) : DavMethod {
 
     /**
      * Makes all of [changes] or none of them, returning why if they could not be stored. They give a file the
-     * modification time [modified].
+     * modification time [modified]. [done] gets the resource as it is then.
      */
-    private suspend fun Exchange.make(changes: List<PropertyChange>, modified: Instant?): Map<QName, Refusal> = try {
-        store.updateProperties(target.path, call.lockTokens, modified, changes.isExecutable) { current ->
+    private suspend fun Exchange.make(
+        changes: List<PropertyChange>,
+        modified: Instant?,
+        done: (Resource) -> Unit,
+    ): Map<QName, Refusal> = try {
+        val changed = store.updateProperties(target.path, call.lockTokens, modified, changes.isExecutable) { current ->
             call.checkPreconditions(current)
             current.properties.after(changes)
         }
+        done(changed)
         emptyMap()
     } catch (e: StoreException) {
         if (e.reason in setOf(Reason.NotFound, Reason.NotPermitted, Reason.Locked)) throw e

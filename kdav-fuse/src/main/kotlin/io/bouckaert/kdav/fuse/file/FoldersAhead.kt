@@ -38,10 +38,10 @@ internal class FoldersAhead(private val client: WebDavClient, private val now: (
         override fun removeEldestEntry(eldest: Map.Entry<String, Long>) = size > MAX_FOLDERS
     }
 
-    /** The attributes of what is at [path], which the kernel asks for. */
-    fun find(path: String): Attributes {
+    /** The attributes of what is at [path], which the kernel asks for. Something else may [know] them already. */
+    fun find(path: String, know: () -> Attributes? = { null }): Attributes {
         val question = synchronized(this) { questions.remove(path)?.takeIf { it.isCurrent } }
-        val attributes = question?.await() ?: run {
+        val attributes = question?.await() ?: know() ?: run {
             askBelow(path)
             client.find(path)
         }
