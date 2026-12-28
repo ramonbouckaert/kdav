@@ -85,13 +85,14 @@ internal class KdavOperations(
         files.move(oldpath, newpath, keepsOther = flags != 0)
     }
 
-    /** The server only knows whether a file can be executed. Everything else has to be as it is. */
+    /**
+     * The server only knows whether a file can be executed. Everything else stays as it is, like when a file is made.
+     * If that were an error, programs like rsync would not work, which first make a file that is only for themselves.
+     */
     override fun chmod(path: String, mode: Int, fi: FileInfo?) = answer(path) {
         val attributes = files.attributes(path)
         val isExecutable = mode and EXECUTABLE != 0
-        val next = if (attributes.isFile) attributes.copy(isExecutable = isExecutable) else attributes
-        if (next.permissions != mode and ALL_PERMISSIONS) throw FileException(Failure.NotPermitted)
-        if (next != attributes) files.setExecutable(path, isExecutable)
+        if (attributes.isFile && attributes.isExecutable != isExecutable) files.setExecutable(path, isExecutable)
     }
 
     override fun chown(path: String, uid: Int, gid: Int, fi: FileInfo?) = answer(path) {
@@ -237,7 +238,6 @@ internal class KdavOperations(
         const val O_APPEND = 0x400
         const val RENAME_NOREPLACE = 1
 
-        const val ALL_PERMISSIONS = 0xfff
         const val ANYTHING = 0x1ff
         const val READ_WRITE = 0x1b6
         const val EXECUTABLE = 0x49

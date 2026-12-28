@@ -4,6 +4,7 @@ import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.Quota
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
+import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.Executors
 
@@ -56,13 +57,18 @@ internal class RemoteFiles(
     /** Opens a file, and deletes what is in it if [clears]. */
     fun open(path: String, isWritable: Boolean, isAppending: Boolean = false, clears: Boolean = false): Handle {
         if (clears) {
-            val handle = add(path, attributes = null, isWritable, isDirect = isAppending)
+            val handle = add(path, attributes = null, kernel.change, isWritable, isDirect = isAppending)
             return handle.also { orClose(it) { it.file.resize(0) } }
         }
         settle(path)
+        val change = kernel.change
         var start = if (isWritable) null else filesAhead.open(path)
         var isAsked = start != null
-        val attributes = kernel.checkOpened(path) { told ->
+        val opened = kernel.checkOpened(path, needsSize = !isAppending) { told ->
+            if (told == null) {
+                start = null
+                return@checkOpened client.find(path)
+            }
             // If this is asked twice, the first answer was too old.
             if (!isAsked) start = startFor(path, told, isWritable)
             isAsked = false
@@ -72,12 +78,13 @@ internal class RemoteFiles(
             if (found.size != told.size || found.modified != told.modified) siblings.forget(path)
             found
         }
+        val attributes = opened.attributes
         if (attributes.isFolder) throw FileException(Failure.IsFolder)
         if (!attributes.isFile) throw FileException(Failure.TooManyLinks)
         // A program that still reads an older version must not get anything of this one from the kernel.
         val isShared = synchronized(open) { open[path] }?.hasReaderOfOther(attributes.etag) ?: false
         start?.let(::remember)
-        return add(path, attributes, isWritable, isDirect = isAppending || isShared, start)
+        return add(path, attributes, change, isWritable, isDirect = isAppending || isShared || !opened.isTold, start)
     }
 
     /** Asks for the start of a file together with its attributes, if the program is going to need it. */
@@ -111,12 +118,13 @@ internal class RemoteFiles(
         val created = attributes.copy(isExecutable = isExecutable)
         kernel.changed(path, created)
         changed(path)
-        return add(path, created, isWritable, isDirect = isAppending)
+        return add(path, created, kernel.change, isWritable, isDirect = isAppending)
     }
 
     private fun add(
         path: String,
         attributes: Attributes?,
+        change: Long,
         isWritable: Boolean,
         isDirect: Boolean,
         start: Start? = null,
@@ -126,9 +134,8 @@ internal class RemoteFiles(
         kernel.setCached(path, version.takeUnless { isDirect })
         return synchronized(open) {
             val file = open.getOrPut(path) { OpenFile(path, client, kernel, blocks, timer) }
-            attributes?.let(file::know)
             Handle(file, version.takeUnless { isWritable }, keepsCache, isDirect, client, kernel, blocks, start)
-                .also { file.handles += it }
+                .also { file.add(it, attributes, change) }
         }
     }
 
@@ -213,7 +220,20 @@ internal class RemoteFiles(
         settleIn(from)
         settle(to)
         val isFolder = kernel.isFolder(from) ?: kernel.find(from) { client.find(from) }.isFolder
+        val moved = synchronized(open) { open.values.filter { it.path.isIn(from) } }
+        whileUnused(moved.sortedBy { it.path }) { move(from, to, isFolder, keepsOther) }
+    }
+
+    /** Does [action] while no program can read or write these [files]. */
+    private fun whileUnused(files: List<OpenFile>, action: () -> Unit) {
+        val first = files.firstOrNull() ?: return action()
+        synchronized(first) { whileUnused(files.drop(1), action) }
+    }
+
+    private fun move(from: String, to: String, isFolder: Boolean, keepsOther: Boolean) {
+        var date: Long? = null
         untilUnchanged { attempt ->
+            date = null
             // The kernel has just asked for both. If that is not right anymore, or if there is anything but a file, the
             // server refuses the first attempt.
             val other = if (attempt == 0) kernel.known(to)?.takeIf { it.etag != null } else findOrNull(to)
@@ -223,6 +243,7 @@ internal class RemoteFiles(
                 other.isFolder -> if (isFolder) deleteFolder(to) else throw FileException(Failure.IsFolder)
                 isFolder -> throw FileException(Failure.NotFolder)
                 other.etag == null -> client.delete(to)
+                else -> date = (kernel.known(from) ?: client.find(from)).modified.takeIf { it < other.modified }
             }
             client.move(from, to, isFolder, replaced = other?.etag)
         }
@@ -235,6 +256,17 @@ internal class RemoteFiles(
                 open[file.path] = file
             }
         }
+        date?.let { restoreDate(to, it) }
+    }
+
+    /**
+     * On a disk, a file keeps its date when it is moved. But the server gives it a newer one if it was older than the
+     * one that it replaces, because the date of a URL must not go back (RFC 4918 section 8.8), unless we say so.
+     */
+    private fun restoreDate(path: String, date: Long) = try {
+        setModified(path, Instant.ofEpochSecond(date))
+    } catch (_: IOException) {
+        // The file has been moved, and a program that hears of an error would think that it has not.
     }
 
     private fun findOrNull(path: String): Attributes? = try {

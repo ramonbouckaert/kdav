@@ -252,8 +252,11 @@ the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mou
 - If the connection is lost, programs wait for up to a minute, and then get an error. If something that a program has
   written is lost, it is told when it closes the file, or before.
 - All files belong to you, with the permissions that your umask gives to new files. What you may really do is up to the
-  server. You can make a file executable, but not change its other permissions, its owner, or the date of a folder.
-  Dates are only to the second.
+  server. You can make a file executable, but not change its owner, or the date of a folder. Dates are only to the
+  second. Other permissions stay as they are, without an error, because programs like rsync would not work with one. So
+  `chmod 600` does not hide a file from anyone.
+- `rsync -a` and `cp -a` copy everything, but then say that they could not set the dates of folders. For rsync,
+  `--omit-dir-times` avoids that.
 - Symbolic links must be relative, because the server cannot know what is on your computer. There are no hard links and
   no extended attributes.
 

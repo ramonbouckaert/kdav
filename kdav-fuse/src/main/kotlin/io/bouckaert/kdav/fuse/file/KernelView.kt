@@ -30,10 +30,23 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         /** Whether they are what we have made of the file ourselves. */
         var isOurs = false
 
+        /** When the kernel was last told to look for the file again, because it was about to open another version. */
+        var refused: Long? = null
+
+        /** Whether it has done that. */
+        var isSoughtAgain = false
+
         /** The number of our last change to the file. */
         var change = 0L
         var cached: String? = null
     }
+
+    /** A file that is being opened, with the [attributes] that it has now. */
+    class Opened(
+        val attributes: Attributes,
+        /** Whether the kernel knows the same. If not, it must not use what it knows. */
+        val isTold: Boolean,
+    )
 
     private val known = object : LinkedHashMap<String, Known>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<String, Known>) = (size > MAX_FILES).also { isForgotten ->
@@ -147,7 +160,10 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     fun isFolder(path: String): Boolean? = known[path]?.takeIf { it.isYounger(KEPT) }?.isFolder
 
     /** Like [find], for the kernel. It often asks for what we have just changed, but not at once. */
-    fun tell(path: String, find: () -> Attributes): Attributes = find(path, OURS, find).also { setTold(path, it) }
+    fun tell(path: String, find: () -> Attributes): Attributes = find(path, OURS, find).also {
+        setTold(path, it)
+        synchronized(this) { known[path]?.isSoughtAgain = true }
+    }
 
     /** The kernel has got these [attributes] with the names in a folder, for which we asked at that [change]. */
     @Synchronized
@@ -165,14 +181,44 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
      * Like [find], for a file that is being opened. If that is not what the kernel knows, it would use the old size. It
      * looks for the file again, and then opens it, if we say that it is [Failure.Stale]. If we have changed the file,
      * that is certain without asking. What the kernel knows is also there for [find].
+     *
+     * The kernel does that only once, and then the program would get the error. So if other programs go on to change
+     * the file, it is opened nevertheless. For a program that only adds something to the file, the size does not
+     * matter, so without [needsSize] this is no reason to fail.
      */
-    fun checkOpened(path: String, find: (told: Attributes) -> Attributes): Attributes {
+    fun checkOpened(path: String, needsSize: Boolean = true, find: (told: Attributes?) -> Attributes): Opened {
         val told = synchronized(this) { known[path]?.takeIf { it.isTold }?.attributes }
-            ?: throw FileException(Failure.Stale)
-        val attributes = find(path) { find(told) }
-        if (told.size != attributes.size || told.modified != attributes.modified) throw FileException(Failure.Stale)
-        setTold(path, attributes)
-        return attributes
+        if (told == null && needsSize) refuseOnce(path)
+        val attributes = try {
+            find(path) { find(told) }
+        } catch (e: StatusException) {
+            // To replace an open file, libfuse first moves it away. The kernel waits until the new one is there.
+            if (e.status == NOT_FOUND) refuse(path)
+            throw e
+        }
+        val isTold = told != null && told.size == attributes.size && told.modified == attributes.modified
+        if (isTold) setTold(path, attributes) else if (needsSize) refuseOnce(path)
+        return Opened(attributes, isTold)
+    }
+
+    /**
+     * Has the kernel look for the file at [path] again, unless it has just done that, for this program or another one.
+     * It has not if it opens a file that has been replaced: it gets that with the name to which libfuse has moved it,
+     * and then has to look for the first name.
+     */
+    @Synchronized
+    private fun refuseOnce(path: String) {
+        val entry = known[path]
+        val refused = entry?.refused
+        if (refused == null || !entry.isSoughtAgain || now() - refused >= REFUSED) refuse(path)
+    }
+
+    @Synchronized
+    private fun refuse(path: String): Nothing {
+        val entry = known.getOrPut(path, ::Known)
+        entry.refused = now()
+        entry.isSoughtAgain = false
+        throw FileException(Failure.Stale)
     }
 
     @Synchronized
@@ -200,8 +246,13 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     /** We have moved or deleted what is at [path], and everything in it. */
     @Synchronized
     fun gone(path: String) {
+        val last = known[path]
         known.keys.removeIf { it.isIn(path) }
-        known.getOrPut(path, ::Known).change = ++changes
+        val entry = known.getOrPut(path, ::Known)
+        entry.change = ++changes
+        // There can be another file at once, for which the kernel is already looking.
+        entry.refused = last?.refused
+        entry.isSoughtAgain = last?.isSoughtAgain == true
     }
 
     /** The version of the file at [path] that everything is from which the kernel still has. Null if it is unknown. */
@@ -223,6 +274,9 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
 
         /** For how long the kernel gets what we have made of a file, before the server is asked. */
         val OURS = Duration.ofMillis(500).toNanos()
+
+        /** How long it can take until the kernel has looked for a file again and opens it. */
+        val REFUSED = Duration.ofSeconds(3).toNanos()
 
         /** For how long the kernel does not ask again. */
         val KEPT = Duration.ofSeconds(1).toNanos()

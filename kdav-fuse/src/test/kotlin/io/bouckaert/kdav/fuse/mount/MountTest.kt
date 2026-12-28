@@ -103,13 +103,14 @@ abstract class MountTest(codings: List<Coding>) {
     }
 
     @Test
-    fun `a file can be made executable, but have no other permissions`() {
+    fun `a file can be made executable, and its other permissions stay as they are`() {
         assertEquals("yes", shell("printf '#!/bin/sh\\necho yes' > a; chmod +x a; ./a"))
         assertTrue(Files.isExecutable(directory.resolve("a")))
         assertEquals("644", shell("chmod 644 a; stat -c %a a"))
-        assertContains(shell("chmod 600 a"), "chmod")
+        assertEquals("644", shell("chmod 600 a; stat -c %a a"))
+        assertEquals("755", shell("chmod 700 a; stat -c %a a"))
         assertEquals("", shell("mkdir d; chmod 755 d; chown \$(id -u):\$(id -g) a; chgrp \$(id -g) a"))
-        assertContains(shell("chmod 700 d"), "chmod")
+        assertEquals("755", shell("chmod 700 d; stat -c %a d"))
         assertContains(shell("chown 12345 a"), "chown")
         assertContains(shell("chgrp 12345 a"), "chgrp")
     }
@@ -222,6 +223,24 @@ abstract class MountTest(codings: List<Coding>) {
         val requests = requestsOf("2/9")
         assertTrue(requests.none { "Trash" in it }, "$requests")
         assertTrue(requests.size <= 24, "${requests.size}: $requests")
+    }
+
+    /** The size that the kernel knows is always wrong then, and it looks for the file again only once. */
+    @Test
+    fun `several programs can open a file while all of them change it`() {
+        val script = """
+            |import threading
+            |def add(number):
+            |    for line in range(20):
+            |        with open(\"log\", \"a\") as file: file.write(f\"{number} {line}\\n\")
+            |        with open(\"log\") as file: assert f\"{number} {line}\\n\" in file.readlines()
+            |threads = [threading.Thread(target=add, args=(number,)) for number in range(5)]
+            |for thread in threads: thread.start()
+            |for thread in threads: thread.join()
+        """.trimMargin()
+        assertEquals("", shell("python3 -c \"$script\""))
+        val lines = (0..<5).flatMap { number -> (0..<20).map { "$number $it" } }
+        assertEquals(lines.sorted(), directory.resolve("log").readText().trim().lines().sorted())
     }
 
     /** If a program may not execute a file, the kernel does not believe what it has just got. It also forgets that. */

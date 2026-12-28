@@ -200,6 +200,13 @@ Rules that are easy to break:
 - A write says which version it knows (`If-Match`). If there is another, it is done nevertheless, as on a disk, but then
   the kernel must not keep what it has of the file. What depends on the rest of the file, like making it shorter, or
   replaces another one is not done then.
+- If a file is not what the kernel knows when a program opens it, that is `Failure.Stale`: the kernel looks for it again
+  and opens it, but only once, and then the program gets the error. So the second time, the file is opened without what
+  the kernel knows (`Handle.isDirect`). That needs a look in between (`KernelView.refuseOnce`), because a file that has
+  been replaced is first opened by the name to which libfuse has moved it.
+- If a read is refused because there is another version, we may just be making that, and the answer is not here yet. So
+  `Handle.read` first waits for the `OpenFile`, and keeps it until the program has got something. A `Handle` that is
+  added after a change has missed that (`OpenFile.add`).
 - The kernel keeps what it is told: the attributes and names for a second, and the content until `KernelView.cached`
   differs from the ETag when a program opens the file. Every change goes through `KernelView`, so that this stays right.
 - Large memory comes only from `Blocks`, of which there are 16. If there is none, things must work without one. What is
@@ -238,7 +245,8 @@ Rules that are easy to break:
   asking, but only if the last version was the one that it knew. Older servers do not say the date, or anything after
   PROPPATCH, and then it asks.
 - A move first goes by what the kernel has been told in the last second (`KernelView.known`). That is safe only because
-  the server compares it (`If`, `Overwrite: F`). If it refuses, `RemoteFiles` asks and tries again.
+  the server compares it (`If`, `Overwrite: F`). If it refuses, `RemoteFiles` asks and tries again. If the file is older
+  than the one that it replaces, the server gives it a new date (RFC 4918 section 8.8), so the old one is set again.
 - For a folder, the kernel must get all attributes with the names. If it has to ask for each file, `ls -l` takes minutes
   in a large folder. Tests count requests for this (`TestServer.requestsOf`).
 

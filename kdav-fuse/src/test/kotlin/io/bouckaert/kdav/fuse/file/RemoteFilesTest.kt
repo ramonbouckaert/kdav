@@ -23,9 +23,11 @@ import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
+import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.moveTo
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
+import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.random.Random
@@ -392,28 +394,40 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
     }
 
     @Test
-    fun `a file that changes all the time is an error in the end`() {
+    fun `a program can follow a file that changes all the time`() {
         a.writeText("0")
         val file = open("/a")
         assertEquals("0", file.read(0, 10))
-        server.intercept = {
-            if (it == "PROPFIND /a") null else null.also { a.appendText("0") }
-        }
-        assertFails(Failure.Stale) { file.read(1, 10) }
-        // Now only between looking at the file and reading it, so that it always seems to have only got longer.
-        server.intercept = { null }
-        files.close(file)
-        val next = open("/a")
-        next.read(0, 10)
-        var reads = 0
-        server.intercept = {
-            if (it == "GET /a" && reads++ % 2 == 0) a.appendText("0")
-            null
-        }
-        assertFails(Failure.Stale) { next.read(1, 10) }
+        server.intercept = { request -> null.also { if (request == "GET /a") a.appendText("0") } }
+        // The first request says that there is another version. The second one gets that, whichever it is by then.
+        val requests = server.requestsOf { assertEquals("00", file.read(1, 10)) }
+        assertEquals(listOf("GET /a", "GET /a"), requests)
+        // This does not come next, so it takes one more request, and then there is always another version again.
+        assertFails(Failure.Stale) { file.read(5, 10) }
         server.intercept = { if (it == "GET /a") 500 else null }
-        assertFails(Failure.InputOutput) { next.read(1, 10) }
-        files.close(next)
+        assertFails(Failure.InputOutput) { file.read(5, 10) }
+        files.close(file)
+    }
+
+    /** The server may have changed it when the question arrives, but the answer to us is still on its way. */
+    @Test
+    fun `a program can read a file while another one changes it`() {
+        val content = "hello".repeat(100_000)
+        a.writeText(content)
+        val reader = open("/a")
+        assertEquals("hello", reader.read(0, 5))
+        val writer = files.open("/a", isWritable = true)
+        var changer: Thread? = null
+        server.beforeNext("GET /a") {
+            changer = thread {
+                writer.write("jelly", 0)
+                writer.file.flush()
+            }
+            while (a.readText().startsWith("hello")) Thread.sleep(1)
+        }
+        assertEquals(content.substring(400_000, 400_010), reader.read(400_000, 10))
+        assertNotNull(changer).join()
+        for (file in listOf(reader, writer)) files.close(file)
     }
 
     // Opening
@@ -542,6 +556,29 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertFalse(directory.resolve("d").exists())
     }
 
+    /** The server may have done that when the question arrives, but the answer to us is still on its way. */
+    @Test
+    fun `a program can read a file while it is moved`() {
+        val content = "hello".repeat(100_000)
+        a.writeText(content)
+        val reader = open("/a")
+        assertEquals(content.take(10), reader.read(0, 10))
+        val writer = files.open("/a", isWritable = true)
+        for ((file, from, to) in listOf(Triple(reader, "/a", "/b"), Triple(writer, "/b", "/c"))) {
+            var mover: Thread? = null
+            server.beforeNext("GET $from") {
+                mover = thread { files.move(from, to) }
+                while (server.requests.none { it == "MOVE $from" }) Thread.sleep(1)
+                while (directory.resolve(from.drop(1)).exists()) Thread.sleep(1)
+            }
+            assertEquals(content.substring(400_000, 400_010), file.read(400_000, 10))
+            mover?.join()
+        }
+        directory.resolve("c").deleteExisting()
+        assertFails(Failure.NotFound) { writer.read(0, 10) }
+        for (file in listOf(reader, writer)) files.close(file)
+    }
+
     @Test
     fun `a move replaces what it may`() {
         a.writeText("a")
@@ -563,6 +600,87 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertFails(Failure.NotFound) { files.move("/x", "/y") }
     }
 
+    private val dateOfB get() = directory.resolve("b").getLastModifiedTime().toInstant().epochSecond
+
+    private fun write(path: String, date: Long) {
+        val file = directory.resolve(path)
+        file.writeText(path)
+        file.setLastModifiedTime(FileTime.from(Instant.ofEpochSecond(date)))
+    }
+
+    /** The server would give it a newer one than that of the file that it replaces (RFC 4918 section 8.8). */
+    @Test
+    fun `a file keeps its date when it is moved`() {
+        for ((date, requests) in listOf(1_000_000L to 3, 3_000_000L to 1)) {
+            write("a", date)
+            write("b", 2_000_000)
+            look("/b")
+            files.attributes("/a")
+            assertEquals(requests, server.requestsOf { files.move("/a", "/b") }.size, "$date")
+            assertEquals(date, dateOfB)
+            assertEquals(date, files.attributes("/b").modified)
+        }
+        // The first attempt finds another file there, and the second one nothing.
+        write("a", 1_000_000)
+        look("/b")
+        files.attributes("/a")
+        server.beforeNext("MOVE") { directory.resolve("b").deleteExisting() }
+        assertEquals(listOf("MOVE /a", "PROPFIND /b", "MOVE /a"), server.requestsOf { files.move("/a", "/b") })
+        assertEquals(1_000_000, dateOfB)
+        // Somebody has changed it, and we only know that.
+        write("a", 1_000_000)
+        write("b", 2_000_000)
+        look("/b")
+        files.setExecutable("/a", true)
+        files.move("/a", "/b")
+        assertEquals(1_000_000, dateOfB)
+    }
+
+    /** A program would think that the file is still where it was. */
+    @Test
+    fun `a file has been moved even if it cannot get its date`() {
+        write("a", 1_000_000)
+        write("b", 2_000_000)
+        look("/b")
+        files.attributes("/a")
+        server.intercept = { if (it.startsWith("PROPPATCH")) 403 else null }
+        files.move("/a", "/b")
+        assertEquals("a", directory.resolve("b").readText())
+    }
+
+    /** The kernel looks for it again only once, so the program would get an error. */
+    @Test
+    fun `a file that others go on to change can be opened`() {
+        a.writeText("one")
+        look("/a")
+        now += Duration.ofMillis(100).toNanos()
+        a.writeText("the second")
+        assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
+        files.attributes("/a")
+        now += Duration.ofMillis(100).toNanos()
+        a.writeText("the third one")
+        val file = files.open("/a", isWritable = false)
+        assertTrue(file.isDirect, "The kernel has another size")
+        a.writeText("and a fourth one")
+        assertEquals("and a fourth one", file.read(0, 100), "It has not read anything of the other one")
+        a.writeText("the last")
+        assertEquals("the last", file.read(0, 100), "It starts again")
+        a.writeText("something else")
+        assertFails(Failure.Stale) { file.read(4, 100) }
+        files.close(file)
+        a.writeText("and a fourth one")
+        // This is how the kernel hears of our own changes.
+        val writer = files.open("/a", isWritable = true, isAppending = true)
+        for (text in listOf("!", "?")) {
+            writer.file.write(ByteBuffer.wrap(text.toByteArray()), Place.End)
+            writer.file.flush()
+            files.close(files.open("/a", isWritable = true, isAppending = true))
+            files.close(files.open("/a", isWritable = false))
+        }
+        files.close(writer)
+        assertEquals("and a fourth one!?", a.readText())
+    }
+
     @Test
     fun `a move does not replace what somebody else has just put there`() {
         val target = directory.resolve("b")
@@ -578,6 +696,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         server.intercept = { if (it.startsWith("MOVE")) 412 else null }
         assertFails(Failure.Busy) { files.move("/a", "/b") }
         server.intercept = { if (it == "PROPFIND /b") 500 else null }
+        now += Duration.ofSeconds(2).toNanos() // so that it has to ask
         assertFails(Failure.InputOutput) { files.move("/a", "/b") }
     }
 

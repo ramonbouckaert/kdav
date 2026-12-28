@@ -34,7 +34,7 @@ class KernelViewTest {
     @Test
     fun `one system call needs the server only once`() {
         assertEquals(old, view.tell("/a", find(old)))
-        assertEquals(old, view.checkOpened("/a") { find(new)() })
+        assertEquals(old, view.checkOpened("/a") { find(new)() }.attributes)
         assertEquals(1, searches)
         pass(Duration.ofSeconds(1))
         assertEquals(new, view.tell("/a", find(new)))
@@ -125,18 +125,71 @@ class KernelViewTest {
     @Test
     fun `the kernel looks again if it has the wrong size or time`() {
         assertStale { view.checkOpened("/a") { find(old)() } }
+        pass(Duration.ofSeconds(3))
         view.find("/a", find(old))
         assertStale { view.checkOpened("/a") { find(old)() } }
         assertEquals(1, searches)
         view.tell("/a", find(old))
-        assertEquals(old, view.checkOpened("/a") { find(old)() })
-        pass(Duration.ofSeconds(1))
-        assertEquals(old, view.checkOpened("/a") { find(old)() })
-        pass(Duration.ofSeconds(1))
+        repeat(2) {
+            val opened = view.checkOpened("/a") { find(old)() }
+            assertEquals(old to true, opened.attributes to opened.isTold)
+            pass(Duration.ofSeconds(3))
+        }
         assertStale { view.checkOpened("/a") { find(new)() } }
         view.tell("/a", find(new))
-        pass(Duration.ofSeconds(1))
+        pass(Duration.ofSeconds(3))
         assertStale { view.checkOpened("/a") { find(new.copy(modified = 2))() } }
+    }
+
+    /** Then other programs go on to change it. */
+    @Test
+    fun `the kernel looks for a file again only once`() {
+        view.tell("/a", find(old))
+        view.changed("/a", new)
+        assertStale { view.checkOpened("/a") { find(new)() } }
+        view.tell("/a", find(new))
+        view.changed("/a", old)
+        pass(Duration.ofMillis(500))
+        var opened = view.checkOpened("/a") { told -> find(new).also { assertNull(told) }() }
+        assertEquals(new to false, opened.attributes to opened.isTold)
+        view.tell("/a", find(new))
+        pass(Duration.ofMillis(500))
+        opened = view.checkOpened("/a") { told -> find(old).also { assertEquals(new, told) }() }
+        assertEquals(old to false, opened.attributes to opened.isTold)
+        assertFalse(view.hasSize("/a", 0), "the kernel has another size")
+        // It is replaced by another file while the kernel looks for it.
+        view.gone("/a")
+        opened = view.checkOpened("/a") { find(new)() }
+        assertEquals(new to false, opened.attributes to opened.isTold)
+        pass(Duration.ofSeconds(3))
+        view.changed("/a")
+        assertStale { view.checkOpened("/a") { find(new)() } }
+    }
+
+    /** Several programs do that at the same time, with the old name that libfuse has given to a file. */
+    @Test
+    fun `a file that the kernel has not looked for again is not opened`() {
+        repeat(3) { assertStale { view.checkOpened("/.fuse_hidden1") { find(old)() } } }
+        assertEquals(0, searches)
+    }
+
+    /** To replace an open file, libfuse moves it away first. */
+    @Test
+    fun `the kernel looks again if a file has gone`() {
+        view.tell("/a", find(old))
+        pass(Duration.ofMillis(100))
+        for (needsSize in listOf(true, false)) {
+            assertStale { view.checkOpened("/a", needsSize) { throw StatusException(404, "PROPFIND /a") } }
+        }
+        pass(Duration.ofMillis(100))
+        val error = StatusException(500, "PROPFIND /a")
+        assertFailsWith<StatusException> { view.checkOpened("/a", needsSize = false) { throw error } }
+    }
+
+    @Test
+    fun `whoever only adds to a file does not need its size`() {
+        val opened = view.checkOpened("/a", needsSize = false) { find(old)() }
+        assertEquals(old to false, opened.attributes to opened.isTold)
     }
 
     @Test
@@ -190,7 +243,7 @@ class KernelViewTest {
         assertEquals(listed, view.known("/a"))
         assertEquals(false, view.isFolder("/a"))
         assertTrue(view.hasSize("/a", 5))
-        assertEquals(old, view.checkOpened("/a") { old.also { _ -> assertEquals(listed, it) } })
+        assertEquals(old, view.checkOpened("/a") { old.also { _ -> assertEquals(listed, it) } }.attributes)
         // The answer to that question has more, and must not be lost.
         view.tell("/a", find(old))
         view.toldInList("/a", listed, view.change)

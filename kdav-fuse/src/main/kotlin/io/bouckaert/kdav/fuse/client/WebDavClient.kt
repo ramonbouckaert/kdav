@@ -268,7 +268,7 @@ internal class WebDavClient(
      * itself for folders and links, and refuses this. Returns the new version, or nothing if the server is old.
      */
     fun setModified(path: String, time: Instant, etag: String? = null): Version =
-        change(path, "<lastmodified>${time.toEpochMilli()}</lastmodified>", etag)
+        change(path, "<lastmodified>${time.epochSecond}</lastmodified>", etag)
 
     /** Returns the version that the file has then, which is mostly the same, or nothing if the server is old. */
     fun setExecutable(path: String, isExecutable: Boolean): Version =

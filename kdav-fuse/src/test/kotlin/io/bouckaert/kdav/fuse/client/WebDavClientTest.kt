@@ -202,6 +202,9 @@ class WebDavClientTest {
         client.setModified("/a", Instant.ofEpochSecond(1_000_000_000))
         assertEquals(1_000_000_000, file.getLastModifiedTime().toInstant().epochSecond)
         assertEquals(1_000_000_000, client.find("/a").modified)
+        // As milliseconds, this would be so small that the server takes it for seconds.
+        client.setModified("/a", Instant.ofEpochSecond(1_000_000))
+        assertEquals(1_000_000, file.getLastModifiedTime().toInstant().epochSecond)
         directory.resolve("d").createDirectory()
         assertRefused(403) { client.setModified("/d", Instant.now()) }
     }

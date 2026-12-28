@@ -46,6 +46,16 @@ internal class OpenFile(
     /** Whether a program is still reading another version than [current]. */
     fun hasReaderOfOther(current: String?): Boolean = handles.any { it.version != null && it.version != current }
 
+    /** A program has opened the file. It had these [attributes], if they are known, when we asked at that [change]. */
+    fun add(handle: Handle, attributes: Attributes?, change: Long) {
+        handles += handle
+        // If we have changed the file since, this program may have missed that, and has to read what there is now.
+        synchronized(handles) {
+            if (!kernel.hasChanged(path, change)) attributes?.let(::know)
+            else if (handle.version != null) handle.isDirect = true
+        }
+    }
+
     /** The server has just said that these are the [attributes] of the file. This does not wait for what is sent. */
     fun know(attributes: Attributes) {
         if (attributes.etag == null) return
@@ -116,17 +126,18 @@ internal class OpenFile(
     }
 
     private fun send(content: ByteBuffer, memory: ByteBuffer?) {
-        // If the file is still the version that we know, we know what the next one has, too.
+        // If the file is still the version that we know, we know what the next one has, too. Programs that read it can
+        // then go on, also if this adds something to the end.
         val start = place
-        val known = etag.takeIf { start is Place.At }
-        val end = if (start is Place.At) start.offset + content.remaining() else 0
+        val known = etag
+        val count = content.remaining()
         val next = try {
             client.write(path, place, content, known, memory)
         } catch (e: StatusException) {
             if (e.status != CHANGED || known == null) throw e
             return changed(client.write(path, place, content, null, memory).etag, from = null, now = null)
         }
-        changed(next, from = known) { maxOf(it, end) }
+        changed(next, from = known) { if (start is Place.At) maxOf(it, start.offset + count) else it + count }
     }
 
     /** Leaves only the first [size] bytes, or adds zeros until there are so many. */
@@ -190,11 +201,14 @@ internal class OpenFile(
      * [from]. That is null if somebody else can have changed it too. Its attributes are those [now], if we know them.
      */
     private fun changed(next: String?, from: String?, now: Attributes?) {
-        for (handle in handles) handle.changed(next, from)
         kernel.setCached(path, if (from != null && from == kernel.cached(path)) next else null)
-        kernel.changed(path, now)
-        attributes = now
-        etag = next
+        synchronized(handles) {
+            kernel.changed(path, now)
+            attributes = now
+            etag = next
+        }
+        // Whoever is not among these yet sees that there was a change.
+        for (handle in handles) handle.changed(next, from)
     }
 
     /** A program has read something of the version [now], where the last one known was [before]. */
