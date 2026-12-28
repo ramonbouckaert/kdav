@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.io.path.appendText
 import kotlin.io.path.createDirectory
+import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.moveTo
@@ -634,6 +635,43 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         a.deleteExisting()
         a.createDirectory()
         assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
+    }
+
+    /** GNOME Files does this with every file of a folder, however many there are. */
+    @Test
+    fun `the kernel can ask again for all files that it got with a list`() {
+        repeat(1500) { directory.resolve("$it").createFile() }
+        // It has to know how long the server takes for one file, to compare that with the list.
+        server.intercept = { null.also { now += Duration.ofMillis(50).toNanos() } }
+        look("/0")
+        now += Duration.ofSeconds(2).toNanos()
+        files.list("/")
+        assertEquals(emptyList(), server.requestsOf { repeat(1500) { files.attributes("/$it") } })
+        now += Duration.ofMillis(500).toNanos()
+        val requests = server.requestsOf { repeat(1500) { files.attributes("/$it") } }
+        assertEquals(listOf("PROPFIND /"), requests)
+    }
+
+    /** The kernel looks for it once more, and then the program gets an error if that is still wrong. */
+    @Test
+    fun `a file that somebody else has changed is not in the old list anymore`() {
+        a.writeText("hello")
+        now += Duration.ofSeconds(2).toNanos()
+        files.list("/")
+        assertEquals(5, files.attributes("/a").size)
+        a.writeText("another")
+        assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
+        now += Duration.ofMillis(100).toNanos()
+        assertEquals(7, files.attributes("/a").size)
+        files.close(files.open("/a", isWritable = false))
+    }
+
+    @Test
+    fun `a link in a list leads to where it should`() {
+        assertTrue(client.createLink("/link", "a"))
+        now += Duration.ofSeconds(2).toNanos()
+        files.list("/")
+        assertEquals("a", files.attributes("/link").target)
     }
 
     @Test

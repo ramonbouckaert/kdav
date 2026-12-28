@@ -33,6 +33,14 @@ class SiblingsTest {
         now += Duration.ofMillis(milliseconds).toNanos()
     }
 
+    private fun listing(count: Int, time: Long = now) = Listing(kernel.change, time).apply {
+        repeat(count) { add("listed $it", Attributes(size = 7)) }
+    }
+
+    /** The kernel got a list with so many files, but too long ago to use it. */
+    private fun counted(folder: String, count: Int) =
+        siblings.listed(folder, listing(count, now - Duration.ofSeconds(1).toNanos()))
+
     /** Asks for a file that nobody needs, so that the next question is the second one. */
     private fun askOnce() = assertNull(siblings.find("/d/first"))
 
@@ -40,7 +48,7 @@ class SiblingsTest {
     fun `the second question about a small folder is answered with a list`() {
         for (name in listOf("a", "b")) directory.resolve(name).writeText(name)
         assertNull(siblings.find("/d/a"), "nobody knows how many files there are")
-        siblings.counted("/d", 4)
+        counted("/d", 4)
         val requests = server.requestsOf {
             assertNull(siblings.find("/d/a"))
             assertEquals(client.find("/d/b"), siblings.find("/d/b"))
@@ -53,7 +61,7 @@ class SiblingsTest {
     /** The root is in no folder, and must not be looked for among its own files. */
     @Test
     fun `the root is always asked for`() {
-        siblings.counted("/", 3)
+        counted("/", 3)
         assertNull(siblings.find("/first"))
         assertNotNull(siblings.find("/d"))
         repeat(2) { assertNull(siblings.find("/")) }
@@ -61,14 +69,13 @@ class SiblingsTest {
 
     @Test
     fun `a list is used for half a second`() {
-        siblings.counted("/d", 2)
+        counted("/d", 2)
         askOnce()
         assertFails(Failure.NotFound) { siblings.find("/d/a") }
         directory.resolve("a").writeText("a")
         pass(499)
         assertFails(Failure.NotFound) { siblings.find("/d/a") }
         pass(1)
-        assertNull(siblings.find("/d/a", mayAsk = false))
         assertEquals(1, siblings.find("/d/a")?.size)
         // Somebody who asks only now and then gets no list.
         pass(1000)
@@ -80,7 +87,7 @@ class SiblingsTest {
     @Test
     fun `what we have changed is not known anymore`() {
         for (name in listOf("a", "b", "c")) directory.resolve(name).createFile()
-        siblings.counted("/d", 5)
+        counted("/d", 5)
         askOnce()
         assertNotNull(siblings.find("/d/a"))
         kernel.changed("/d/a")
@@ -107,7 +114,7 @@ class SiblingsTest {
     @Test
     fun `a change in a folder makes the list with that folder old`() {
         directory.resolve("e").createDirectories()
-        siblings.counted("/d", 3)
+        counted("/d", 3)
         askOnce()
         assertNotNull(siblings.find("/d/e"))
         siblings.changed("/d/e/file")
@@ -117,31 +124,114 @@ class SiblingsTest {
         siblings.changed("/d/file")
     }
 
+    /** The server answers a question about one file after so many milliseconds. */
+    private fun ask(name: String, milliseconds: Long = 50): Attributes? =
+        siblings.find("/d/$name") ?: siblings.timed {
+            pass(milliseconds)
+            Attributes(size = 7)
+        }.let { null }
+
     @Test
-    fun `a large folder is not listed`() {
-        siblings.counted("/d", 201)
-        askOnce()
-        askOnce()
-        repeat(201) { directory.resolve("$it").createFile() }
-        siblings.counted("/d", 2) // it has become larger since
+    fun `a larger folder is listed after more questions`() {
+        repeat(401) { directory.resolve("$it").createFile() }
+        counted("/d", 401)
+        repeat(3) { assertNull(ask("$it"), "$it") }
+        assertNotNull(ask("3"))
+        // The program goes on like that, so there is no need to find it out again.
+        for (index in 4..100) assertNotNull(ask("$index"))
+        pass(500)
+        assertEquals(listOf("PROPFIND /d/"), server.requestsOf { assertNotNull(ask("101")) })
+        pass(1000)
+        assertNull(ask("102"), "This may be another program")
+    }
+
+    @Test
+    fun `a folder can become larger`() {
+        repeat(401) { directory.resolve("$it").createFile() }
+        counted("/d", 2)
         askOnce()
         assertNotNull(siblings.find("/d/1"))
         pass(500)
-        askOnce()
-        askOnce()
+        assertNull(ask("2"))
+        repeat(20_000 - 400) { directory.resolve("new $it").createFile() }
+        counted("/d", 2)
+        assertNotNull(siblings.find("/d/1"), "This list was too long, but it is there")
+        pass(500)
+        repeat(200) { assertNull(ask("1", milliseconds = 0)) }
+    }
+
+    /** With each file, it does something that takes longer than to ask for it. A list would be too old soon. */
+    @Test
+    fun `a program that does more than to ask gets no list of a larger folder`() {
+        repeat(401) { directory.resolve("$it").createFile() }
+        counted("/d", 401)
+        repeat(20) {
+            assertNull(ask("$it"))
+            pass(100)
+        }
+        // This is noticed soon if it becomes faster.
+        assertNotNull((1..8).firstNotNullOfOrNull { ask("$it") })
+    }
+
+    @Test
+    fun `a list that took long is used for as long again`() {
+        for (name in listOf("a", "b")) directory.resolve(name).createFile()
+        for ((duration, use) in listOf(100L to 400L, 700L to 700L, 5000L to 2000L)) {
+            pass(1000)
+            counted("/d", 4)
+            askOnce()
+            server.beforeNext("PROPFIND /d/") { pass(duration) }
+            assertNotNull(siblings.find("/d/a"))
+            pass(use - 1)
+            assertEquals(emptyList(), server.requestsOf { assertNotNull(siblings.find("/d/b")) }, "$duration")
+            pass(1)
+            assertEquals(1, server.requestsOf { siblings.find("/d/b") }.size, "$duration")
+        }
+    }
+
+    /** It asks for them again if a program may not execute them, or if that needs more than a second. */
+    @Test
+    fun `what the kernel has just got with a list is not asked for again`() {
+        val listing = listing(300).apply {
+            add("folder", Attributes(isFolder = true))
+            add("link", Attributes(target = "", size = 3))
+        }
+        listing.duration = Duration.ofMillis(300).toNanos()
+        siblings.listed("/d", listing)
+        pass(599)
+        val requests = server.requestsOf {
+            for (index in 0..<300) assertEquals(Attributes(size = 7), siblings.find("/d/listed $index"))
+            assertEquals(true, siblings.find("/d/folder")?.isFolder)
+            assertFails(Failure.NotFound) { siblings.find("/d/x") }
+        }
+        assertEquals(emptyList(), requests)
+        // It does not say where a link leads, and has no ETags.
+        assertNull(siblings.find("/d/link"))
+        kernel.changed("/d/listed 1")
+        assertNull(siblings.find("/d/listed 1"))
+        siblings.forget("/d/listed 2")
+        assertFails(Failure.NotFound) { siblings.find("/d/listed 2") }
+    }
+
+    @Test
+    fun `a version is only in a list that was asked for by itself`() {
+        directory.resolve("listed 1").createFile()
+        siblings.listed("/d", listing(5))
+        assertNull(siblings.find("/d/listed 1", withETag = true))
+        assertEquals(client.find("/d/listed 1"), siblings.find("/d/listed 1", withETag = true))
     }
 
     @Test
     fun `only so many folders are remembered`() {
-        siblings.counted("/d", 2)
-        repeat(64) { siblings.counted("/$it", 2) }
+        counted("/d", 2)
+        repeat(64) { counted("/x$it", 2) }
         askOnce()
         askOnce()
     }
 
     @Test
     fun `without a list, each file is asked for`() {
-        siblings.counted("/d", 2)
+        counted("/d", 2)
         server.intercept = { 500 }
         askOnce()
         askOnce()
@@ -154,7 +244,7 @@ class SiblingsTest {
     @Test
     fun `a similar name can be the same file`() {
         directory.resolve("Stra\u00DFe").createFile()
-        siblings.counted("/d", 3)
+        counted("/d", 3)
         askOnce()
         for (name in listOf("STRASSE", "stra\u00DFe")) assertNull(siblings.find("/d/$name"), name)
         assertFails(Failure.NotFound) { siblings.find("/d/Stras") }

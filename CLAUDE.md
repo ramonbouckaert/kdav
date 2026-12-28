@@ -214,12 +214,16 @@ Rules that are easy to break:
 - Each request is a round trip, which can take longer than everything else, so none may be sent without need. The kernel
   and programs ask for one thing after the other, and these classes ask for what comes next at the same time:
   - `FoldersAhead` for all folders of a path when the kernel asks for the first.
-  - `Siblings` for a list of a small folder when the kernel asks for a second file in it.
+  - `Siblings` for a list of a folder when the kernel asks for a second file in it, or for more if it is large. The
+    kernel also asks again for each file of a list that it just got: after a second, and at once if a program wants to
+    know whether it may execute a file and may not. GNOME Files does that with every file. So `Siblings` also has the
+    last list that the kernel got, but without ETags, so nothing may take a version from there.
   - `FilesAhead` and `ListsAhead` for the next files or folders when a program goes through them in order, which
     `Succession` finds out. `Start` is a file's attributes and its first bytes in one request.
   - `ReadAhead` for the next part of a file. The kernel sends two reads at the same time, so they arrive in any order.
 
   This must not become a cache: answers are used within a second at most, and all but those of `Siblings` only once.
+  Only a list that took long is used longer, because it would otherwise be too old when it is there.
   None may be used if we have changed something since (`KernelView.hasChanged`). Whatever makes, moves or deletes
   something has to call `RemoteFiles.changed`.
 - The answer to a change has the ETag and the date of the new version, so `OpenFile` knows its attributes without

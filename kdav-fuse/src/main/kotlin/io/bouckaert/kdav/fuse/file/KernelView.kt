@@ -23,7 +23,7 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         /** Whether the kernel has these [attributes] too. */
         var isTold = false
 
-        /** Whether they are from the list of a folder, which has neither ETags nor where links lead. */
+        /** Whether they are from the list for the kernel, which has neither ETags nor where links lead. */
         var isFromList = false
 
         /** Whether they are what we have made of the file ourselves. */
@@ -95,6 +95,7 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         entry.set(found)
         entry.missing = missing
         entry.isFolder = found?.isFolder
+        entry.isFromList = found != null && found.isFile && found.etag == null
         return true
     }
 

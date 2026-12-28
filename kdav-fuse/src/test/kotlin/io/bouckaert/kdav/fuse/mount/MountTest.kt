@@ -198,6 +198,20 @@ abstract class MountTest(codings: List<Coding>) {
         assertEquals(listOf("PATCH /d/new", "GET /d/new"), read - "PROPFIND /d/new")
     }
 
+    /** If a program may not execute a file, the kernel does not believe what it has just got. It also forgets that. */
+    @Test
+    fun `programs can ask what they may do with every file`() {
+        repeat(150) { directory.resolve("$it").writeText("a") }
+        val script = """
+            |import os, time
+            |for name in os.listdir():
+            |    assert os.stat(name).st_size == 1 and not os.access(name, os.X_OK)
+            |    time.sleep(0.01)
+        """.trimMargin()
+        val requests = server.requestsOf { assertEquals("", shell("python3 -c \"$script\"")) }
+        assertTrue(requests.size < 30, "$requests")
+    }
+
     @Test
     fun `what was read once is not read again`() {
         directory.resolve("a").writeBytes(ByteArray(100_000))

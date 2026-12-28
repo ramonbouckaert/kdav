@@ -13,6 +13,8 @@ import java.io.DataOutputStream
 internal class Listing(
     /** What [KernelView.change] was before the server was asked for this. */
     val change: Long = 0,
+    /** When that was. */
+    val time: Long = 0,
 ) {
     private class Bytes : ByteArrayOutputStream() {
         fun from(position: Int) = DataInputStream(ByteArrayInputStream(buf, position, count - position))
@@ -20,6 +22,9 @@ internal class Listing(
 
     private val bytes = Bytes()
     private val output = DataOutputStream(bytes)
+
+    /** How long the server took, or zero if nobody has waited for all of that. */
+    var duration = 0L
 
     /** How many files there are. */
     var count = 0

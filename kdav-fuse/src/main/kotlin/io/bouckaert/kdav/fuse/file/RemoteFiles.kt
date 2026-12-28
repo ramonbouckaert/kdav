@@ -31,13 +31,15 @@ internal class RemoteFiles(
     /** The attributes of what is at [path], for the kernel. */
     fun attributes(path: String): Attributes {
         settle(path)
-        return kernel.tell(path) { folders.find(path) { siblings.find(path) } }
+        return kernel.tell(path) {
+            folders.find(path, { siblings.find(path) }) { siblings.timed { client.find(path) } }
+        }
     }
 
     fun list(path: String): Listing {
         settleIn(path)
         val listing = listsAhead.list(path)
-        siblings.counted(path, listing.count)
+        siblings.listed(path, listing)
         filesAhead.listed(path, listing)
         return listing
     }
@@ -62,8 +64,11 @@ internal class RemoteFiles(
             // If this is asked twice, the first answer was too old.
             if (!isAsked) start = startFor(path, told, isWritable)
             isAsked = false
-            start?.await()?.attributes?.copy(isExecutable = told.isExecutable)
-                ?: siblings.find(path) ?: client.find(path)
+            val found = start?.await()?.attributes?.copy(isExecutable = told.isExecutable)
+                ?: siblings.find(path, withETag = true) ?: client.find(path)
+            // The kernel looks for the file again if it is another version, and must not get the same old answer.
+            if (found.size != told.size || found.modified != told.modified) siblings.forget(path)
+            found
         }
         if (attributes.isFolder) throw FileException(Failure.IsFolder)
         if (!attributes.isFile) throw FileException(Failure.TooManyLinks)

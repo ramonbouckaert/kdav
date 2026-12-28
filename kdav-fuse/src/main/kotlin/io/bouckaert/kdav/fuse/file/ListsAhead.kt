@@ -36,7 +36,7 @@ internal class ListsAhead(
         /** Waits for the answer. Null if there is none, for whatever reason: who asks once more will see that. */
         fun await(): Listing? = try {
             val read = answer.get()
-            newListing(change).also { read(it::add) }
+            newListing(change, time).also { read(it::add) }
         } catch (_: ExecutionException) {
             null
         } catch (_: IOException) {
@@ -56,7 +56,10 @@ internal class ListsAhead(
     fun list(path: String): Listing {
         val question = synchronized(this) { next(path) }
         val listing = question?.await()?.takeUnless { kernel.hasChangedIn(path, it.change) }
-            ?: newListing(kernel.change).also { client.list(path, found = it::add) }
+            ?: newListing(kernel.change, now()).also {
+                client.list(path, found = it::add)
+                it.duration = now() - it.time
+            }
         synchronized(this) { remember(path, listing) }
         return listing
     }
@@ -89,7 +92,7 @@ internal class ListsAhead(
         if (names.size > 1) folders[path] = Folder(names)
     }
 
-    private fun newListing(change: Long) = Listing(change).apply {
+    private fun newListing(change: Long, time: Long) = Listing(change, time).apply {
         add(".", Attributes(isFolder = true))
         add("..", Attributes(isFolder = true))
     }
