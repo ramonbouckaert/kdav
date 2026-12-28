@@ -30,6 +30,12 @@ internal class Listing(
     var count = 0
         private set
 
+    /** Adds the two names that every folder has: for itself, and for the one that it is in. */
+    fun addDots() {
+        add(".", Attributes(isFolder = true))
+        add("..", Attributes(isFolder = true))
+    }
+
     fun add(name: String, attributes: Attributes) = with(output) {
         count++
         val kind = if (attributes.isFolder) FOLDER else if (attributes.target != null) LINK else 0

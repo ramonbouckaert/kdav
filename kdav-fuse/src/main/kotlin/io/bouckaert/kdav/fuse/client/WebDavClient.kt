@@ -81,8 +81,11 @@ internal class WebDavClient(
      * Like [list], but does not wait, and fails if the list is long. Whoever waits for the answer has to read it with
      * the function in it, because that takes too long for the thread that serves all connections.
      */
-    fun startListing(path: String): CompletableFuture<(found: (name: String, attributes: Attributes) -> Unit) -> Unit> {
-        val request = propfindRequest(path, depth = 1, PROPERTIES_IN_LIST)
+    fun startListing(
+        path: String,
+        withETags: Boolean = false,
+    ): CompletableFuture<(found: (name: String, attributes: Attributes) -> Unit) -> Unit> {
+        val request = propfindRequest(path, depth = 1, if (withETags) PROPERTIES else PROPERTIES_IN_LIST)
         request.setHeader("Accept-Encoding", codings.accepted)
         return http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_LIST)).thenApply { answer ->
             { found ->
@@ -110,11 +113,23 @@ internal class WebDavClient(
     /** Null if the server does not say. */
     fun quota(): Quota? {
         var quota: Quota? = null
-        propfind("/", depth = 0, QUOTA) { _, properties ->
-            properties.available?.let { quota = Quota(available = it, used = properties.used ?: 0) }
-        }
+        propfind("/", depth = 0, QUOTA) { _, properties -> quota = quotaIn(properties) }
         return quota
     }
+
+    /** Like [quota], but does not wait. It is not tried again if anything goes wrong. */
+    fun startQuota(): CompletableFuture<Quota?> {
+        val request = propfindRequest("/", depth = 0, QUOTA)
+        return http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_ANSWER)).thenApply {
+            it.check()
+            var quota: Quota? = null
+            readProperties(it.body().inputStream()) { _, properties -> quota = quotaIn(properties) }
+            quota
+        }
+    }
+
+    private fun quotaIn(properties: Properties): Quota? =
+        properties.available?.let { Quota(available = it, used = properties.used ?: 0) }
 
     /**
      * Reads a part of a file into the rest of [memory], from the version [etag] unless that is null. There are fewer

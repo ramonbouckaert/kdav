@@ -167,19 +167,20 @@ abstract class MountTest(codings: List<Coding>) {
         directory.resolve("a/b/c/d").createDirectories().resolve("file").writeText("hello")
         assertEquals("hello", shell("cat a/b/c/d/file"))
         Thread.sleep(1100)
-        val folders = listOf("/a", "/a/b", "/a/b/c", "/a/b/c/d").map { "PROPFIND $it" }
+        // The first one is in the list of the folder that it is in.
+        val folders = listOf("/a/b", "/a/b/c", "/a/b/c/d").map { "PROPFIND $it" }
         val all = CyclicBarrier(folders.size)
         server.intercept = {
             if (it in folders) all.await(10, TimeUnit.SECONDS)
             null
         }
         val requests = server.requestsOf { assertEquals("hello", shell("cat a/b/c/d/file")) }
-        assertEquals(folders, requests.filter { it in folders }.sorted())
+        assertEquals(folders, requests.filter { it.startsWith("PROPFIND /a") && "file" !in it }.sorted())
     }
 
     @Test
     fun `programs cause no more requests than they have to`() {
-        val folders = listOf("PROPFIND /", "PROPFIND /d")
+        val folders = listOf("PROPFIND /", "PROPFIND /d", "PROPFIND /d/")
         // Each time, the kernel has forgotten everything.
         fun requestsOf(script: String): List<String> {
             Thread.sleep(1100)
@@ -196,6 +197,31 @@ abstract class MountTest(codings: List<Coding>) {
         val read = requestsOf("echo x > new; cat new > /dev/null").dropWhile { it != "PATCH /d/new" }
         // If this computer is busy, it takes so long until the file is opened that we have to ask for it again.
         assertEquals(listOf("PATCH /d/new", "GET /d/new"), read - "PROPFIND /d/new")
+    }
+
+    /**
+     * For each folder, it wants to know how much room there is and whether there is a trash, and then what is in it. It
+     * also counts what is in the folders in it, from the last one to the first.
+     */
+    @Test
+    fun `GNOME Files does not wait long for a folder`() {
+        for (folder in 1..3) for (inner in 1..9) directory.resolve("d/$folder/$inner/x").createDirectories()
+        val script = """
+            |import os, sys, time
+            |def show(folder):
+            |    time.sleep(1.1)
+            |    os.stat(folder), os.statvfs(folder)
+            |    assert not os.path.exists(\"$folder/.Trash\") and not os.path.exists(\"$folder/.Trash-1000\")
+            |    for name in sorted(os.listdir(folder), reverse=True): os.listdir(folder + \"/\" + name)
+            |show(\"$folder/d/2\")
+            |show(\"$folder/d/\" + sys.argv[1])
+        """.trimMargin()
+        fun requestsOf(folder: String) =
+            server.requestsOf { assertEquals("", shell("python3 -c \"$script\" $folder")) }
+        requestsOf("2/9") // so that it knows how large they are
+        val requests = requestsOf("2/9")
+        assertTrue(requests.none { "Trash" in it }, "$requests")
+        assertTrue(requests.size <= 24, "${requests.size}: $requests")
     }
 
     /** If a program may not execute a file, the kernel does not believe what it has just got. It also forgets that. */

@@ -3,6 +3,7 @@ package io.bouckaert.kdav.fuse.file
 import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.StatusException
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
 
 /**
  * What the kernel has been told about files. It remembers that for a second, together with what it has read, and does
@@ -40,6 +41,9 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         }
     }
 
+    /** What the server is being asked for, by paths. */
+    private val asking = HashMap<String, CountDownLatch>()
+
     /** How often we have changed anything. */
     private var changes = 0L
 
@@ -68,12 +72,33 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
 
     /** Like the other one, but uses what we have made of the file for as long as [ours]. */
     private fun find(path: String, ours: Long, find: () -> Attributes): Attributes {
-        synchronized(this) {
-            known[path]?.takeIf { it.isYounger(if (it.isOurs) ours else RECENT) }?.let { entry ->
-                entry.missing?.let { throw it }
-                entry.attributes?.takeUnless { _ -> entry.isFromList }?.let { return it }
-            }
+        val asked = CountDownLatch(1)
+        val other = synchronized(this) {
+            recent(path, ours)?.let { return it }
+            asking.putIfAbsent(path, asked)
         }
+        if (other != null) {
+            // Programs can ask for the same file in several threads.
+            other.await()
+            return recent(path, ours) ?: ask(path, find)
+        }
+        try {
+            return ask(path, find)
+        } finally {
+            synchronized(this) { asking.remove(path) }
+            asked.countDown()
+        }
+    }
+
+    /** What was found just now. Fails if that was nothing, and is null if nobody has asked. */
+    @Synchronized
+    private fun recent(path: String, ours: Long): Attributes? {
+        val entry = known[path]?.takeIf { it.isYounger(if (it.isOurs) ours else RECENT) } ?: return null
+        entry.missing?.let { throw it }
+        return entry.attributes?.takeUnless { entry.isFromList }
+    }
+
+    private fun ask(path: String, find: () -> Attributes): Attributes {
         repeat(TRIES) {
             val before = synchronized(this) { changes }
             val attributes = try {

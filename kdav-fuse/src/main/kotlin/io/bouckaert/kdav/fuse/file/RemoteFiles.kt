@@ -14,8 +14,9 @@ internal class RemoteFiles(
     private val blocks: Blocks = Blocks(),
     private val now: () -> Long = System::nanoTime,
 ) : AutoCloseable {
-    private val folders = FoldersAhead(client, now)
     private val siblings = Siblings(client, kernel, now)
+    private val folders = FoldersAhead(client, siblings::askAhead, now)
+    private val quotaAhead = QuotaAhead(client, kernel, now)
     private val filesAhead = FilesAhead(client, kernel, now)
     private val listsAhead = ListsAhead(client, kernel, now)
 
@@ -32,13 +33,14 @@ internal class RemoteFiles(
     fun attributes(path: String): Attributes {
         settle(path)
         return kernel.tell(path) {
+            if (path == "/") quotaAhead.askAhead()
             folders.find(path, { siblings.find(path) }) { siblings.timed { client.find(path) } }
         }
     }
 
     fun list(path: String): Listing {
         settleIn(path)
-        val listing = listsAhead.list(path)
+        val listing = listsAhead.list(path) { siblings.listing(path) }
         siblings.listed(path, listing)
         filesAhead.listed(path, listing)
         return listing
@@ -254,7 +256,7 @@ internal class RemoteFiles(
     }
 
     /** How much room there is. Servers do not have to know that, but programs want to. */
-    fun quota(): Quota = client.quota() ?: Quota(available = 1L shl 50, used = 0)
+    fun quota(): Quota = quotaAhead.find() ?: Quota(available = 1L shl 50, used = 0)
 
     private fun settle(path: String) = synchronized(open) { open[path] }?.settle()
 

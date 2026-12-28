@@ -147,6 +147,9 @@ class WebDavClientTest {
         repeat(3) { directory.resolve("$it").writeText("x".repeat(it)) }
         val sizes = buildMap { client.startListing("/").get()() { name, attributes -> put(name, attributes.size) } }
         assertEquals(mapOf("0" to 0L, "1" to 1L, "2" to 2L), sizes)
+        client.startListing("/", withETags = true).get()() { name, attributes ->
+            assertEquals(client.find("/$name"), attributes)
+        }
         assertRefused(404) { client.startListing("/x").get()() { _, _ -> } }
         val long = FakeServer.multiStatus(FakeServer.resource("/" + "a".repeat(200_000)))
         FakeServer.always(long).use {
@@ -247,6 +250,11 @@ class WebDavClientTest {
         FakeServer.always(FakeServer.found("/", "<quota-available-bytes>5</quota-available-bytes>")).use {
             val unused = assertNotNull(WebDavClient(it.url).quota())
             assertEquals(5L to 0L, unused.available to unused.used)
+        }
+        assertEquals(quota.available > 0, assertNotNull(client.startQuota().get()).available > 0)
+        FakeServer.always(FakeServer.found("/", "")).use { assertNull(WebDavClient(it.url).startQuota().get()) }
+        FakeServer.always("HTTP/1.1 500 Internal Server Error\nContent-Length: 0\n\n").use {
+            assertFailsWith<ExecutionException> { WebDavClient(it.url).startQuota().get() }
         }
     }
 

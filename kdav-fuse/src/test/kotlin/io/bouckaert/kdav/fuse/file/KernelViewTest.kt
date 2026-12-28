@@ -2,7 +2,9 @@ package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.StatusException
+import java.io.IOException
 import java.time.Duration
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -36,6 +38,47 @@ class KernelViewTest {
         assertEquals(1, searches)
         pass(Duration.ofSeconds(1))
         assertEquals(new, view.tell("/a", find(new)))
+    }
+
+    /** Calls [first], and then [second] in another thread while the first one waits for the server. */
+    private fun atTheSameTime(first: (whenAsked: () -> Unit) -> Unit, second: () -> Unit) {
+        lateinit var other: Thread
+        first {
+            other = thread { second() }
+            while (other.state != Thread.State.WAITING) Thread.sleep(1)
+        }
+        other.join()
+    }
+
+    /** GNOME Files opens a folder and asks for its attributes in many threads, all at the same time. */
+    @Test
+    fun `several threads need the server only once`() {
+        var second: Attributes? = null
+        atTheSameTime({ whenAsked ->
+            view.tell("/a") {
+                whenAsked()
+                old
+            }
+        }) { second = view.tell("/a", find(new)) }
+        assertEquals(old, second)
+        assertEquals(0, searches)
+    }
+
+    /** The next one could have to wait for just as long, and the one after that too. */
+    @Test
+    fun `a thread waits for another one only once`() {
+        var second: Attributes? = null
+        assertFailsWith<IOException> {
+            atTheSameTime({ whenAsked ->
+                try {
+                    view.tell("/a") { throw IOException("The connection was lost").also { whenAsked() } }
+                } finally {
+                    while (second == null) Thread.sleep(1)
+                }
+            }) { second = view.tell("/a", find(new)) }
+        }
+        assertEquals(new, second)
+        assertEquals(1, searches)
     }
 
     /** Before a program makes a file, it mostly looks whether there is one, and then the kernel does too. */

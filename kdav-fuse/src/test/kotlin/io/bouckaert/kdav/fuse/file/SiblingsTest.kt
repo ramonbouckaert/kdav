@@ -8,11 +8,14 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SiblingsTest {
     private val server = TestServer()
@@ -224,9 +227,96 @@ class SiblingsTest {
     @Test
     fun `only so many folders are remembered`() {
         counted("/d", 2)
-        repeat(64) { counted("/x$it", 2) }
+        repeat(256) { counted("/x$it", 2) }
         askOnce()
         askOnce()
+    }
+
+    @Test
+    fun `a small folder can be asked for before anybody needs it`() {
+        directory.resolve("a").createFile()
+        assertFalse(siblings.askAhead("/d"), "nobody knows how many files there are")
+        counted("/d", 201)
+        assertFalse(siblings.askAhead("/d"))
+        counted("/d", 200)
+        val requests = server.requestsOf {
+            repeat(2) { assertTrue(siblings.askAhead("/d")) }
+            assertNotNull(siblings.find("/d/a", withETag = true)?.etag)
+            assertFails(Failure.NotFound) { siblings.find("/d/x") }
+        }
+        assertEquals(listOf("PROPFIND /d/"), requests)
+        pass(1000)
+        askOnce()
+        // A list for the kernel has no ETags.
+        siblings.listed("/d", listing(1))
+        assertEquals(1, server.requestsOf { siblings.askAhead("/d").also { siblings.find("/d/a") } }.size)
+    }
+
+    @Test
+    fun `a list that nobody needs is not kept`() {
+        counted("/d", 2)
+        siblings.askAhead("/d")
+        Thread.sleep(500) // until it is there
+        pass(500)
+        assertNull(siblings.listing("/d"))
+        askOnce()
+        siblings.created("/new")
+        pass(500)
+        assertNull(siblings.listing("/new"))
+    }
+
+    /** It cannot be compressed much. */
+    private fun longName() = Random.nextBytes(120).toHexString()
+
+    /** File managers look for `.Trash` there, and most programs never list it. */
+    @Test
+    fun `the first folder is tried`() {
+        assertTrue(siblings.askAhead("/"))
+        assertEquals(true, siblings.find("/d")?.isFolder)
+        assertFails(Failure.NotFound) { siblings.find("/.Trash") }
+        for (status in listOf(500, null)) {
+            pass(1000)
+            // It has become too large since, or the server has a problem.
+            if (status == null) repeat(1500) { server.directory.resolve(longName()).createFile() }
+            server.intercept = { status }
+            assertTrue(siblings.askAhead("/"))
+            assertNull(siblings.find("/d"))
+            server.intercept = { null }
+            pass(1000)
+            assertFalse(siblings.askAhead("/"), "$status")
+            pass(Duration.ofMinutes(10).toMillis())
+        }
+    }
+
+    private fun namesIn(listing: Listing?): Set<String>? = listing?.let {
+        buildSet { it.forEachFrom(0) { name, _, _ -> true.also { add(name) } } }
+    }
+
+    /** Somebody goes from a folder to the one that it is in, which has just been asked for. */
+    @Test
+    fun `the kernel gets a list that is there already, but only once`() {
+        directory.resolve("a").createFile()
+        assertNull(siblings.listing("/d"))
+        counted("/d", 2)
+        assertNull(siblings.listing("/d"))
+        siblings.askAhead("/d")
+        val listing = assertNotNull(siblings.listing("/d"))
+        assertEquals(setOf(".", "..", "a"), namesIn(listing))
+        siblings.listed("/d", listing)
+        assertNotNull(siblings.find("/d/a", withETag = true), "It still has the ETags")
+        assertNull(siblings.listing("/d"))
+        pass(500)
+        siblings.askAhead("/d")
+        kernel.changed("/d/b")
+        assertNull(siblings.listing("/d"))
+        pass(500)
+        siblings.askAhead("/d")
+        siblings.listed("/d", listing(1))
+        assertNull(siblings.listing("/d"), "The kernel has a newer one")
+        pass(500)
+        server.intercept = { 500 }
+        siblings.askAhead("/d")
+        assertNull(siblings.listing("/d"))
     }
 
     @Test

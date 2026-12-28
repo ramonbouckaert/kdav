@@ -8,6 +8,8 @@ import kotlin.io.path.createFile
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 
 /** A program goes through folders that are next to each other, like `find` does. */
 class ListsAheadTest {
@@ -60,6 +62,22 @@ class ListsAheadTest {
         // This is only somewhere else, and nothing is used twice.
         assertEquals(listOf(20), asked(1) { list(20) })
         assertEquals(listOf(3), asked(1) { list(3) })
+    }
+
+    @Test
+    fun `it can go back`() {
+        assertEquals(listOf(30), asked(1) { list(30) })
+        assertEquals(listOf(27, 28, 29), asked(3) { list(29) })
+        assertEquals(listOf(24, 25, 26), asked(3) { list(28) })
+    }
+
+    @Test
+    fun `something else can know a list`() {
+        val known = Listing()
+        list(0)
+        assertNotSame(known, lists.list("/${names[1]}") { known }, "This was asked for by itself")
+        awaitAnswers()
+        assertEquals(emptyList(), asked(0) { assertSame(known, lists.list("/x") { known }) })
     }
 
     @Test

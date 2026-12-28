@@ -37,6 +37,21 @@ class SuccessionTest {
         assertEquals(listOf("c"), succession.after("a"))
     }
 
+    /** GNOME Files counts what is in the folders that it shows from the last one to the first, in its own order. */
+    @Test
+    fun `it can also go back`() {
+        val names = listOf("x 9", "B", "x 10", "a", "c")
+        fun assertAfter(expected: List<String>, vararg used: String) {
+            val succession = Succession(names, startsWithFirst = true, goesBack = true)
+            assertEquals(expected, used.map(succession::after).last())
+        }
+        assertAfter(listOf("c", "B", "a"), "x 10", "x 9")
+        assertAfter(listOf("a"), "c", "B")
+        assertAfter(listOf("x 10", "B", "x 9"), "c", "a")
+        assertAfter(emptyList(), "x 10")
+        assertAfter(emptyList(), "B", "a", "x 9")
+    }
+
     @Test
     fun `nothing is known about what is not in order`() {
         val names = listOf("a", "b", "c", "d")

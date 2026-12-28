@@ -13,8 +13,17 @@ import java.util.concurrent.ExecutionException
  * It does not say where it is going, so this guesses that it is the folder that was used last. The answers are not kept
  * for later. The kernel gets each of them once, when it asks for that folder, which it does at once if the guess was
  * right.
+ *
+ * Somebody who looks through folders often goes to one that is next to the last one. File managers also look for a few
+ * names in the first folder each time. So for these two, this rather wants to [list] what is in them, which takes no
+ * longer if that is not much.
  */
-internal class FoldersAhead(private val client: WebDavClient, private val now: () -> Long = System::nanoTime) {
+internal class FoldersAhead(
+    private val client: WebDavClient,
+    /** Asks for everything in a folder, and does not wait. False if it is not worth it. */
+    private val list: (folder: String) -> Boolean = { false },
+    private val now: () -> Long = System::nanoTime,
+) {
     private inner class Question(path: String) {
         private val time = now()
         private val answer: CompletableFuture<Attributes> = client.startFinding(path)
@@ -59,7 +68,12 @@ internal class FoldersAhead(private val client: WebDavClient, private val now: (
     @Synchronized
     private fun askBelow(path: String) {
         questions.values.removeIf { !it.isCurrent }
-        for (folder in wayFrom(path)) if (folder !in questions) questions[folder] = Question(folder)
+        val way = wayFrom(path)
+        for (folder in way) {
+            val parent = folderOf(folder)
+            val isListed = (parent == "/" || folder == way.last()) && list(parent)
+            if (!isListed && folder !in questions) questions[folder] = Question(folder)
+        }
     }
 
     /** The next folders on the way from [path] to the one in it that was used last. */

@@ -1,6 +1,5 @@
 package io.bouckaert.kdav.fuse.file
 
-import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import java.io.IOException
 import java.time.Duration
@@ -19,7 +18,7 @@ internal class ListsAhead(
     private inner class Folder(names: List<String>) {
         private val time = now()
         val isCurrent get() = now() - time < REMEMBERED
-        val succession = Succession(names, startsWithFirst = true)
+        val succession = Succession(names, startsWithFirst = true, goesBack = true)
 
         /** How many lists to ask for. */
         var count = FIRST
@@ -36,7 +35,10 @@ internal class ListsAhead(
         /** Waits for the answer. Null if there is none, for whatever reason: who asks once more will see that. */
         fun await(): Listing? = try {
             val read = answer.get()
-            newListing(change, time).also { read(it::add) }
+            Listing(change, time).also {
+                it.addDots()
+                read(it::add)
+            }
         } catch (_: ExecutionException) {
             null
         } catch (_: IOException) {
@@ -52,11 +54,12 @@ internal class ListsAhead(
     /** What nobody has looked into yet, by paths. */
     private val questions = HashMap<String, Question>()
 
-    /** What is in the folder at [path], which a program wants to know. */
-    fun list(path: String): Listing {
+    /** What is in the folder at [path], which a program wants to know. Something else may [know] it already. */
+    fun list(path: String, know: () -> Listing? = { null }): Listing {
         val question = synchronized(this) { next(path) }
-        val listing = question?.await()?.takeUnless { kernel.hasChangedIn(path, it.change) }
-            ?: newListing(kernel.change, now()).also {
+        val listing = question?.await()?.takeUnless { kernel.hasChangedIn(path, it.change) } ?: know()
+            ?: Listing(kernel.change, now()).also {
+                it.addDots()
                 client.list(path, found = it::add)
                 it.duration = now() - it.time
             }
@@ -90,11 +93,6 @@ internal class ListsAhead(
             true
         }
         if (names.size > 1) folders[path] = Folder(names)
-    }
-
-    private fun newListing(change: Long, time: Long) = Listing(change, time).apply {
-        add(".", Attributes(isFolder = true))
-        add("..", Attributes(isFolder = true))
     }
 
     private companion object {

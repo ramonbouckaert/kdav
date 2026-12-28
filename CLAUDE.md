@@ -213,16 +213,24 @@ Rules that are easy to break:
   error has to reach the program at its next write, flush or close.
 - Each request is a round trip, which can take longer than everything else, so none may be sent without need. The kernel
   and programs ask for one thing after the other, and these classes ask for what comes next at the same time:
-  - `FoldersAhead` for all folders of a path when the kernel asks for the first.
+  - `FoldersAhead` for all folders of a path when the kernel asks for the first. For the first folder and the one around
+    the last, it rather gets a list from `Siblings.askAhead` if they are small. File managers go to folders next to the
+    last one, and look for `.Trash` in the first one each time. If they then want what is in such a folder, they get
+    that list too, once.
+  - `QuotaAhead` for how much room there is, together with the first folder, for as long as programs need that.
   - `Siblings` for a list of a folder when the kernel asks for a second file in it, or for more if it is large. The
     kernel also asks again for each file of a list that it just got: after a second, and at once if a program wants to
     know whether it may execute a file and may not. GNOME Files does that with every file. So `Siblings` also has the
     last list that the kernel got, but without ETags, so nothing may take a version from there.
   - `FilesAhead` and `ListsAhead` for the next files or folders when a program goes through them in order, which
-    `Succession` finds out. `Start` is a file's attributes and its first bytes in one request.
+    `Succession` finds out. `Start` is a file's attributes and its first bytes in one request. GNOME Files goes through
+    the folders in a folder from the last one to the first, to count what is in them.
   - `ReadAhead` for the next part of a file. The kernel sends two reads at the same time, so they arrive in any order.
 
-  This must not become a cache: answers are used within a second at most, and all but those of `Siblings` only once.
+  If several threads ask for the same file at the same time, `KernelView` sends one request for all of them.
+
+  This must not become a cache: answers are used within a second at most, and all but those of `Siblings` and
+  `QuotaAhead` only once.
   Only a list that took long is used longer, because it would otherwise be too old when it is there.
   None may be used if we have changed something since (`KernelView.hasChanged`). Whatever makes, moves or deletes
   something has to call `RemoteFiles.changed`.

@@ -66,6 +66,26 @@ class FoldersAheadTest {
         }
     }
 
+    /** Somebody often goes to a folder that is next to the last one, and file managers look for names in the first. */
+    @Test
+    fun `the first folder and the one around the last are rather listed`() {
+        val listed = mutableListOf<String>()
+        var refused = ""
+        val folders = FoldersAhead(client, { folder -> (folder != refused).also { listed += folder } }) { now }
+        for (folder in way) folders.find(folder)
+        listed.clear()
+        assertEquals(listOf("/", "/a/b"), asked(2) { folders.find("/") }, "the others are in these lists")
+        assertEquals(listOf("/", "/a/b"), listed)
+        awaitAnswers()
+        pass(Duration.ofSeconds(1))
+        refused = "/a/b"
+        assertEquals(listOf("/", "/a/b", "/a/b/c"), asked(3) { folders.find("/") })
+        awaitAnswers()
+        pass(Duration.ofSeconds(1))
+        refused = "/"
+        assertEquals(listOf("/", "/a", "/a/b"), asked(3) { folders.find("/") })
+    }
+
     @Test
     fun `an answer is used once, and only within a second`() {
         walk()
