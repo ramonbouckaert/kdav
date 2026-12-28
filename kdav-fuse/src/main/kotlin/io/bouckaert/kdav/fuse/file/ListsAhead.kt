@@ -3,7 +3,6 @@ package io.bouckaert.kdav.fuse.file
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import java.io.IOException
 import java.time.Duration
-import java.util.concurrent.ExecutionException
 
 /**
  * Lists folders, and asks for the lists of the next ones when a program goes through one after the other, like `find`
@@ -25,31 +24,26 @@ internal class ListsAhead(
     }
 
     private inner class Question(path: String) {
-        private val time = now()
         val change = kernel.change
-        private val answer = client.startListing(path)
+        private val answer = EarlyAnswer(now) { client.startListing(path) }
+        val isCurrent get() = answer.isCurrent
 
-        /** An answer that is still to come is as new as that to any other question. */
-        val isCurrent get() = !answer.isDone || now() - time < CURRENT
-
-        /** Waits for the answer. Null if there is none, for whatever reason: who asks once more will see that. */
-        fun await(): Listing? = try {
-            val read = answer.get()
-            Listing(change, time).also {
-                it.addDots()
-                read(it::add)
+        /** Like [EarlyAnswer.awaitOrNull]. */
+        fun await(): Listing? {
+            val read = answer.awaitOrNull() ?: return null
+            return try {
+                Listing(change, answer.time).also {
+                    it.addDots()
+                    read(it::add)
+                }
+            } catch (_: IOException) {
+                null
             }
-        } catch (_: ExecutionException) {
-            null
-        } catch (_: IOException) {
-            null
         }
     }
 
     /** Those that a program has looked into last, by their paths. */
-    private val folders = object : LinkedHashMap<String, Folder>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<String, Folder>) = size > MAX_FOLDERS
-    }
+    private val folders = LastUsed<Folder>(MAX_FOLDERS)
 
     /** What nobody has looked into yet, by paths. */
     private val questions = HashMap<String, Question>()
@@ -105,9 +99,6 @@ internal class ListsAhead(
 
         /** At the same time. */
         const val MAX_QUESTIONS = 8
-
-        /** For how long an answer can be used. */
-        val CURRENT = Duration.ofSeconds(1).toNanos()
 
         /** After this, a program is not likely to go on. */
         val REMEMBERED = Duration.ofMinutes(10).toNanos()

@@ -74,7 +74,7 @@ internal class WebDavClient(
     private fun properties(withETags: Boolean = true) =
         PROPERTIES + (if (hasExactTimes) MODIFIED.element() else "") + if (withETags) "<getetag/>" else ""
 
-    private fun notFound(path: String) = StatusException(NOT_FOUND, "PROPFIND $path")
+    private fun notFound(path: String) = StatusException(Status.NOT_FOUND, "PROPFIND $path")
 
     /**
      * Calls [found] with the name of everything in the folder at [path]. ETags are a large part of the answer, so they
@@ -191,7 +191,7 @@ internal class WebDavClient(
     }
 
     private fun opening(response: HttpResponse<Int>, memory: ByteBuffer, coding: Coding?): Opening? {
-        if (response.statusCode() != PARTIAL) return null
+        if (response.statusCode() != Status.PARTIAL_CONTENT) return null
         val attributes = Attributes(
             size = ContentRange.parse(response.header("Content-Range"), coding)?.size ?: return null,
             modified = response.version.modified ?: return null,
@@ -215,11 +215,13 @@ internal class WebDavClient(
     /** What has arrived, if that is from the version [etag] or if that is null. It was asked for with this [coding]. */
     private fun part(response: HttpResponse<Int>, etag: String?, coding: Coding?): Part {
         // After the end, or if the file is empty, there is nothing.
-        if (response.statusCode() == AFTER_END) return Part(0, etag, isEnd = true)
+        if (response.statusCode() == Status.AFTER_END) return Part(0, etag, isEnd = true)
         response.check()
-        if (response.statusCode() != PARTIAL) return Part(0, response.etag, isEnd = true)
+        if (response.statusCode() != Status.PARTIAL_CONTENT) return Part(0, response.etag, isEnd = true)
         // A cache on the way may not know If-Match. Parts of different versions must not be put together.
-        if (etag != null && response.etag != etag) throw StatusException(CHANGED, response.request().toString())
+        if (etag != null && response.etag != etag) {
+            throw StatusException(Status.CONDITION_FAILED, response.request().toString())
+        }
         val range = ContentRange.parse(response.header("Content-Range"), coding)
         return Part(response.body(), response.etag, isEnd = range?.isEnd == true, range?.size)
     }
@@ -401,7 +403,7 @@ internal class WebDavClient(
 
     /** What comes with a failure is read and forgotten, because otherwise the connection could not be used again. */
     private fun stream() = HttpResponse.BodyHandler<InputStream> { response ->
-        if (response.statusCode() in SUCCESS) decoded(AnswerStream(patience), response.headers())
+        if (response.statusCode() in Status.SUCCESS) decoded(AnswerStream(patience), response.headers())
         else BodySubscribers.replacing(InputStream.nullInputStream())
     }
 
@@ -424,17 +426,17 @@ internal class WebDavClient(
         val handler = BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_ANSWER)
         val response = http.send(request, handler, isRepeatable, extraTime)
         response.check()
-        if (response.statusCode() == MULTI_STATUS) {
+        if (response.statusCode() == Status.MULTI_STATUS) {
             if (response.headers().codings.isNotEmpty()) throw ProtocolException("The server has compressed the answer")
             // This means nothing by itself. Mostly, something has gone wrong.
             val statuses = readStatuses(response.body().inputStream()).ifEmpty { throw IOException("No status") }
-            statuses.find { it !in SUCCESS }?.let { throw StatusException(it, response.request().toString()) }
+            statuses.find { it !in Status.SUCCESS }?.let { throw StatusException(it, response.request().toString()) }
         }
         return response
     }
 
     private fun HttpResponse<*>.check() {
-        if (statusCode() !in SUCCESS) throw StatusException(statusCode(), request().toString())
+        if (statusCode() !in Status.SUCCESS) throw StatusException(statusCode(), request().toString())
     }
 
     /** The value of the header with this [name], or nothing if there is none. */
@@ -465,12 +467,6 @@ internal class WebDavClient(
 
         val PROPERTIES = "<resourcetype/><getcontentlength/><getlastmodified/><reftarget/>" + EXECUTABLE.element()
         const val QUOTA = "<quota-available-bytes/><quota-used-bytes/>"
-
-        const val PARTIAL = 206
-        const val MULTI_STATUS = 207
-        const val NOT_FOUND = 404
-        const val CHANGED = 412
-        const val AFTER_END = 416
 
         fun QName.element() = "<$localPart xmlns=\"$namespaceURI\"/>"
 

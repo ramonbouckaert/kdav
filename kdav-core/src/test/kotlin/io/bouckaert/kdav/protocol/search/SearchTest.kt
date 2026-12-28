@@ -53,6 +53,15 @@ class SearchTest {
     }
 
     @Test
+    fun `the depth is like that in the header`() = webDavTest {
+        send("MKCOL", "/c")
+        for (path in listOf("/c/a", "/b")) send("PUT", path, "x")
+        val found = search(searchBody(scopes = scope("/", "Infinity"))).hrefs
+        assertEquals(listOf("/", "/b", "/c/", "/c/a"), found.sorted())
+        assertEquals(400, requestSearch(searchBody(scopes = scope("/", "2"))).status.value)
+    }
+
+    @Test
     fun `things can be found by name`() = webDavTest {
         send("MKCOL", "/Reports")
         for (path in listOf("/Reports/a.txt", "/Reports/my%20report.txt", "/other")) send("PUT", path, "x")

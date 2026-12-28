@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.fuse
 
 import io.bouckaert.kdav.fuse.client.Login
+import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import io.bouckaert.kdav.fuse.file.RemoteFiles
@@ -53,8 +54,8 @@ private fun check(client: WebDavClient, url: String) {
     } catch (e: StatusException) {
         throw Failed(
             when (e.status) {
-                UNAUTHORIZED -> "$url needs another user name or password"
-                NOT_FOUND -> "There is no folder at $url"
+                Status.UNAUTHORIZED -> "$url needs another user name or password"
+                Status.NOT_FOUND -> "There is no folder at $url"
                 else -> "The server refuses: ${e.message}"
             },
         )
@@ -79,6 +80,3 @@ private fun fail(message: String, status: Int = 1): Nothing {
     System.err.println(message)
     exitProcess(status)
 }
-
-private const val UNAUTHORIZED = 401
-private const val NOT_FOUND = 404

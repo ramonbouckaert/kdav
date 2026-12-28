@@ -50,7 +50,7 @@ internal class Http(private val login: Login?, isSecure: Boolean, private val pa
                 Thread.sleep(RETRY_DELAY shl attempts++)
                 continue
             }
-            if (response.statusCode() != UNAUTHORIZED || logins++ == MAX_LOGINS || !learn(response, hadLogin)) {
+            if (response.statusCode() != Status.UNAUTHORIZED || logins++ == MAX_LOGINS || !learn(response, hadLogin)) {
                 return response
             }
         }
@@ -91,7 +91,6 @@ internal class Http(private val login: Login?, isSecure: Boolean, private val pa
         val unused: SSLContext get() = SSLContext.getInstance("TLS").apply { init(null, emptyArray(), null) }
 
         val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(10)
-        const val UNAUTHORIZED = 401
         const val RETRIES = 3
 
         /** In milliseconds. Doubled each time. */

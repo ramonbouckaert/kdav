@@ -82,10 +82,12 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
         return placeOf(parent, path.name) ?: throw StoreException(Reason.NameNotAllowed)
     }
 
-    /** Where to put a copy of [source], or [source] itself. */
-    fun destination(source: Entry, path: ResourcePath): Path {
-        // Replacing it would delete the source.
-        if (pathOf(source).isWithin(stored(path))) throw StoreException(Reason.Forbidden)
+    /** Where to put a copy of [source], or [source] itself if this [isMove]. */
+    fun destination(source: Entry, path: ResourcePath, isMove: Boolean = false): Path {
+        val from = pathOf(source)
+        val to = stored(path)
+        // Replacing it would delete the source, and nothing can be moved into itself.
+        if (from.isWithin(to) || isMove && to.isWithin(from)) throw StoreException(Reason.Forbidden)
         return newMember(path)
     }
 

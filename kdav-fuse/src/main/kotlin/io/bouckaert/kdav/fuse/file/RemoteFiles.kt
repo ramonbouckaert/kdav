@@ -2,6 +2,7 @@ package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.Quota
+import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import java.io.IOException
@@ -110,7 +111,7 @@ internal class RemoteFiles(
         val attributes = try {
             client.create(path)
         } catch (e: StatusException) {
-            if (e.status != CONDITION_FAILED) throw e
+            if (e.status != Status.CONDITION_FAILED) throw e
             if (isExclusive) throw FileException(Failure.Exists)
             return open(path, isWritable, isAppending, clears)
         }
@@ -176,7 +177,7 @@ internal class RemoteFiles(
         val attributes = try {
             client.createFolder(path)
         } catch (e: StatusException) {
-            throw if (e.status == NOT_ALLOWED) FileException(Failure.Exists) else e
+            throw if (e.status == Status.NOT_ALLOWED) FileException(Failure.Exists) else e
         }
         kernel.changed(path, attributes)
         changed(path)
@@ -272,7 +273,7 @@ internal class RemoteFiles(
     private fun findOrNull(path: String): Attributes? = try {
         client.find(path)
     } catch (e: StatusException) {
-        if (e.status == NOT_FOUND) null else throw e
+        if (e.status == Status.NOT_FOUND) null else throw e
     }
 
     /** Does [action], which looks at something and changes it only if it is still like that, until it is. */
@@ -281,7 +282,7 @@ internal class RemoteFiles(
             try {
                 return action(it)
             } catch (e: StatusException) {
-                if (e.status != CONDITION_FAILED) throw e
+                if (e.status != Status.CONDITION_FAILED) throw e
             }
         }
         throw FileException(Failure.Busy)
@@ -310,8 +311,5 @@ internal class RemoteFiles(
 
         /** How many files a folder can have if the kernel's attributes of them are remembered. */
         const val MAX_REMEMBERED = 1000
-        const val NOT_FOUND = 404
-        const val NOT_ALLOWED = 405
-        const val CONDITION_FAILED = 412
     }
 }

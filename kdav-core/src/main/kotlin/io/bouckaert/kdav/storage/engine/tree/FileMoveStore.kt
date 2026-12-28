@@ -45,8 +45,7 @@ internal class FileMoveStore(
         check: (source: Resource, destination: Resource?) -> Unit,
     ): TransferResult = session.io {
         val source = files.existing(from)
-        if (files.stored(to).isWithin(files.pathOf(source))) throw StoreException(Reason.Forbidden)
-        val target = files.destination(source, to)
+        val target = files.destination(source, to, isMove = true)
         coordinator.changeAffected({ renaming.find(source.path, target) }) { rename ->
             val replaced = rename.replaced
             val isSameFile = replaced?.isSameFile(rename.source) == true

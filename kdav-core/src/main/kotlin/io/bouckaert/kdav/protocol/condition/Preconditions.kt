@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.protocol.condition
 
 import io.bouckaert.kdav.compression.Coding
+import io.bouckaert.kdav.protocol.compression.ENTITY_TAG
 import io.bouckaert.kdav.protocol.compression.withAnyCoding
 import io.bouckaert.kdav.protocol.compression.withCoding
 import io.bouckaert.kdav.protocol.failure.ConditionFailedException
@@ -74,7 +75,7 @@ private class ConditionalHeaders(private val headers: Headers) {
     private fun date(name: String): Long? = headers.getAll(name)?.singleOrNull()?.let(::parseHttpDate)?.epochSecond
 
     private companion object {
-        val entityTag = Regex("""(W/)?("[^"]*")""")
+        val entityTag = Regex("""(W/)?($ENTITY_TAG)""")
     }
 }
 

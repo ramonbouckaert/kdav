@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Place
+import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import java.nio.ByteBuffer
@@ -40,13 +41,13 @@ internal class Handle(
         return try {
             read(path, wanted, memory, offset)
         } catch (e: StatusException) {
-            if (e.status != NOT_FOUND && (e.status != CHANGED || wanted == null)) throw e
+            if (e.status != Status.NOT_FOUND && (e.status != Status.CONDITION_FAILED || wanted == null)) throw e
             // We may just be moving or changing the file. This waits until that is done, and then nobody here can do it
             // again until the program has got something.
             synchronized(file) {
                 file.settle()
-                if (e.status == NOT_FOUND && file.path == path) throw e
-                readAgain(memory, offset, old = wanted.takeIf { e.status == CHANGED })
+                if (e.status == Status.NOT_FOUND && file.path == path) throw e
+                readAgain(memory, offset, old = wanted.takeIf { e.status == Status.CONDITION_FAILED })
             }
         }
     }
@@ -67,7 +68,7 @@ internal class Handle(
             try {
                 return read(file.path, wanted, memory, offset)
             } catch (e: StatusException) {
-                if (e.status != CHANGED || wanted == null) throw e
+                if (e.status != Status.CONDITION_FAILED || wanted == null) throw e
                 refused = wanted
             }
         }
@@ -159,7 +160,5 @@ internal class Handle(
         /** In bytes. */
         const val SAMPLE = 4096
         const val TRIES = 3
-        const val NOT_FOUND = 404
-        const val CHANGED = 412
     }
 }

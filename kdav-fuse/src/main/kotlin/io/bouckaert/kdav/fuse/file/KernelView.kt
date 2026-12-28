@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
+import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -48,9 +49,11 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         val isTold: Boolean,
     )
 
-    private val known = object : LinkedHashMap<String, Known>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<String, Known>) = (size > MAX_FILES).also { isForgotten ->
+    private val known = object : LastUsed<Known>(MAX_FILES) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Known>): Boolean {
+            val isForgotten = super.removeEldestEntry(eldest)
             if (isForgotten) forgotten = maxOf(forgotten, eldest.value.change)
+            return isForgotten
         }
     }
 
@@ -117,7 +120,7 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
             val attributes = try {
                 find()
             } catch (e: StatusException) {
-                if (e.status == NOT_FOUND) store(path, null, before, missing = e)
+                if (e.status == Status.NOT_FOUND) store(path, null, before, missing = e)
                 throw e
             }
             // If we have changed the file in the meantime, this may be how it was before.
@@ -193,7 +196,7 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
             find(path) { find(told) }
         } catch (e: StatusException) {
             // To replace an open file, libfuse first moves it away. The kernel waits until the new one is there.
-            if (e.status == NOT_FOUND) refuse(path)
+            if (e.status == Status.NOT_FOUND) refuse(path)
             throw e
         }
         val isTold = told != null && told.size == attributes.size && told.modified == attributes.modified
@@ -267,7 +270,6 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     private companion object {
         const val MAX_FILES = 4096
         const val TRIES = 2
-        const val NOT_FOUND = 404
 
         /** For how long the answer to one question is that to the next one too, because one program asks both. */
         val RECENT = Duration.ofMillis(20).toNanos()

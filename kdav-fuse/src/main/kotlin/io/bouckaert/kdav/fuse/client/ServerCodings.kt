@@ -55,7 +55,7 @@ internal class ServerCodings(
             } catch (e: IOException) {
                 when {
                     hadParts && e is UnitRefusedException -> ofParts = null
-                    ofBody != null && e is StatusException && e.status == UNSUPPORTED -> {
+                    ofBody != null && e is StatusException && e.status == Status.UNSUPPORTED -> {
                         refused = now()
                         ofBody = null
                     }
@@ -68,7 +68,6 @@ internal class ServerCodings(
     companion object {
         /** The name for no compression, which clients can ask for but not say that they have it. */
         const val NOT_ENCODED = "identity"
-        private const val UNSUPPORTED = 415
 
         /** How long nothing is compressed after a refusal, in nanoseconds: a minute. */
         private const val PAUSE = 60_000_000_000

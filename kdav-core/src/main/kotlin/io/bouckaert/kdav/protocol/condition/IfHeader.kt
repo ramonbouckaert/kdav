@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.protocol.condition
 
+import io.bouckaert.kdav.protocol.compression.ENTITY_TAG
 import io.bouckaert.kdav.protocol.compression.withAnyCoding
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.storage.Resource
@@ -59,7 +60,7 @@ internal class IfHeader private constructor(private val lists: List<StateList>) 
 
         // The grammar in RFC 4918 section 10.4.2. Possessive, because Java would otherwise need a deep stack for a long
         // header.
-        private const val CONDITION = """((?i:Not)\s*)?(?:($CODED_URL)|\[(?:W/)?("[^"]*")])"""
+        private const val CONDITION = """((?i:Not)\s*)?(?:($CODED_URL)|\[(?:W/)?($ENTITY_TAG)])"""
         private const val LIST = """\(\s*(?:$CONDITION\s*)++\)"""
         private val condition = Regex(CONDITION)
         private val taggedList = Regex("""(?:($CODED_URL)\s*)?($LIST)""")

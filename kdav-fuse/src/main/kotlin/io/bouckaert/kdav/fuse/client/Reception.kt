@@ -33,7 +33,7 @@ internal class Reception(
         forget()
         val header = response.headers().firstValue("Content-Range").orElse("")
         return when (response.statusCode()) {
-            PARTIAL_CONTENT -> {
+            Status.PARTIAL_CONTENT -> {
                 val range = ContentRange.parse(header, coding)
                 when {
                     isClosed -> refusing(ProtocolException("Nobody waits for this anymore"))
@@ -45,14 +45,14 @@ internal class Reception(
                     else -> failing("The server has sent another part of the file than asked for: $header")
                 }
             }
-            OK -> when {
+            Status.OK -> when {
                 // Nobody can ask for a part of nothing, so this is right for an empty file.
                 response.isEmpty -> BodySubscribers.replacing(0)
                 coding != null -> refusing(UnitRefusedException())
                 else -> failing("The server has sent the whole file instead of a part")
             }
             // Whoever knows the unit says how long the file is in that.
-            AFTER_END -> if (coding == null || header.startsWith(coding.rangeUnit, ignoreCase = true)) {
+            Status.AFTER_END -> if (coding == null || header.startsWith(coding.rangeUnit, ignoreCase = true)) {
                 BodySubscribers.replacing(0)
             } else {
                 refusing(UnitRefusedException())
@@ -164,11 +164,5 @@ internal class Reception(
             if (decoder?.isComplete == false) throw ProtocolException("The server has not sent the end")
             return count
         }
-    }
-
-    private companion object {
-        const val OK = 200
-        const val PARTIAL_CONTENT = 206
-        const val AFTER_END = 416
     }
 }

@@ -13,8 +13,11 @@ internal val ApplicationCall.overwrite: Boolean
     }
 
 /** How far a request reaches that can be limited to a collection and its members. */
-internal fun ApplicationCall.depth(default: Int): Int = when (request.headers[HttpHeaders.Depth]?.lowercase()) {
-    null -> default
+internal fun ApplicationCall.depth(default: Int): Int =
+    request.headers[HttpHeaders.Depth]?.let(::parseDepth) ?: default
+
+/** How far something reaches that a client describes like in the `Depth` header (RFC 4918 section 10.2). */
+internal fun parseDepth(value: String): Int = when (value.lowercase()) {
     "0" -> 0
     "1" -> 1
     "infinity" -> Int.MAX_VALUE

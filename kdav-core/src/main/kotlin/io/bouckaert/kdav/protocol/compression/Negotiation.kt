@@ -31,7 +31,7 @@ private val ContentType.isCompressible: Boolean
 internal fun ContentType.isWorthCompressing(size: Long): Boolean =
     size >= WORTH_IT && (isCompressible || match(ContentType.Application.OctetStream))
 
-private val entityTag = Regex(""""[^"]*"""")
+private val entityTag = Regex(ENTITY_TAG)
 
 /**
  * Decides how to compress an answer of this [type]: as the client wants, or not at all if this is null. [size] is how

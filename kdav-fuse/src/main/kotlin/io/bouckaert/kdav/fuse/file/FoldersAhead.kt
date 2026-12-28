@@ -3,8 +3,6 @@ package io.bouckaert.kdav.fuse.file
 import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import java.time.Duration
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
 
 /**
  * Asks for all folders on the way to a file at the same time. The kernel knows each of them for only a second. After
@@ -24,28 +22,11 @@ internal class FoldersAhead(
     private val list: (folder: String) -> Boolean = { false },
     private val now: () -> Long = System::nanoTime,
 ) {
-    private inner class Question(path: String) {
-        private val time = now()
-        private val answer: CompletableFuture<Attributes> = client.startFinding(path)
-
-        /** An answer that is still to come is as new as that to any other question. */
-        val isCurrent get() = !answer.isDone || now() - time < CURRENT
-
-        /** Waits for the answer. Null if there is none, for whatever reason: who asks once more will see that. */
-        fun await(): Attributes? = try {
-            answer.get()
-        } catch (_: ExecutionException) {
-            null
-        }
-    }
-
     /** What the kernel has not asked for yet, by paths. */
-    private val questions = HashMap<String, Question>()
+    private val questions = HashMap<String, EarlyAnswer<Attributes>>()
 
-    /** When folders were used. The last one is at the end. */
-    private val used = object : LinkedHashMap<String, Long>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<String, Long>) = size > MAX_FOLDERS
-    }
+    /** When folders were used. */
+    private val used = LastUsed<Long>(MAX_FOLDERS)
 
     /**
      * The attributes of what is at [path], which the kernel asks for. Something else may [know] them already, and
@@ -57,7 +38,7 @@ internal class FoldersAhead(
         ask: () -> Attributes = { client.find(path) },
     ): Attributes {
         val question = synchronized(this) { questions.remove(path)?.takeIf { it.isCurrent } }
-        val attributes = question?.await() ?: know() ?: run {
+        val attributes = question?.awaitOrNull() ?: know() ?: run {
             askBelow(path)
             ask()
         }
@@ -72,7 +53,9 @@ internal class FoldersAhead(
         for (folder in way) {
             val parent = folderOf(folder)
             val isListed = (parent == "/" || folder == way.last()) && list(parent)
-            if (!isListed && folder !in questions) questions[folder] = Question(folder)
+            if (!isListed && folder !in questions) {
+                questions[folder] = EarlyAnswer(now) { client.startFinding(folder) }
+            }
         }
     }
 
@@ -104,9 +87,6 @@ internal class FoldersAhead(
 
         /** At the same time. In a deeper folder, there are more of them when the kernel has come that far. */
         const val MAX_QUESTIONS = 16
-
-        /** For how long an answer can be used. */
-        val CURRENT = Duration.ofSeconds(1).toNanos()
 
         /** After this, a program that only looks at the first folder does not cause requests for others anymore. */
         val REMEMBERED = Duration.ofMinutes(10).toNanos()

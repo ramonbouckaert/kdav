@@ -4,6 +4,7 @@ import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.failure.forbidden
 import io.bouckaert.kdav.protocol.failure.unprocessable
 import io.bouckaert.kdav.protocol.http.only
+import io.bouckaert.kdav.protocol.http.parseDepth
 import io.bouckaert.kdav.protocol.http.parseXml
 import io.bouckaert.kdav.protocol.http.required
 import io.bouckaert.kdav.protocol.http.resultLimit
@@ -41,12 +42,7 @@ internal fun parseSearch(body: ByteArray): SearchRequest {
 
 private fun Element.searchScope() = SearchRequest.Scope(
     only("href").textContent.trim(),
-    depth = when (child(dav("depth"))?.textContent?.trim()) {
-        "0" -> 0
-        "1" -> 1
-        "infinity" -> Int.MAX_VALUE
-        else -> badRequest()
-    },
+    depth = parseDepth(required("depth").textContent.trim()),
 )
 
 private fun Element.selection(): PropertyRequest {

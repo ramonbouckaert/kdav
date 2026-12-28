@@ -60,7 +60,7 @@ private fun XMLStreamReader.readResponse(found: (href: String, properties: Prope
             "href" -> href = text()
             "propstat" -> readPropstat()?.let { properties = it }
             // This is there instead if something is wrong with the resource, or if it has none of the properties.
-            "status" -> if (readStatus() in SUCCESS) properties = Properties()
+            "status" -> if (readStatus() in Status.SUCCESS) properties = Properties()
             else -> skip()
         }
     }
@@ -74,7 +74,7 @@ private fun XMLStreamReader.readPropstat(): Properties? {
     forEachChild {
         when (davName) {
             "prop" -> readProp(properties)
-            "status" -> isFound = readStatus() in SUCCESS
+            "status" -> isFound = readStatus() in Status.SUCCESS
             else -> skip()
         }
     }

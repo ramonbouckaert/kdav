@@ -32,9 +32,7 @@ internal class FilesAhead(
     private class Question(val start: Start, val change: Long)
 
     /** Those that a program has looked into last, by their paths. */
-    private val folders = object : LinkedHashMap<String, Folder>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<String, Folder>) = size > MAX_FOLDERS
-    }
+    private val folders = LastUsed<Folder>(MAX_FOLDERS)
 
     /** What nobody has opened yet, by paths. */
     private val questions = HashMap<String, Question>()

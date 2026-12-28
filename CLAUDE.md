@@ -242,8 +242,8 @@ Rules that are easy to break:
 
   If several threads ask for the same file at the same time, `KernelView` sends one request for all of them.
 
-  This must not become a cache: answers are used within a second at most, and all but those of `Siblings` and
-  `QuotaAhead` only once.
+  This must not become a cache: answers are used within a second at most (`EarlyAnswer`), and all but those of
+  `Siblings` and `QuotaAhead` only once.
   Only a list that took long is used longer, because it would otherwise be too old when it is there.
   None may be used if we have changed something since (`KernelView.hasChanged`). Whatever makes, moves or deletes
   something has to call `RemoteFiles.changed`.

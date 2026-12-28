@@ -3,7 +3,6 @@ package io.bouckaert.kdav.fuse.file
 import io.bouckaert.kdav.fuse.client.Quota
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import java.time.Duration
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 
 /**
@@ -17,16 +16,13 @@ internal class QuotaAhead(
     private val now: () -> Long = System::nanoTime,
 ) {
     private inner class Question {
-        private val time = now()
         private val change = kernel.change
-        private val answer: CompletableFuture<Quota?> = client.startQuota()
+        private val answer = EarlyAnswer(now, client::startQuota)
         var isUsed = false
-
-        /** An answer that is still to come is as new as that to any other question. */
-        val isCurrent get() = kernel.change == change && (!answer.isDone || now() - time < CURRENT)
+        val isCurrent get() = kernel.change == change && answer.isCurrent
 
         fun await(): Quota? = try {
-            answer.get()
+            answer.await()
         } catch (_: ExecutionException) {
             client.quota()
         }
@@ -53,7 +49,7 @@ internal class QuotaAhead(
     /** Null if the server does not say. */
     fun find(): Quota? {
         val question = synchronized(this) {
-            isNeeded = asked?.let { now() - it < CURRENT } ?: false
+            isNeeded = asked?.let { now() - it < SOON } ?: false
             val current = question?.takeIf { it.isCurrent } ?: Question().also { question = it }
             current.also { it.isUsed = true }
         }
@@ -61,7 +57,7 @@ internal class QuotaAhead(
     }
 
     private companion object {
-        /** For how long an answer can be used. */
-        val CURRENT = Duration.ofSeconds(1).toNanos()
+        /** How long it can take from the first folder to the question how much room there is. */
+        val SOON = Duration.ofSeconds(1).toNanos()
     }
 }

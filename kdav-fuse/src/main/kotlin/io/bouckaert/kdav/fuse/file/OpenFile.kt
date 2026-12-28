@@ -2,6 +2,7 @@ package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.Place
+import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.Version
 import io.bouckaert.kdav.fuse.client.WebDavClient
@@ -137,7 +138,7 @@ internal class OpenFile(
         val next = try {
             client.write(path, place, content, known, memory, modified)
         } catch (e: StatusException) {
-            if (e.status != CHANGED || known == null) throw e
+            if (e.status != Status.CONDITION_FAILED || known == null) throw e
             return changed(client.write(path, place, content, null, memory).etag, from = null, now = null)
         }
         changed(next, from = known) { if (start is Place.At) maxOf(it, start.offset + count) else it + count }
@@ -172,7 +173,7 @@ internal class OpenFile(
         val next = try {
             known?.let { client.setModified(path, time, it) }
         } catch (e: StatusException) {
-            if (e.status != CHANGED) throw e
+            if (e.status != Status.CONDITION_FAILED) throw e
             null
         }
         if (next?.etag != null && next.modified != null) return changed(next, from = known) { it }
@@ -232,6 +233,5 @@ internal class OpenFile(
 
         /** In bytes, for when all [Blocks] are in use. */
         const val SMALL_BLOCK = 64 shl 10
-        const val CHANGED = 412
     }
 }

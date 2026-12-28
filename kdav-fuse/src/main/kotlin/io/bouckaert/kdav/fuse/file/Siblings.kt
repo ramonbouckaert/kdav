@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
+import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import java.io.IOException
@@ -100,10 +101,7 @@ internal class Siblings(
         }
     }
 
-    /** The one that was used last is at the end. */
-    private val folders = object : LinkedHashMap<String, Folder>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<String, Folder>) = size > MAX_FOLDERS
-    }
+    private val folders = LastUsed<Folder>(MAX_FOLDERS)
 
     /** How long the server took to answer the last question about one file. */
     @Volatile
@@ -188,7 +186,7 @@ internal class Siblings(
 
     private fun simple(name: String) = Normalizer.normalize(name, Normalizer.Form.NFKD).uppercase().lowercase()
 
-    private fun missing(path: String) = StatusException(NOT_FOUND, "PROPFIND $path")
+    private fun missing(path: String) = StatusException(Status.NOT_FOUND, "PROPFIND $path")
 
     private fun counted(path: String, count: Int): Folder? {
         if (count <= MAX_FILES) return count(path, count)
@@ -260,7 +258,6 @@ internal class Siblings(
 
         /** How many files make a list take as long as one question. */
         const val SMALL = 200
-        const val NOT_FOUND = 404
 
         /** For how long a list can be used after it was asked for. */
         val LIFETIME = Duration.ofMillis(500).toNanos()
