@@ -2,6 +2,7 @@ package io.bouckaert.kdav.protocol.content
 
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.http.parseContentType
+import io.bouckaert.kdav.protocol.http.receiveBody
 import io.bouckaert.kdav.protocol.property.file.OC_MTIME
 import io.bouckaert.kdav.protocol.property.file.fileTime
 import io.bouckaert.kdav.protocol.property.file.isKeptBy

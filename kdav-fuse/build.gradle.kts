@@ -5,11 +5,13 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":kdav-compression"))
     implementation(libs.jfuse.api)
     runtimeOnly(libs.jfuse.linux.aarch64)
     runtimeOnly(libs.jfuse.linux.amd64)
     testImplementation(kotlin("test"))
     testImplementation(project(":kdav-core"))
+    testRuntimeOnly(project(":kdav-server"))
     testImplementation(libs.ktor.server.netty)
 }
 

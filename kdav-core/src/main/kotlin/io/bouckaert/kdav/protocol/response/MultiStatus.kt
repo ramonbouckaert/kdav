@@ -1,11 +1,10 @@
 package io.bouckaert.kdav.protocol.response
 
+import io.bouckaert.kdav.protocol.compression.AnswerBody
 import io.bouckaert.kdav.xml.XmlWriter
-import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.writeStringUtf8
 
-/** A `DAV:multistatus` that is sent on this [channel] while it is written. */
-internal class MultiStatus(private val channel: ByteWriteChannel) {
+/** A `DAV:multistatus` that is the [body] of an answer, and is sent while it is written. */
+internal class MultiStatus(private val body: AnswerBody) {
     private val unsent = StringBuilder()
     private val writer = XmlWriter(unsent)
 
@@ -22,7 +21,7 @@ internal class MultiStatus(private val channel: ByteWriteChannel) {
     }
 
     private suspend fun sendWritten() {
-        channel.writeStringUtf8(unsent.toString())
+        body.write(unsent.toString())
         unsent.clear()
     }
 }

@@ -1,7 +1,6 @@
 package io.bouckaert.kdav.fuse
 
 import org.junit.jupiter.api.io.TempDir
-import java.lang.management.ManagementFactory
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectory
@@ -27,14 +26,7 @@ class MainTest {
     @AfterTest
     fun cleanUp() = server.close()
 
-    private fun command(vararg arguments: String): List<String> {
-        // Measures which code the process runs, like in the process of the tests. All add to the same report.
-        val coverageAgent = ManagementFactory.getRuntimeMXBean().inputArguments
-            .filter { it.startsWith("-javaagent:") && "kover" in it }
-        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        return listOf(java) + coverageAgent + listOf("--enable-native-access=ALL-UNNAMED", "-cp") +
-            listOf(System.getProperty("java.class.path"), "io.bouckaert.kdav.fuse.MainKt") + arguments
-    }
+    private fun command(vararg arguments: String) = javaCommand("io.bouckaert.kdav.fuse.MainKt", *arguments)
 
     private fun start(command: List<String>, input: String = ""): Process =
         ProcessBuilder(command).redirectErrorStream(true).start().apply { outputWriter().use { it.write(input) } }
@@ -47,18 +39,9 @@ class MainTest {
         assertFalse("\tat " in output, output)
     }
 
-    private fun awaitMount(process: Process) {
-        while (!isMounted()) {
-            check(process.isAlive) { process.inputReader().readText() }
-            Thread.sleep(20)
-        }
-    }
-
-    private fun isMounted() = " $folder " in Path.of("/proc/mounts").readText()
-
     private fun Process.awaitEnd(): Int {
         assertTrue(waitFor(20, TimeUnit.SECONDS))
-        assertFalse(isMounted())
+        assertFalse(folder.isMounted())
         return exitValue()
     }
 
@@ -106,7 +89,7 @@ class MainTest {
         folder.createDirectory()
         server.directory.resolve("a").writeText("hello")
         val process = start(command("-o", "ro", "--user", "alice", "${server.url}", "$folder"), input = "secret\n")
-        awaitMount(process)
+        process.awaitMount(folder)
         assertEquals("hello", folder.resolve("a").readText())
         assertTrue(runCatching { folder.resolve("b").writeText("b") }.isFailure)
         process.toHandle().destroy() // SIGTERM
@@ -149,7 +132,7 @@ class MainTest {
     fun `it ends when the folder is unmounted`() {
         folder.createDirectory()
         val process = startInTerminal("secret\n")
-        awaitMount(process)
+        process.awaitMount(folder)
         folder.resolve("a").writeText("hello")
         assertEquals(listOf("a"), server.directory.listDirectoryEntries().map { it.name })
         assertEquals(0, ProcessBuilder("fusermount3", "-u", "$folder").inheritIO().start().waitFor())

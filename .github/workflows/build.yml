@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            "linux-main-modules-zfs-$(uname -r)" zfsutils-linux litmus uidmap fuse3
+            "linux-main-modules-zfs-$(uname -r)" zfsutils-linux litmus uidmap fuse3 zstd
           sudo modprobe zfs
           # The package loads the module at once. If udev did not know its rules by then, only root can use ZFS.
           sudo udevadm control --reload

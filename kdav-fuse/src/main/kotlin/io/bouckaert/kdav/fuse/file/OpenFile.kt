@@ -93,13 +93,22 @@ internal class OpenFile(
     }
 
     private fun send(content: ByteBuffer) {
+        val memory = blocks.take() // to compress it
+        try {
+            send(content, memory)
+        } finally {
+            memory?.let(blocks::giveBack)
+        }
+    }
+
+    private fun send(content: ByteBuffer, memory: ByteBuffer?) {
         // If the file is still the version that we know, we know what the next one has, too.
         val known = etag.takeIf { place is Place.At }
         val next = try {
-            client.write(path, place, content, known)
+            client.write(path, place, content, known, memory)
         } catch (e: StatusException) {
             if (e.status != CHANGED || known == null) throw e
-            return changed(client.write(path, place, content, null), from = null)
+            return changed(client.write(path, place, content, null, memory), from = null)
         }
         changed(next, from = known)
     }

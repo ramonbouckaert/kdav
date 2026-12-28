@@ -14,7 +14,8 @@ packages that the tests need.
 ./gradlew :kdav-core:test --tests '*rfc4918.PutTest'                # one class
 ./gradlew :kdav-core:test --tests '*rfc4918.PutTest.9_7_1*'         # by the section that starts a test's name
 ./gradlew :kdav-server:test --tests '*LitmusTest'                   # the external litmus suite
-./gradlew :kdav-fuse:test --tests '*RemoteFilesTest'                # one class of the FUSE client
+./gradlew :kdav-fuse:test --tests '*RemoteFilesTest'                # some of the FUSE client, with each compression
+./gradlew :kdav-fuse:test --tests '*RealServerTest'                 # kdav-fuse and kdav-server as real processes
 ./gradlew :kdav-web:test                                            # the browser page, in Chromium and Firefox
 ./gradlew :koverLog :koverHtmlReport                                # test coverage, in build/reports/kover/html
 ./gradlew :kdav-server:run --args=/absolute/path/to/config.json     # run the server
@@ -35,7 +36,9 @@ cd kdav-web && npm install && npm run dev                           # work on th
 
 `kdav-web` (TypeScript, Vite) → resources of `kdav-core` (protocol and storage) → `kdav-server` (config file, Netty,
 `main`). Protocol logic belongs in `kdav-core`, which has Kotlin's explicit API mode on. `kdav-fuse` is a program of its
-own that only speaks HTTP with the server. Only its tests use `kdav-core`.
+own that only speaks HTTP with the server. Only its tests use `kdav-core` and `kdav-server`. `kdav-compression` is the
+one thing that both sides share: zstd through libzstd and the foreign function API, gzip with Java's own classes, and
+the names of both in HTTP. It has to stay as small as `kdav-fuse`, and without libraries of Java.
 
 ### The packages of kdav-core
 
@@ -60,9 +63,9 @@ Parts are put together only in `Protocol`, `UserParts` (for the engine) and `Zfs
 1. `Route.webDav` (`WebDav.kt`) authenticates. `WebDavTree` then makes an `Exchange`: the call and its target, what the
    user may do, and the store, with `store.actingAs(user)`.
 2. `WebDavTree` looks up the `DavMethod`. Before that answers, it refuses URLs that are not UTF-8, handles redirect
-   references, refuses bodies that would be ignored (`takesBody`) or stored compressed, checks the `If` header, and
-   sends paths under reserved roots to their `ReservedUrls`: principals and the files of the browser page.
-   These have URLs, but are not resources in the store.
+   references, refuses bodies that would be ignored (`takesBody`) or that it cannot decompress, checks the `If` header,
+   and sends paths under reserved roots to their `ReservedUrls`: principals and the files of the browser page. These
+   have URLs, but are not resources in the store.
 3. The method checks privileges with `rights.require(...)` and calls the `store`. The packages of the features parse and
    write what it needs. Whatever else can be wrong is checked after the privileges and before `checkPreconditions`.
 4. Failures are exceptions. The store throws `StoreException` with a `Reason`, which knows nothing about HTTP;
@@ -70,6 +73,19 @@ Parts are put together only in `Protocol`, `UserParts` (for the engine) and `Zfs
 
 Responses of any size are written to Ktor's channel, which suspends while the client is slow (`FileContent`,
 `MultiStatus`). Do not use `respondOutputStream`: it keeps one of 64 threads for as long as the client takes.
+
+`protocol.compression` decides how an answer is compressed (`negotiateCoding`) and does it (`WrittenContent`,
+`AnswerBody`). `receiveBody` undoes it for requests, so nothing else may read a body. Rules that are easy to break:
+
+- Whatever has another coding needs another ETag (`withCoding`), and `Vary` even if it is not compressed this time. When
+  reading, conditions are about the one ETag of that answer. When writing, any of the same version will do.
+- `Content-Length` of a request is that of the compressed body. Limits, and the ranges of `PATCH`, are about what comes
+  out, because a few bytes can become very many. With zstd, the client also decides how much memory that takes, so only
+  so many such bodies are read at the same time (`zstdBodies`).
+- `Range` counts the bytes of the file, and a part in `bytes` is never compressed. `RangeUnit` has the units that are.
+  `Accept-Ranges` has them only for OPTIONS, because some clients compare it with exactly `bytes`.
+- If the server cannot send all of something compressed, it has to fail. Finishing it would make it look complete.
+- `AnswerBody.flush` also flushes the encoder. Without that, the start of a list would wait for the rest.
 
 `kdav-server` also accepts HTTP/2 without TLS (h2c), only from clients that start with it. Ktor's support for that lacks
 a few things that HTTP/1.1 has, such as limits on what it keeps in memory. `CleartextHttp2.kt` and `Http2Bodies.kt` add
@@ -152,18 +168,18 @@ check of permissions. `?action=rows` is only the rows. The last one always has t
 only then, and without it the list is not complete. `ListingVersions` remembers which rows there were in the last lists.
 If the script says which one it has (`since`), the answer has only what is different, which `list.ts` puts together.
 
-Without compression, rows are nearly all that is sent, so they have nothing twice: no end tags, classes or titles, and
-only relative URLs. The style finds the picture for a file by the end of its `href`, and the script takes the name from
-there too. These pictures are inside the built style, so that they need no requests of their own, which browsers would
-only make after they have the style and the list.
+Without compression, which a client does not have to support, rows are nearly all that is sent, so they have nothing
+twice: no end tags, classes or titles, and only relative URLs. The style finds the picture for a file by the end of its
+`href`, and the script takes the name from there too. These pictures are inside the built style, so that they need no
+requests of their own, which browsers would only make after they have the style and the list.
 
 After a change to `index.html`, rebuild and restart kdav.
 
 ### kdav-fuse
 
-It runs all the time on people's computers, so it has to be small: no libraries but Kotlin's own and jFUSE, and options
-for Java in `build.gradle.kts` that save memory. Measure before and after you change those, or anything that happens for
-each request. The packages know only those before them:
+It runs all the time on people's computers, so it has to be small: no libraries but Kotlin's own and jFUSE, apart from
+`kdav-compression`, and options for Java in `build.gradle.kts` that save memory. Measure before and after you change
+those, or anything that happens for each request. The packages know only those before them:
 
 - `client` is WebDAV with Java's `HttpClient`, which has HTTP/3. `WebDavClient` has a method for each kind of request,
   and the rest of the package is what that needs.
@@ -183,7 +199,12 @@ Rules that are easy to break:
   replaces another one is not done then.
 - The kernel keeps what it is told: the attributes and names for a second, and the content until `KernelView.cached`
   differs from the ETag when a program opens the file. Every change goes through `KernelView`, so that this stays right.
-- Large memory comes only from `Blocks`, of which there are 16. If there is none, things must work without one.
+- Large memory comes only from `Blocks`, of which there are 16. If there is none, things must work without one. What is
+  written is compressed into a second block, so without that it is sent as it is.
+- `ServerCodings` knows what the server can compress, from the answer to OPTIONS at the start. The server can be
+  replaced by an older one after that, or have too many requests with zstd (`zstdBodies`), so a refusal is no error:
+  everything that is compressed is in `codings.use { }`, which does it again without. Requests ask for `identity` in
+  `Accept-Encoding`, except for lists of folders.
 - What is written is sent later (`OpenFile.settle`). Whatever reads attributes or content has to settle first, and an
   error has to reach the program at its next write, flush or close.
 - For a folder, the kernel must get all attributes with the names. If it has to ask for each file, `ls -l` takes minutes
@@ -210,6 +231,9 @@ Rules that are easy to break:
   `./gradlew :kdav-server:installDist`, because that has the page in it and nothing notices if it is old. Then run
   `npx playwright test list.spec.ts --project chromium` in `kdav-web`. Each test has a `folder` of its own, and any
   error that the script does not handle fails it.
+- `RealServerTest` runs the programs `kdav-server` and `kdav-fuse`, and compares the files with those on a disk after
+  the same commands. `Wire` is between them and records what they send. An empty `libzstd.so.1` stands for a computer
+  without that. `MountTest` and `RemoteFilesTest` run three times: with zstd, with gzip and without compression.
 - `TestServer` in `kdav-fuse` is a real server. Its `directory`, changed behind its back, plays the other computers, and
   `beforeNext` does that just when a request arrives. `FakeServer` gives answers that kdav never would. `MountTest` goes
   through the kernel. Tests must not map files of a mount into their own memory: if anything goes wrong, Java crashes.

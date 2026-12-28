@@ -1,11 +1,13 @@
 package io.bouckaert.kdav.fuse.client
 
+import io.bouckaert.kdav.compression.Coding
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Flow
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class StartOfFileTest {
     private val events = mutableListOf<String>()
@@ -68,5 +70,45 @@ class StartOfFileTest {
         receiver.subscription.request(5)
         receiver.subscription.cancel()
         assertHappens { reads.last().complete(Unit) }
+    }
+
+    /** HTTP/1.1 takes an empty piece for the end, so there must be something in each. */
+    @Test
+    fun `it can be compressed on the way`() {
+        for (coding in Coding.entries) {
+            val sent = mutableListOf<ByteBuffer>()
+            var subscription: Flow.Subscription? = null
+            val body = StartOfFile(3L shl 20, coding) { _, memory ->
+                repeat(memory.capacity() / 4) { memory.putInt(it) }
+                memory.flip()
+                CompletableFuture.completedFuture(Unit)
+            }
+            assertTrue(body.contentLength() < 0)
+            body.subscribe(object : Flow.Subscriber<ByteBuffer> {
+                override fun onSubscribe(it: Flow.Subscription) {
+                    subscription = it
+                }
+
+                override fun onNext(item: ByteBuffer) {
+                    sent += item
+                }
+
+                override fun onError(e: Throwable) = throw e
+                override fun onComplete() = Unit
+            })
+            subscription!!.request(1)
+            assertTrue(sent.single().hasRemaining())
+            subscription.request(5)
+            assertEquals(3, sent.size)
+            val result = ByteBuffer.allocate((3 shl 20) + 1)
+            coding.decoder().use {
+                for (part in sent) it.decode(part, result)
+                assertTrue(it.isComplete)
+            }
+            assertEquals(3 shl 20, result.position())
+            for (index in listOf(0, 1, 262_143, 262_144, 700_000)) {
+                assertEquals(index % (1 shl 18), result.getInt(4 * index))
+            }
+        }
     }
 }

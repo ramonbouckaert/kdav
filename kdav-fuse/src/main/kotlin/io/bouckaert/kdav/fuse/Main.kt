@@ -49,7 +49,7 @@ private fun run(options: Options) {
 private fun check(client: WebDavClient, url: String) {
     try {
         if (!client.find("/").isFolder) throw Failed("There is no folder at $url")
-        if (!client.canChangeParts()) throw Failed("The server at $url is not kdav")
+        if (!client.learnFeatures()) throw Failed("The server at $url is not kdav")
     } catch (e: StatusException) {
         throw Failed(
             when (e.status) {

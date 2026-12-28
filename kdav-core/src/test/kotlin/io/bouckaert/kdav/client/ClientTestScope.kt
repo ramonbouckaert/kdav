@@ -7,6 +7,7 @@ import io.bouckaert.kdav.checkAnswer
 import io.bouckaert.kdav.child
 import io.bouckaert.kdav.childElements
 import io.bouckaert.kdav.dav
+import io.bouckaert.kdav.decoded
 import io.bouckaert.kdav.parseXml
 import io.bouckaert.kdav.testStore
 import io.bouckaert.kdav.webDav
@@ -19,6 +20,7 @@ import java.io.BufferedInputStream
 import java.io.Closeable
 import java.net.Socket
 import java.nio.file.Path
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -81,6 +83,13 @@ class ClientTestScope(
         if (content != null) if (isChunked) connection.writeChunks(content) else connection.write(content)
         val answer = connection.read(method)
         checkAnswer(answer.status, answer::all)
+        val coding = answer["Content-Encoding"]
+        if (coding != null) {
+            // Without that, clients would not know what to do with it, and caches would give it to others.
+            val accepted = all.single { it.startsWith("Accept-Encoding: ") }.substringAfter(": ").split(", ")
+            assertContains(accepted, coding)
+            assertContains(answer.list("Vary"), "Accept-Encoding")
+        }
         if (answer["Connection"].equals("close", ignoreCase = true)) disconnect()
         return answer
     }
@@ -106,8 +115,11 @@ class ClientTestScope(
     override fun close() = disconnect()
 }
 
-/** What the server has answered: the [status], the headers and the [body]. */
-class Answer(val status: Int, private val headers: List<Pair<String, String>>, val body: ByteArray) {
+/** What the server has answered: the [status], the headers and the body as it was [sent]. */
+class Answer(val status: Int, private val headers: List<Pair<String, String>>, private val sent: ByteArray) {
+    /** The body as the client uses it, not compressed. */
+    val body: ByteArray get() = sent.decoded(this["Content-Encoding"])
+
     /**
      * The values of every header with this [name], in any case. There can be several, for example of
      * `WWW-Authenticate`.

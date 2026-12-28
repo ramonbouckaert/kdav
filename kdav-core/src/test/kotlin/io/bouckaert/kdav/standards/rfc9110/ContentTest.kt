@@ -1,10 +1,12 @@
 package io.bouckaert.kdav.standards.rfc9110
 
+import io.bouckaert.kdav.encoded
 import io.bouckaert.kdav.webDavTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The headers that describe the content of a request (RFC 9110
@@ -12,7 +14,7 @@ import kotlin.test.assertNull
  * type and the language, which become properties.
  */
 class ContentTest {
-    /** The methods that take content, with some that would be accepted if it were not compressed. */
+    /** The methods that take content, with some that is accepted. */
     private val withContent = mapOf(
         "PUT" to "x",
         "PROPPATCH" to "<propertyupdate xmlns='DAV:'><set><prop><x/></prop></set></propertyupdate>",
@@ -31,21 +33,104 @@ class ContentTest {
      * > Type) status and include an Accept-Encoding header field in that response, allowing clients to distinguish
      * > between issues related to content codings and media types.
      *
-     * The header says that the content is compressed, and the file is what comes out when this is undone. kdav cannot
-     * do that. If it stored the compressed content without a word, everybody would get that instead of the file. So it
-     * has to refuse, and to say how it does work: not compressed.
+     * The header says that the content is compressed, and the file is what comes out when this is undone. If kdav
+     * cannot do that and stored the compressed content without a word, everybody would get that instead of the file.
+     * So it has to refuse, and to say what it does know. Nobody compresses anything twice, so it does not know that
+     * either.
      */
     @Test
-    fun `8_4 compressed content is refused`() = webDavTest {
+    fun `8_4 content is refused if it is compressed in a way that kdav does not know`() = webDavTest {
         send("PUT", "/a", "old")
-        for (coding in listOf("gzip", "br", "X-GZIP", "identity, gzip")) for ((method, content) in withContent) {
+        for (coding in listOf("br", "deflate", "gzip, br", "gzip, gzip")) for ((method, content) in withContent) {
             val response = send(method, "/a", content) { headers["Content-Encoding"] = coding }
             assertEquals(415, response.status.value, "$method $coding")
-            assertEquals("identity", response.headers["Accept-Encoding"], "$method $coding")
+            assertEquals("zstd, gzip", response.headers["Accept-Encoding"], "$method $coding")
         }
         assertEquals("old", text("/a"))
-        assertEquals(415, status("PUT", "/new", "Content-Encoding" to "gzip", body = "x"))
+        assertEquals(415, status("PUT", "/new", "Content-Encoding" to "br", body = "x"))
         assertFalse(isMapped("/new"))
+    }
+
+    /**
+     * [Section 8.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4):
+     *
+     * > The "Content-Encoding" header field indicates what content codings have been applied to the representation,
+     * > beyond those inherent in the media type, and thus what decoding mechanisms have to be applied in order to
+     * > obtain data in the media type referenced by the Content-Type header field.
+     *
+     * [Section 8.4.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4.1):
+     *
+     * > All content codings are case-insensitive
+     *
+     * [Section 8.4.1.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4.1.3):
+     *
+     * > A recipient SHOULD consider "x-gzip" to be equivalent to "gzip".
+     *
+     * The same file and the same XML have to arrive as if they had not been compressed. The program `gzip` can write
+     * several files into one, which count as one, and so can `zstd`.
+     */
+    @Test
+    fun `8_4 compressed content means what it was before`() = webDavTest {
+        val codings = listOf("gzip", "zstd", "X-GZIP", "Zstd", "identity, gzip")
+        for (coding in codings) for ((method, content) in withContent) {
+            val name = if ("zstd".equals(coding, ignoreCase = true)) "zstd" else "gzip"
+            send("PUT", "/a", "old")
+            val response = send(method, "/a", content.encodeToByteArray().encoded(name)) {
+                headers["Content-Encoding"] = coding
+            }
+            assertEquals(if (method == "PUT") 204 else 207, response.status.value, "$method $coding")
+            assertEquals(if (method == "PUT") content else "old", text("/a"), "$method $coding")
+        }
+        val large = (0 until 100_000).joinToString("\n")
+        val halves = large.chunked(large.length / 2 + 1).map { it.toByteArray() }
+        for (coding in listOf("gzip", "zstd")) {
+            val content = halves.map { it.encoded(coding) }.reduce { first, second -> first + second }
+            assertEquals(204, send("PUT", "/a", content) { headers["Content-Encoding"] = coding }.status.value)
+            assertEquals(large, text("/a"))
+            assertNull(send("GET", "/a").headers["Content-Encoding"])
+        }
+    }
+
+    /**
+     * [Section 15.5.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.1):
+     *
+     * > The 400 (Bad Request) status code indicates that the server cannot or will not process the request due to
+     * > something that is perceived to be a client error
+     *
+     * The content is not what the header says, it has been changed, or the end is missing. If the file were replaced by
+     * what is there, nobody would know that the rest is lost.
+     */
+    @Test
+    fun `15_5_1 compressed content that is not valid or not complete is refused`() = webDavTest {
+        send("PUT", "/a", "old")
+        for (coding in listOf("gzip", "zstd")) for ((method, content) in withContent) {
+            val encoded = content.encodeToByteArray().encoded(coding)
+            for (wrong in listOf(content.toByteArray(), encoded.copyOf(encoded.size - 1), encoded + 1)) {
+                val response = send(method, "/a", wrong) { headers["Content-Encoding"] = coding }
+                assertEquals(400, response.status.value, "$method $coding")
+            }
+        }
+        assertEquals("old", text("/a"))
+    }
+
+    /**
+     * [Section 15.5.14](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.14):
+     *
+     * > The 413 (Content Too Large) status code indicates that the server is refusing to process a request because the
+     * > request content is larger than the server is willing or able to process.
+     *
+     * XML is kept in memory, so there is a limit. A few thousand bytes can become very many when they are not
+     * compressed anymore, and those have to count.
+     */
+    @Test
+    fun `15_5_14 XML has to be small enough before it is compressed`() = webDavTest {
+        val start = "<propfind xmlns='DAV:'><propname/></propfind>"
+        for (coding in listOf("gzip", "zstd")) for ((size, status) in listOf(1 shl 20 to 207, (1 shl 20) + 1 to 413)) {
+            val content = start.padEnd(size).toByteArray().encoded(coding)
+            assertTrue(content.size < 10_000)
+            val response = send("PROPFIND", "/", content) { headers["Content-Encoding"] = coding }
+            assertEquals(status, response.status.value, "$coding $size")
+        }
     }
 
     /**

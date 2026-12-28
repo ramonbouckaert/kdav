@@ -1,13 +1,17 @@
 package io.bouckaert.kdav.fuse.client
 
+import io.bouckaert.kdav.compression.Coding
 import java.io.IOException
 import java.io.InputStream
+import java.net.ProtocolException
 import java.net.URI
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpRequest.BodyPublisher
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse
 import java.net.http.HttpResponse.BodyHandlers
+import java.net.http.HttpResponse.BodySubscriber
 import java.net.http.HttpResponse.BodySubscribers
 import java.nio.ByteBuffer
 import java.time.Duration
@@ -21,16 +25,20 @@ internal class WebDavClient(
     root: URI,
     login: Login? = null,
     private val patience: Duration = PATIENCE,
+    codings: List<Coding> = Coding.available,
 ) : AutoCloseable {
     private val urls = ResourceUrls(root)
+    private val codings = ServerCodings(codings)
     private val http = Http(login, isSecure = root.scheme == "https", patience)
 
-    /** Whether the server can change a part of a file. kdav always can, and there is no other way to write one. */
-    fun canChangeParts(): Boolean {
-        val response = send(request("OPTIONS", "/", isFolder = true), isRepeatable = true)
-        return response.headers().allValues("DAV").any { header ->
-            header.split(',').any { it.trim() == PARTIAL_UPDATE }
-        }
+    /**
+     * Finds out what the server can do, which is how files get compressed from then on. Returns whether it can change a
+     * part of a file. kdav always can, and there is no other way to write one.
+     */
+    fun learnFeatures(): Boolean {
+        val headers = send(request("OPTIONS", "/", isFolder = true), isRepeatable = true).headers()
+        codings.learn(headers)
+        return PARTIAL_UPDATE in headers.list("DAV")
     }
 
     fun find(path: String): Attributes {
@@ -71,31 +79,43 @@ internal class WebDavClient(
         }
     }
 
-    private fun readSome(path: String, etag: String?, offset: Long, memory: ByteBuffer): Part =
-        Reception(offset, memory).use {
-            part(http.send(rangeRequest(path, etag, offset, memory), it, isRepeatable = true), etag)
+    private fun readSome(path: String, etag: String?, offset: Long, memory: ByteBuffer): Part = codings.use {
+        val coding = codings.ofParts
+        Reception(offset, memory, coding).use {
+            part(http.send(rangeRequest(path, etag, offset, memory, coding), it, isRepeatable = true), etag, coding)
         }
+    }
 
     /** Like [read], but does not wait. If the server sends less than what was asked for, there is no more than that. */
     fun startReading(path: String, etag: String?, offset: Long, memory: ByteBuffer): Fetch {
-        val reception = Reception(offset, memory)
-        return Fetch(http.start(rangeRequest(path, etag, offset, memory), reception), reception) { part(it, etag) }
+        val coding = codings.ofParts
+        val reception = Reception(offset, memory, coding)
+        val request = rangeRequest(path, etag, offset, memory, coding)
+        return Fetch(http.start(request, reception), reception) { part(it, etag, coding) }
     }
 
-    private fun rangeRequest(path: String, etag: String?, offset: Long, memory: ByteBuffer): HttpRequest.Builder {
-        val request = request("GET", path).header("Range", "bytes=$offset-${offset + memory.remaining() - 1}")
+    private fun rangeRequest(
+        path: String,
+        etag: String?,
+        offset: Long,
+        memory: ByteBuffer,
+        coding: Coding?,
+    ): HttpRequest.Builder {
+        val range = "${ContentRange.unit(coding)}=$offset-${offset + memory.remaining() - 1}"
+        val request = request("GET", path).header("Range", range)
         return if (etag == null) request else request.header("If-Match", etag)
     }
 
-    /** What has arrived, if that is from the version [etag] or if that is null. */
-    private fun part(response: HttpResponse<Int>, etag: String?): Part {
+    /** What has arrived, if that is from the version [etag] or if that is null. It was asked for with this [coding]. */
+    private fun part(response: HttpResponse<Int>, etag: String?, coding: Coding?): Part {
         // After the end, or if the file is empty, there is nothing.
         if (response.statusCode() == AFTER_END) return Part(0, etag, isEnd = true)
         response.check()
         if (response.statusCode() != PARTIAL) return Part(0, response.etag, isEnd = true)
         // A cache on the way may not know If-Match. Parts of different versions must not be put together.
         if (etag != null && response.etag != etag) throw StatusException(CHANGED, response.request().toString())
-        val range = ContentRange.parse(response.headers().firstValue("Content-Range").orElse(""))
+        val header = response.headers().firstValue("Content-Range").orElse("")
+        val range = ContentRange.parse(header, coding)
         return Part(response.body(), response.etag, isEnd = range?.isEnd == true)
     }
 
@@ -108,39 +128,42 @@ internal class WebDavClient(
 
     /**
      * Writes the rest of [content] at a [place] in a file that exists, if that is still the version [etag] or if that
-     * is null. Returns the ETag of the new version.
+     * is null. Returns the ETag of the new version. The content is only compressed if there is [memory] for that.
      */
-    fun write(path: String, place: Place, content: ByteBuffer, etag: String?): String? {
-        val range = when (place) {
-            is Place.At -> "bytes=${place.offset}-"
-            is Place.End -> "append"
+    fun write(path: String, place: Place, content: ByteBuffer, etag: String?, memory: ByteBuffer? = null): String? =
+        codings.use { coding ->
+            val encoded = if (memory == null) null else coding?.compress(content, memory)
+            val range = when (place) {
+                is Place.At -> "bytes=${place.offset}-"
+                is Place.End -> "append"
+            }
+            val request = request("PATCH", path, MemoryBody(encoded ?: content))
+                .header("Content-Type", "application/x-$PARTIAL_UPDATE")
+                .header("X-Update-Range", range)
+                .header("If-Match", etag ?: "*")
+            if (encoded != null) request.header("Content-Encoding", coding?.label)
+            // The same content at the same place can be written twice. At the end, it would be there twice.
+            send(request, isRepeatable = place is Place.At).etag
         }
-        val request = request("PATCH", path, MemoryBody(content))
-            .header("Content-Type", "application/x-$PARTIAL_UPDATE")
-            .header("X-Update-Range", range)
-            .header("If-Match", etag ?: "*")
-        // The same content at the same place can be written twice. At the end, it would be there twice.
-        return send(request, isRepeatable = place is Place.At).etag
-    }
 
     /** Leaves nothing in a file, and returns the ETag of that. */
     fun clear(path: String): String? = send(request("PUT", path).header("If-Match", "*"), isRepeatable = true).etag
 
     /** Leaves only the first [size] bytes of the version [etag] of a file. Returns the ETag of the new version. */
-    fun shorten(path: String, size: Long, etag: String): String? {
+    fun shorten(path: String, size: Long, etag: String): String? = codings.use { coding ->
         // The server has no request for this, so what is left has to come here and go back.
-        val content = StartOfFile(size) { offset, memory ->
-            val request = rangeRequest(path, etag, offset, memory)
-            http.start(request, Reception(offset, memory)).thenApply { response ->
-                val length = part(response, etag).length
-                if (length < memory.remaining()) throw IOException("Not all of the file has arrived")
+        val content = StartOfFile(size, coding) { offset, memory ->
+            startReading(path, etag, offset, memory).part.thenAccept {
+                if (it.length < memory.remaining()) throw IOException("Not all of the file has arrived")
             }
         }
         val request = request("PUT", path, content).header("If-Match", etag)
+        if (coding != null) request.header("Content-Encoding", coding.label)
         try {
-            return send(request, extraTime = Duration.ofSeconds(size / SLOWEST)).etag
+            send(request, extraTime = Duration.ofSeconds(size / SLOWEST)).etag
         } catch (e: IOException) {
-            throw e.cause as? StatusException ?: e // that of reading, which the client puts inside its own
+            // That of reading, which the client puts inside its own.
+            throw e.cause as? StatusException ?: e.cause as? UnitRefusedException ?: e
         }
     }
 
@@ -193,6 +216,8 @@ internal class WebDavClient(
         val request = xmlRequest("PROPFIND", path, body, isFolder = depth > 0 || path == "/")
             .header("Depth", "$depth")
             .header("Prefer", "return=minimal")
+        // For a folder with many files, this is by far the most that is sent. For one file, it is next to nothing.
+        if (depth > 0) request.setHeader("Accept-Encoding", codings.accepted)
         val response = http.send(request, stream(), isRepeatable = true)
         response.body().use {
             response.check()
@@ -222,14 +247,25 @@ internal class WebDavClient(
         // Otherwise, the server would not let us see links, but send us to where they lead.
         .header("Apply-To-Redirect-Ref", "T")
         .header("User-Agent", "kdav-fuse")
+        // Without this, the server could send anything (RFC 9110 section 12.5.3).
+        .header("Accept-Encoding", ServerCodings.NOT_ENCODED)
 
     private fun xmlRequest(method: String, path: String, body: String, isFolder: Boolean = false) =
         request(method, path, BodyPublishers.ofString(body), isFolder).header("Content-Type", "application/xml")
 
     /** What comes with a failure is read and forgotten, because otherwise the connection could not be used again. */
     private fun stream() = HttpResponse.BodyHandler<InputStream> { response ->
-        if (response.statusCode() in SUCCESS) AnswerStream(patience)
+        if (response.statusCode() in SUCCESS) decoded(AnswerStream(patience), response.headers())
         else BodySubscribers.replacing(InputStream.nullInputStream())
+    }
+
+    private fun decoded(stream: AnswerStream, headers: HttpHeaders): BodySubscriber<InputStream> {
+        val names = headers.codings.ifEmpty { return stream }
+        val coding = names.singleOrNull()?.let { Coding.find(it) }
+        return BodySubscribers.mapping(stream) {
+            if (coding != null) DecodingStream(it, coding)
+            else it.use { throw ProtocolException("The server has compressed the answer in an unknown way: $names") }
+        }
     }
 
     /** Sends a [request] whose answer has little in it. */
@@ -242,6 +278,7 @@ internal class WebDavClient(
         val response = http.send(request, handler, isRepeatable, extraTime)
         response.check()
         if (response.statusCode() == MULTI_STATUS) {
+            if (response.headers().codings.isNotEmpty()) throw ProtocolException("The server has compressed the answer")
             // This means nothing by itself. Mostly, something has gone wrong.
             val statuses = readStatuses(response.body().inputStream()).ifEmpty { throw IOException("No status") }
             statuses.find { it !in SUCCESS }?.let { throw StatusException(it, response.request().toString()) }

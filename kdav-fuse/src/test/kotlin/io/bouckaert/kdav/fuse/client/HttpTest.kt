@@ -167,7 +167,7 @@ class HttpTest {
                 assertEquals(listOf("PROPFIND /", "PROPFIND /"), server.requestsOf { client.find("/") })
                 // From then on, the login is there from the start.
                 assertEquals(listOf("PROPFIND /"), server.requestsOf { client.find("/") })
-                assertTrue(client.canChangeParts())
+                assertTrue(client.learnFeatures())
                 client.create("/ä #1")
                 assertEquals(0, client.find("/ä #1").size)
             }

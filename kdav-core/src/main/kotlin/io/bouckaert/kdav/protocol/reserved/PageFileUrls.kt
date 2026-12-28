@@ -1,5 +1,7 @@
 package io.bouckaert.kdav.protocol.reserved
 
+import io.bouckaert.kdav.protocol.compression.negotiateCoding
+import io.bouckaert.kdav.protocol.compression.withCoding
 import io.bouckaert.kdav.protocol.condition.checkPreconditions
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.notFound
@@ -27,9 +29,11 @@ internal object PageFileUrls : ReservedUrls {
     }
 
     private suspend fun Exchange.send(file: ListingFile) {
-        call.response.header(HttpHeaders.ETag, file.etag)
+        val coding = call.negotiateCoding(file.type, file.content.size.toLong(), file.etag)
+        val etag = file.etag.withCoding(coding)
+        call.response.header(HttpHeaders.ETag, etag)
         call.response.header(HttpHeaders.CacheControl, ListingFile.CACHING)
-        call.checkPreconditions(file.etag)
-        call.respondDocument(file.content, file.type)
+        call.checkPreconditions(etag)
+        call.respondDocument(file.content, file.type, coding = coding)
     }
 }

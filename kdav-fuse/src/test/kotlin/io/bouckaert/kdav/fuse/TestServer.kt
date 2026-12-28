@@ -4,6 +4,7 @@ import io.bouckaert.kdav.Account
 import io.bouckaert.kdav.Authentication
 import io.bouckaert.kdav.PasswordHash
 import io.bouckaert.kdav.User
+import io.bouckaert.kdav.compression.Coding
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import io.bouckaert.kdav.storage.zfs.ZfsStore
 import io.bouckaert.kdav.webDav
@@ -11,8 +12,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
-import io.ktor.server.engine.embeddedServer
 import io.ktor.server.engine.connector
+import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
 import io.ktor.server.request.httpMethod
@@ -25,6 +26,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.InstantSource
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.assertTrue
 
 /** A dataset that tests can write to. */
 internal val testRoot: Path = Path.of(System.getenv("KDAV_TEST_ROOT") ?: "/kdavtest")
@@ -62,7 +64,9 @@ internal class TestServer(
     val port = runBlocking { server.engine.resolvedConnectors().first().port }
     val url: URI = URI("http://127.0.0.1:$port")
 
-    fun client() = WebDavClient(url)
+    /** A client that knows what the server can do, but only these [codings] itself. */
+    fun client(codings: List<Coding> = Coding.available) =
+        WebDavClient(url, codings = codings).apply { assertTrue(learnFeatures()) }
 
     /** The requests that [action] causes. */
     fun requestsOf(action: () -> Unit): List<String> {

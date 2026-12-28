@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.protocol.condition
 
+import io.bouckaert.kdav.protocol.compression.withAnyCoding
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.SYNC_TOKEN_PREFIX
@@ -37,7 +38,7 @@ internal class IfHeader private constructor(private val lists: List<StateList>) 
 
         fun matches(resource: Resource?): Boolean {
             val hasState = when {
-                stateToken == null -> resource?.etag == entityTag
+                stateToken == null -> entityTag in resource?.etag?.withAnyCoding.orEmpty()
                 isForSync -> resource?.sync?.isCurrent(stateToken) == true // RFC 6578 section 5
                 else -> resource?.locks.orEmpty().any { it.token == stateToken }
             }

@@ -13,12 +13,11 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.request.receiveChannel
-import io.ktor.utils.io.readBuffer
-import kotlinx.io.readByteArray
 import org.w3c.dom.Element
 import org.xml.sax.SAXException
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.nio.channels.Channels
 
 internal const val MAX_XML_BODY = 1024 * 1024L
 
@@ -40,9 +39,14 @@ internal val ApplicationCall.hasXmlBody: Boolean
     }
 
 internal suspend fun ApplicationCall.receiveXml(): ByteArray {
-    val body = receiveChannel().readBuffer(MAX_XML_BODY + 1).readByteArray()
-    if (body.size > MAX_XML_BODY) throw DavException(HttpStatusCode.PayloadTooLarge)
-    return body
+    val body = object : ByteArrayOutputStream() {
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            if (size() + length > MAX_XML_BODY) throw DavException(HttpStatusCode.PayloadTooLarge)
+            super.write(bytes, offset, length)
+        }
+    }
+    receiveBody(Channels.newChannel(body))
+    return body.toByteArray()
 }
 
 /** Parses a request body. */

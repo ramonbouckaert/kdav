@@ -28,7 +28,7 @@ class ComplianceTest {
             listOf<String>() to false,
         )) {
             FakeServer.always(FakeServer.empty(200, *headers.toTypedArray())).use {
-                assertEquals(isThere, WebDavClient(it.url).canChangeParts(), "$headers")
+                assertEquals(isThere, WebDavClient(it.url).learnFeatures(), "$headers")
             }
         }
     }
@@ -44,7 +44,7 @@ class ComplianceTest {
     @Test
     fun `10_1 the client does not send the header itself`() = FakeServer.agreeing().use {
         val client = WebDavClient(it.url)
-        client.canChangeParts()
+        client.learnFeatures()
         client.find("/a")
         client.delete("/a")
         for (request in it.requests) assertNull(request["DAV"], "$request")

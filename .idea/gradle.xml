@@ -8,6 +8,7 @@
         <option name="modules">
           <set>
             <option value="$PROJECT_DIR$" />
+            <option value="$PROJECT_DIR$/kdav-compression" />
             <option value="$PROJECT_DIR$/kdav-core" />
             <option value="$PROJECT_DIR$/kdav-fuse" />
             <option value="$PROJECT_DIR$/kdav-server" />

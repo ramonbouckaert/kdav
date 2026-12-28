@@ -3,6 +3,7 @@ package io.bouckaert.kdav.protocol.content
 import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.http.parseContentType
+import io.bouckaert.kdav.protocol.http.receiveBody
 import io.bouckaert.kdav.storage.Upload
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders

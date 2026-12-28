@@ -31,7 +31,7 @@ class FieldTest {
             FakeServer.empty(200, "DAV: ,1,, ,sabredav-partialupdate,,")
         }
     }.use {
-        assertTrue(WebDavClient(it.url, Login("alice", "secret", isSecure = false)).canChangeParts())
+        assertTrue(WebDavClient(it.url, Login("alice", "secret", isSecure = false)).learnFeatures())
     }
 
     /**
@@ -95,7 +95,7 @@ class FieldTest {
     fun `8_6 only requests that can have content say its length`() = FakeServer.agreeing().use {
         val client = WebDavClient(it.url)
         client.read("/a", null, 0, ByteBuffer.allocate(5))
-        client.canChangeParts()
+        client.learnFeatures()
         client.create("/a")
         client.move("/a", "/b", isFolder = false)
         client.delete("/b")

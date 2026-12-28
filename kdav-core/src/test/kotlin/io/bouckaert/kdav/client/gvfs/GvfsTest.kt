@@ -123,6 +123,9 @@ class GvfsTest {
      *
      * It remembers the entity tag from after the first time and sends it with the second. HEAD with `If-Match` is how
      * gvfs checks that nobody has changed the file. It must have 412 if somebody has.
+     *
+     * If the editor has opened the file before, the tag is from that. It says that the file came compressed, as gvfs
+     * can undo that, but that must not keep it from being saved.
      */
     @Test
     fun `save in an editor`() = session {
@@ -135,6 +138,13 @@ class GvfsTest {
         assertNotEquals(etag, saved["ETag"])
         // This is how gvfs notices that the file has changed since it was opened.
         expect(412, "HEAD /d.txt", "If-Match: $etag")
+
+        directory.resolve("d.txt").writeText("a longer text\n".repeat(100))
+        val opened = expect(200, "GET /d.txt")
+        assertEquals("gzip", opened["Content-Encoding"])
+        expect(200, "HEAD /d.txt", "If-Match: ${opened["ETag"]}")
+        expect(204, "PUT /d.txt", "If-Match: ${opened["ETag"]}", body = "short\n")
+        expect(412, "HEAD /d.txt", "If-Match: ${opened["ETag"]}")
     }
 
     /**

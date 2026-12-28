@@ -1,7 +1,9 @@
 package io.bouckaert.kdav.fuse.mount
 
+import io.bouckaert.kdav.compression.Coding
 import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.file.RemoteFiles
+import io.bouckaert.kdav.fuse.shell
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -14,12 +16,11 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.listDirectoryEntries
-import kotlin.io.path.name
 import kotlin.io.path.moveTo
+import kotlin.io.path.name
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
@@ -35,13 +36,13 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** Programs use the files through the kernel, like all others. */
-class MountTest {
+/** Programs use the files through the kernel, like all others. It must not matter which [codings] the client knows. */
+abstract class MountTest(codings: List<Coding>) {
     @TempDir
     lateinit var folder: Path
 
     private val server = TestServer()
-    private val client = server.client()
+    private val client = server.client(codings)
     private val directory = server.directory
     private val identity = Identity(uid = Identity.current().uid, gid = Identity.current().gid, umask = 0x12)
     private val mount = Mount(RemoteFiles(client), identity)
@@ -57,15 +58,7 @@ class MountTest {
         server.close()
     }
 
-    /** Runs a script in the folder and returns what it prints, with its exit code if that is not 0. */
-    private fun shell(script: String): String {
-        val process = ProcessBuilder("bash", "-c", script).directory(folder.toFile()).redirectErrorStream(true).apply {
-            environment()["LC_ALL"] = "C.UTF-8"
-        }.start()
-        val output = process.inputReader().readText()
-        assertTrue(process.waitFor(30, TimeUnit.SECONDS))
-        return output.trim() + process.exitValue().let { if (it == 0) "" else " ($it)" }
-    }
+    private fun shell(script: String) = folder.shell(script)
 
     @Test
     fun `it is a file system of its own`() {

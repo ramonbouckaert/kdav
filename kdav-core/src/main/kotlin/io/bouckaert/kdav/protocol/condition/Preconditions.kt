@@ -1,5 +1,8 @@
 package io.bouckaert.kdav.protocol.condition
 
+import io.bouckaert.kdav.compression.Coding
+import io.bouckaert.kdav.protocol.compression.withAnyCoding
+import io.bouckaert.kdav.protocol.compression.withCoding
 import io.bouckaert.kdav.protocol.failure.ConditionFailedException
 import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.protocol.http.parseHttpDate
@@ -8,16 +11,28 @@ import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import java.time.Instant
 
 /** Evaluates the `If` header, then HTTP's conditional headers in the order given by RFC 9110 section 13.2.2. */
-internal fun ApplicationCall.checkPreconditions(resource: Resource?, isRead: Boolean = false) {
+internal fun ApplicationCall.checkPreconditions(resource: Resource?) {
     if (ifHeader?.matches(resource) == false) throw ConditionFailedException()
-    checkPreconditions(resource?.let { ResourceState(it, isRead) }, isRead)
+    checkPreconditions(resource?.let { ResourceState(it.etag?.withAnyCoding.orEmpty(), it.modified) }, isRead = false)
+}
+
+/**
+ * Like [checkPreconditions], but for sending the content of the [resource], compressed with this [coding] if that is
+ * not null. Reading a collection gives a listing, which changes more often than the collection. So it has no time, and
+ * conditions on that are ignored (RFC 9110 sections 13.1.3 and 13.1.4).
+ */
+internal fun ApplicationCall.checkPreconditionsOfRead(resource: Resource, coding: Coding? = null) {
+    if (ifHeader?.matches(resource) == false) throw ConditionFailedException()
+    val modified = if (resource.isCollection) null else resource.modified
+    checkPreconditions(ResourceState(setOfNotNull(resource.etag?.withCoding(coding)), modified), isRead = true)
 }
 
 /** Evaluates HTTP's conditional headers for reading something that is not in the store, and has only an [etag]. */
 internal fun ApplicationCall.checkPreconditions(etag: String) =
-    checkPreconditions(ResourceState(etag, modified = null), isRead = true)
+    checkPreconditions(ResourceState(setOf(etag), modified = null), isRead = true)
 
 private fun ApplicationCall.checkPreconditions(state: ResourceState?, isRead: Boolean) {
     val headers = ConditionalHeaders(request.headers)
@@ -49,7 +64,7 @@ private class ConditionalHeaders(private val headers: Headers) {
         state == null -> false
         header.trim() == "*" -> true
         else -> entityTag.findAll(header).any { tag ->
-            tag.groupValues[2] == state.etag && !(strong && tag.groupValues[1].isNotEmpty())
+            tag.groupValues[2] in state.etags && !(strong && tag.groupValues[1].isNotEmpty())
         }
     }
 
@@ -63,12 +78,11 @@ private class ConditionalHeaders(private val headers: Headers) {
     }
 }
 
-/** What conditions are about. [modified] is in seconds since the epoch, and null if there is no such time. */
-private class ResourceState(val etag: String?, val modified: Long?) {
-    /**
-     * Reading a collection gives a listing, which changes more often than the collection. So it has no time, and
-     * conditions on that are ignored (RFC 9110 sections 13.1.3 and 13.1.4).
-     */
-    constructor(resource: Resource, isRead: Boolean) :
-        this(resource.etag, resource.modified.epochSecond.takeUnless { isRead && resource.isCollection })
+/**
+ * What conditions are about. The [etags] are what clients can know the content by. When it is sent, that is only one,
+ * but whoever wants to change it may have got it compressed or not.
+ */
+private class ResourceState(val etags: Set<String>, modified: Instant?) {
+    /** In seconds since the epoch. Null if there is no such time. */
+    val modified: Long? = modified?.epochSecond
 }

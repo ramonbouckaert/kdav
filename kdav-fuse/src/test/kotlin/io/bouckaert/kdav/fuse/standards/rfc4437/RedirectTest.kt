@@ -32,7 +32,7 @@ class RedirectTest {
     @Test
     fun `5 and 12_2 every request is about the link itself`() = FakeServer.agreeing().use {
         val client = WebDavClient(it.url)
-        client.canChangeParts()
+        client.learnFeatures()
         client.find("/a")
         client.list("/") { _, _ -> }
         client.quota()

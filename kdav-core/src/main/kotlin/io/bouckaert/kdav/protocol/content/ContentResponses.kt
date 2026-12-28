@@ -1,10 +1,17 @@
 package io.bouckaert.kdav.protocol.content
 
 import io.bouckaert.kdav.Privilege
+import io.bouckaert.kdav.compression.Coding
 import io.bouckaert.kdav.protocol.access.privilege.isDenied
-import io.bouckaert.kdav.protocol.condition.checkPreconditions
+import io.bouckaert.kdav.protocol.compression.AnswerBody
+import io.bouckaert.kdav.protocol.compression.WrittenContent
+import io.bouckaert.kdav.protocol.compression.isWorthCompressing
+import io.bouckaert.kdav.protocol.compression.negotiateCoding
+import io.bouckaert.kdav.protocol.compression.withCoding
+import io.bouckaert.kdav.protocol.condition.checkPreconditionsOfRead
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.http.REPRESENTATION
+import io.bouckaert.kdav.protocol.http.RangeUnit
 import io.bouckaert.kdav.protocol.http.parseRange
 import io.bouckaert.kdav.protocol.http.preferences
 import io.bouckaert.kdav.protocol.http.preferencesApplied
@@ -17,20 +24,15 @@ import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
-import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
-import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.discard
-import io.ktor.utils.io.writeFully
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.io.EOFException
 
 private const val MAX_DISCARDED_BODY = 1024 * 1024L
 
@@ -38,13 +40,16 @@ private const val MAX_DISCARDED_BODY = 1024 * 1024L
 internal suspend fun Exchange.sendContent() {
     val content = store.open(target.path)
     content.stream.use {
-        val range = call.range(content.resource)
-        val isResumed = range != null && HttpHeaders.IfRange in call.request.headers
-        call.validators(content.resource, isResumed)
-        call.checkPreconditions(content.resource, isRead = true)
-        call.response.header(HttpHeaders.AcceptRanges, "bytes")
-        if (range == null) call.respondContent(HttpStatusCode.OK, target.path, content)
-        else call.respondPart(range, target.path, content, isResumed)
+        val part = call.part(content.resource)
+        val isResumed = part != null && HttpHeaders.IfRange in call.request.headers
+        // A part is always one of the file as it is.
+        val coding = call.negotiateCoding(target.path, content.resource).takeIf { part == null }
+        call.validators(content.resource, coding, isResumed)
+        call.checkPreconditionsOfRead(content.resource, coding)
+        // Those of kdav are only in the answer to OPTIONS, because some clients understand only this.
+        call.response.header(HttpHeaders.AcceptRanges, RangeUnit.bytes.name)
+        if (part == null) call.respondContent(HttpStatusCode.OK, target.path, content, coding)
+        else call.respondPart(part, target.path, content, isResumed)
     }
 }
 
@@ -72,8 +77,9 @@ internal suspend fun Exchange.respondRepresentation(
         if (expected != null && expected.etag != content.resource.etag) return false
         call.preferencesApplied(REPRESENTATION)
         call.response.header(HttpHeaders.ContentLocation, urls.href(target.path, false))
-        call.validators(content.resource)
-        call.respondContent(status, target.path, content)
+        val coding = call.negotiateCoding(target.path, content.resource)
+        call.validators(content.resource, coding)
+        call.respondContent(status, target.path, content, coding)
     }
     return true
 }
@@ -93,9 +99,13 @@ internal suspend fun Exchange.respondStored(
     call.respond(if (isNew) HttpStatusCode.Created else HttpStatusCode.NoContent)
 }
 
+/** How to compress the content of the [resource] at [path], if at all. */
+private fun ApplicationCall.negotiateCoding(path: ResourcePath, resource: Resource): Coding? =
+    negotiateCoding(resource.contentTypeAt(path), resource.length, resource.etag)
+
 /** With [isResumed], the client has the rest of the file and its headers, and needs only the entity tag. */
-private fun ApplicationCall.validators(resource: Resource, isResumed: Boolean = false) {
-    resource.etag?.let { response.header(HttpHeaders.ETag, it) }
+private fun ApplicationCall.validators(resource: Resource, coding: Coding?, isResumed: Boolean = false) {
+    resource.etag?.let { response.header(HttpHeaders.ETag, it.withCoding(coding)) }
     if (!isResumed) response.header(HttpHeaders.LastModified, resource.lastModified)
 }
 
@@ -109,75 +119,85 @@ private fun ApplicationCall.restrictFile() {
     response.header("Content-Security-Policy", "sandbox allow-scripts")
 }
 
-/** Sends [content], or for a HEAD request only what describes it. */
-private suspend fun ApplicationCall.respondContent(status: HttpStatusCode, path: ResourcePath, content: Content) {
+/** Sends [content], compressed with [coding] if that is not null, or for a HEAD request only what describes it. */
+private suspend fun ApplicationCall.respondContent(
+    status: HttpStatusCode,
+    path: ResourcePath,
+    content: Content,
+    coding: Coding?,
+) {
     val resource = content.resource
     resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
     val type = resource.contentTypeAt(path)
     restrictFile()
     if (request.httpMethod == HttpMethod.Head) {
-        respondHead(status, type, resource.length)
+        respondHead(status, type, resource.length, coding)
     } else {
-        respond(FileContent(content, 0..<resource.length, type, status))
+        val body = WrittenContent(type, status, coding, resource.length) {
+            write(content, 0..<resource.length, isCompressed = coding != null)
+        }
+        respond(body)
     }
 }
 
+/** A part of a file that a client wants, and how. */
+private class RequestedPart(val range: LongRange, val unit: RangeUnit)
+
 /** The part of the file that a GET asks for. Null for all of it. */
-private fun ApplicationCall.range(resource: Resource): LongRange? {
+private fun ApplicationCall.part(resource: Resource): RequestedPart? {
     if (request.httpMethod != HttpMethod.Get) return null
     val header = request.headers.getAll(HttpHeaders.Range)?.singleOrNull() ?: return null
     // This can also be a date. But a file can change twice in one second, so that would not be reliable enough
     // (RFC 9110 section 13.1.5).
     val validator = request.headers[HttpHeaders.IfRange]
     if (validator != null && (validator != resource.etag || validator.startsWith("W/"))) return null
-    return parseRange(header, resource.length)
+    val unit = RangeUnit.of(header) ?: return null
+    return parseRange(header, resource.length)?.let { RequestedPart(it, unit) }
 }
 
-/** Sends only this [range] of the [content], or 416 if that is empty (RFC 9110 sections 15.3.7 and 15.5.17). */
+/** Sends only this [part] of the [content], or 416 if that is empty (RFC 9110 sections 15.3.7 and 15.5.17). */
 private suspend fun ApplicationCall.respondPart(
-    range: LongRange,
+    part: RequestedPart,
     path: ResourcePath,
     content: Content,
     isResumed: Boolean,
 ) {
     val resource = content.resource
+    val range = part.range
     if (range.isEmpty()) {
-        response.header(HttpHeaders.ContentRange, "bytes */${resource.length}")
+        response.header(HttpHeaders.ContentRange, "${part.unit.name} */${resource.length}")
         return respond(HttpStatusCode.RequestedRangeNotSatisfiable)
     }
-    response.header(HttpHeaders.ContentRange, "bytes ${range.first}-${range.last}/${resource.length}")
+    val size = range.last - range.first + 1
+    val unit = if (resource.contentTypeAt(path).isWorthCompressing(size)) part.unit else RangeUnit.bytes
+    val coding = unit.coding
+    response.header(HttpHeaders.ContentRange, "${unit.name} ${range.first}-${range.last}/${resource.length}")
     if (!isResumed) resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
     restrictFile()
     val type = if (isResumed) null else resource.contentTypeAt(path)
-    respond(FileContent(content, range, type, HttpStatusCode.PartialContent))
+    respond(
+        WrittenContent(type, HttpStatusCode.PartialContent, coding, size, isPart = true) {
+            write(content, range, isCompressed = coding != null)
+        },
+    )
 }
 
-/**
- * Sends this [range] of the [content], which can be all of it. While this waits for the client, it does not keep a
- * thread. Otherwise a few dozen slow clients would hold up everybody else.
- */
-private class FileContent(
-    private val content: Content,
-    private val range: LongRange,
-    override val contentType: ContentType?,
-    override val status: HttpStatusCode,
-) : OutgoingContent.WriteChannelContent() {
-    override val contentLength: Long get() = range.last - range.first + 1
+private const val READ_SIZE = 64 * 1024
 
-    /** If a program other than kdav has made the file shorter, this sends all there is. */
-    override suspend fun writeTo(channel: ByteWriteChannel) = withContext(Dispatchers.IO) {
-        content.stream.skipNBytes(range.first)
-        val buffer = ByteArray(READ_SIZE)
-        var left = contentLength
-        while (left > 0) {
-            val count = content.stream.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
-            if (count < 0) break
-            channel.writeFully(buffer, 0, count)
-            left -= count
+/** Writes this [range] of the [content], which can be all of it. */
+private suspend fun AnswerBody.write(content: Content, range: LongRange, isCompressed: Boolean) {
+    content.stream.skipNBytes(range.first)
+    val buffer = ByteArray(READ_SIZE)
+    var left = range.last - range.first + 1
+    while (left > 0) {
+        val count = content.stream.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+        if (count < 0) {
+            // A program other than kdav has made the file shorter, and the client has to notice. It sees that something
+            // is missing if it knows how much there should be, but not if that is compressed.
+            if (isCompressed) throw EOFException("The file has become shorter")
+            return
         }
-    }
-
-    private companion object {
-        const val READ_SIZE = 64 * 1024
+        write(buffer, count)
+        left -= count
     }
 }

@@ -76,7 +76,7 @@ class ExpectTest {
             listOf("PUT /missing/a") to 409,
             listOf("PUT /a", "If-None-Match: *") to 412,
             listOf("PUT /a", "If: (<urn:uuid:0e8a0a4b-0000-4000-8000-000000000000>)") to 412,
-            listOf("PUT /b", "Content-Encoding: gzip") to 415,
+            listOf("PUT /b", "Content-Encoding: br") to 415,
             listOf("DELETE /a") to 415,
         )
         for ((request, status) in refused) connect {

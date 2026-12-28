@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.fuse.file
 
+import io.bouckaert.kdav.compression.Coding
 import io.bouckaert.kdav.fuse.FakeServer
 import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.assertFails
@@ -16,6 +17,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.io.path.appendText
 import kotlin.io.path.createDirectory
 import kotlin.io.path.deleteExisting
@@ -25,7 +27,6 @@ import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
-import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -36,10 +37,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Programs on this computer use files that others change. The tests do that in the directory of the server. */
-class RemoteFilesTest {
+/**
+ * Programs on this computer use files that others change. The tests do that in the directory of the server. It must not
+ * matter which [codings] the client knows.
+ */
+abstract class RemoteFilesTest(codings: List<Coding>) {
     private val server = TestServer()
-    private val client = server.client()
+    private val client = server.client(codings)
     private val blocks = Blocks(4)
     private var now = 0L
     private val files = RemoteFiles(client, KernelView { now }, blocks)

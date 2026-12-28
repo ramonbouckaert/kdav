@@ -48,9 +48,9 @@ class WebDavClientTest {
 
     @Test
     fun `only a server that can change a part of a file will do`() {
-        assertTrue(client.canChangeParts())
+        assertTrue(client.learnFeatures())
         FakeServer.always("HTTP/1.1 200 OK\nDAV: 1, 2\nDAV: 3\nContent-Length: 0\n\n").use {
-            assertFalse(WebDavClient(it.url).canChangeParts())
+            assertFalse(WebDavClient(it.url).learnFeatures())
         }
     }
 

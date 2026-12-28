@@ -6,11 +6,12 @@ A WebDAV server for the JVM, written in Kotlin and backed by ZFS.
 - `kdav-server`: a runnable server, configured with a [`config.json`](#configuration) file
 - `kdav-fuse`: shows the files of a kdav server as a [folder on Linux](#a-folder-on-linux)
 - `kdav-web`: the page that `kdav-core` shows for a folder in a browser, made with TypeScript and Vite
+- `kdav-compression`: how `kdav-core` and `kdav-fuse` [compress](#compression) what they send
 
 An application that embeds `kdav-core` should run with `--enable-native-access=ALL-UNNAMED`. Without it, Java prints a
-warning, and may in future refuse. kdav would then be unable to act as other Linux users, to report `DAV:resource-id`
-or to support access control, and would recognise a full disk or an exceeded quota only if the system's messages are
-in English.
+warning, and may in future refuse. kdav would then be unable to act as other Linux users, to report `DAV:resource-id`,
+to support access control or to compress with zstd, and would recognise a full disk or an exceeded quota only if the
+system's messages are in English.
 
 It needs Java 27, and `./gradlew build` also runs the tests, which need [some preparation](#tests). For `kdav-web`, the
 first build downloads Node.js and Vite into the folder of that module.
@@ -171,6 +172,28 @@ These snapshots are called `kdav-sync-` and the time. kdav makes one only when a
 and destroys it after 7 days. Until then, deleting files does not free their space. If you need it sooner, you can
 destroy these snapshots yourself; clients then look at everything again.
 
+### Compression
+
+kdav compresses what it sends if the client can undo that, with zstd if possible, and otherwise with gzip. This goes for
+files that become smaller, such as text, and for everything that kdav writes itself, like the list of a folder. It does
+not compress pictures, films and archives, nor what fits into one packet anyway. Clients can compress what they send in
+the same two ways, whatever it is. There is nothing to configure.
+
+For zstd, kdav uses the library `libzstd.so.1`. Nearly every Linux has that, in the package `libzstd1`,
+`libzstd` or `zstd`. If it is not there, kdav uses gzip, which takes several times as long and saves less.
+
+- A compressed file has another ETag, which ends with `-zstd"` or `-gzip"`. To change the file, a client can use any of
+  them in `If-Match` or `If`.
+- The usual parts of files, `Range: bytes=...`, are never compressed. HTTP would count the bytes after compression, and
+  kdav would have to compress everything before a part to know where it starts.
+- For `kdav-fuse`, which reads only parts, kdav has range units of its own: `Range: kdav-zstd=0-1048575` or
+  `kdav-gzip=`. The numbers are those of the file, and the part comes compressed by itself. If that is not worth it,
+  the part comes as it is, and `Content-Range` says `bytes`. Other clients can use this too. The answer to `OPTIONS` has
+  `Accept-Ranges` with these units, and `Accept-Encoding` with what kdav takes.
+- With zstd, the client decides how much memory kdav needs to read a request, up to 8 MiB. So kdav reads only 32 of
+  these at the same time. It refuses more with status 415 and `Accept-Encoding: gzip`, and the client can send the same
+  again with gzip or as it is. `kdav-fuse` does the latter by itself, and tries zstd again after a minute.
+
 ### Hidden files
 
 While kdav is still working on something, that has a name that starts with `.kdav-`, which clients cannot see:
@@ -216,6 +239,8 @@ the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mou
   Without `https`, it never sends the password itself, so the user needs `digest`, but anyone on the way can see and
   change the files. If the certificate is from an authority of your own, Java has to know that one:
   `JAVA_OPTS="-Djavax.net.ssl.trustStore=<file>"`.
+- It compresses what it sends and receives if the server does that too, with zstd or gzip. Older versions of kdav do
+  not, and work without. zstd needs the same [library](#compression) here as on the server.
 - Other computers see what a program writes after a second at most, or as soon as it closes the file. The other way
   around, it can take a second until programs see what others have changed. Several computers can add to the same file,
   like a log, but locks are only for programs on the same computer.
@@ -248,6 +273,8 @@ sudo chown $USER /kdavtest /kdavtest/quota /kdavtest/names
 sudo zfs allow $USER snapshot,destroy,mount,hold,release kdavtest
 ```
 
+The tests of `kdav-core` use the program `zstd` to check what kdav compresses, so they need the package with that name.
+
 The tests of `kdav-server` run the WebDAV test suite litmus. They also run the server as several Linux users, for which
 you need a range of numbers in `/etc/subuid` and `/etc/subgid`:
 
@@ -255,7 +282,8 @@ you need a range of numbers in `/etc/subuid` and `/etc/subgid`:
 sudo apt install litmus uidmap
 ```
 
-The tests of `kdav-fuse` mount a real server, on the same dataset, and need the package `fuse3`.
+The tests of `kdav-fuse` mount a real server, on the same dataset, and need the package `fuse3`. `RealServerTest` starts
+both programs like people do, and looks at what they send each other.
 
 The tests of `kdav-web` use the page in Chromium and Firefox, with a real server on the same dataset. The first run
 downloads both browsers. If they need packages that are not installed, run `npx playwright install-deps` in `kdav-web`.

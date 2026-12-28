@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.protocol.content
 
-import io.bouckaert.kdav.protocol.http.byteRange
+import io.bouckaert.kdav.protocol.http.RangeUnit
+import io.bouckaert.kdav.protocol.http.rangeSyntax
 import io.bouckaert.kdav.protocol.http.toPosition
 import io.bouckaert.kdav.storage.Offset
 
@@ -16,7 +17,8 @@ internal class UpdateRange(val offset: Offset, val length: Long? = null) {
  */
 internal fun parseUpdateRange(header: String): UpdateRange? {
     if (header.trim().equals("append", ignoreCase = true)) return UpdateRange(Offset.FromEnd(0))
-    val (first, last) = byteRange.matchEntire(header)?.groupValues?.drop(1) ?: return null
+    if (RangeUnit.of(header) != RangeUnit.bytes) return null
+    val (_, first, last) = rangeSyntax.matchEntire(header)?.destructured ?: return null
     if (first.isEmpty()) return if (last.isEmpty()) null else UpdateRange(Offset.FromEnd(last.toPosition()))
     val start = first.toPosition()
     return UpdateRange(Offset.FromStart(start), if (last.isEmpty()) null else last.toPosition() - start + 1)

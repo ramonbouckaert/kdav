@@ -83,7 +83,7 @@ class PropfindTest {
         }
     }.use {
         val client = WebDavClient(it.url.resolve("/servlet/dav"))
-        assertTrue(client.canChangeParts())
+        assertTrue(client.learnFeatures())
         assertTrue(client.find("/").isFolder)
         assertEquals(5, client.quota()?.available)
         assertEquals(listOf("b"), buildList { client.list("/") { name, _ -> add(name) } })

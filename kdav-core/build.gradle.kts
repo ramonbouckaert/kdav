@@ -11,6 +11,7 @@ val page = configurations.create("page") {
 
 dependencies {
     api(libs.ktor.server.core)
+    implementation(project(":kdav-compression"))
     page(project(":kdav-web", configuration = "page"))
     testImplementation(kotlin("test"))
     testImplementation(libs.ktor.server.netty)

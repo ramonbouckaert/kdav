@@ -107,6 +107,8 @@ test('rows appear only after a while if the script does not come', async ({ view
 
 test.describe('a long list', () => {
     const COUNT = 2000;
+    /** In bytes. Some of the list, which is compressed: with zstd it has 7 kB, and with gzip 12 kB. */
+    const PART = 5000;
     const name = (it: number) => `file ${`${it}`.padStart(4, '0')}`;
     const all = Array.from({ length: COUNT }, (_, it) => name(it));
 
@@ -115,7 +117,7 @@ test.describe('a long list', () => {
     });
 
     test('is shown in order while the rest is still on its way', async ({ slowView: view, slowServer, page }) => {
-        slowServer.stopPages(60_000);
+        slowServer.stopPages(PART);
         await page.goto(`${view.url}?C=N&O=A`, { waitUntil: 'commit' });
         const shown = page.locator('#list tbody:not([hidden]) tr:not(.parent)');
         await expect.poll(() => shown.count()).toBeGreaterThan(100);
@@ -133,9 +135,10 @@ test.describe('a long list', () => {
     });
 
     test('is completed if the connection is lost', async ({ slowView: view, slowServer, page }) => {
-        slowServer.stopPages(60_000);
+        slowServer.stopPages(PART);
         await page.goto(`${view.url}?C=N&O=A`, { waitUntil: 'commit' });
         await expect.poll(() => view.rows.count()).toBeGreaterThan(100);
+        expect(await view.rows.count()).toBeLessThan(COUNT);
         slowServer.disconnect();
         slowServer.resumePages();
         // Chromium does not tell the script about it, which then waits for a while.
