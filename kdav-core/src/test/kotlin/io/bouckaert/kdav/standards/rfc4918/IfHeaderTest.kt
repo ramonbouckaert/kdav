@@ -300,5 +300,8 @@ class IfHeaderTest {
         send("PUT", "/a", "x")
         assertEquals(412, conditional("/a", """</none> (["4217"])"""))
         assertEquals(200, conditional("/a", """</none> (Not ["4217"])"""))
+        val tooLong = "/" + "x".repeat(256)
+        assertEquals(412, conditional("/a", """<$tooLong> (["4217"])"""))
+        assertEquals(200, conditional("/a", """<$tooLong> (Not ["4217"])"""))
     }
 }

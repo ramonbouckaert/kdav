@@ -218,7 +218,7 @@ class ReportTest {
         send("PUT", "/a", "x")
         send("PUT", "/b", "x")
         setAcl("/b", grant("owner", "write"))
-        val links = listOf("/missing", "/b", "http://other.test/", "mailto:a@example.com")
+        val links = listOf("/missing", "/b", "http://other.test/", "mailto:a@example.com", "/" + "x".repeat(256))
         proppatch(
             "/a",
             "<propertyupdate xmlns='DAV:'><set><prop><links xmlns='urn:e'>" +
@@ -229,7 +229,7 @@ class ReportTest {
         val responses = expand("/a", nested).properties("/a").values.single().childElements
         assertEquals(links, responses.map { href(it) })
         val statuses = responses.map { it.childNamed("status").textContent.split(' ')[1] }
-        assertEquals(listOf("404", "403", "404", "404"), statuses)
+        assertEquals(listOf("404", "403", "404", "404", "414"), statuses)
         assertEquals(listOf("/b" to "read"), neededPrivileges(responses[1].childNamed("error")))
     }
 

@@ -34,5 +34,5 @@ internal suspend fun Exchange.transfer(
     }
     if (result.failures.isNotEmpty()) return respondFailures(destination, result.failures)
     if (result.created) call.response.header(HttpHeaders.Location, urls.href(destination.path, resource.isCollection))
-    respondStored(destination, result.resource, result.created)
+    respondStored(destination, result.resource, result.created, hasContent = false)
 }

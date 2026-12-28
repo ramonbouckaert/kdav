@@ -41,7 +41,7 @@ internal class OpenFile(
     private var place: Place = Place.End
 
     /** Why something that was written is lost, until a program is told. */
-    private var failure: IOException? = null
+    private var failure: Throwable? = null
 
     /** Whether a program is still reading another version than [current]. */
     fun hasReaderOfOther(current: String?): Boolean = handles.any { it.version != null && it.version != current }
@@ -99,7 +99,7 @@ internal class OpenFile(
         unsent = null
         try {
             send(block.flip(), modified)
-        } catch (e: IOException) {
+        } catch (e: Throwable) { // also if there is no memory, because the timer would tell nobody
             failure = e
         } finally {
             if (block.isDirect) blocks.giveBack(block)

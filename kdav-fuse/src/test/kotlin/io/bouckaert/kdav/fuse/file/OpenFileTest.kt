@@ -4,10 +4,14 @@ import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.client.Place
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -67,5 +71,20 @@ class OpenFileTest {
         assertTrue(handle.isDirect)
         assertEquals("hello world", read())
         assertEquals(current, handle.version)
+    }
+
+    /** What is sent late is sent by the [timer], and nobody hears of an error there. */
+    @Test
+    fun `a program is told that something is lost because there was no memory to send it`() {
+        val isFull = AtomicBoolean()
+        val blocks = Blocks { if (isFull.get()) throw OutOfMemoryError() else ByteBuffer.allocateDirect(it) }
+        val file = OpenFile("/a", client, kernel, blocks, timer)
+        file.write(ByteBuffer.wrap(" world".toByteArray()), Place.End)
+        isFull.set(true)
+        timer.schedule({ }, 1, TimeUnit.SECONDS).get() // this comes after what the timer has to do for the file
+        isFull.set(false)
+        assertFailsWith<OutOfMemoryError> { file.flush() }
+        file.flush() // it is told only once
+        assertEquals("hello", server.directory.resolve("a").readText())
     }
 }

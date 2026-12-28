@@ -38,6 +38,6 @@ internal object PostMethod : DavMethod {
         val created = target.member(member.name)
         call.response.header(HttpHeaders.Location, urls.href(created.path, isCollection = false))
         call.confirmTime(member.resource)
-        respondStored(created, member.resource, isNew = true, member.resource.etag)
+        respondStored(created, member.resource, isNew = true)
     }
 }

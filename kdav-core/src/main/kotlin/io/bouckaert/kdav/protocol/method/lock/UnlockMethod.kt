@@ -36,9 +36,8 @@ internal object UnlockMethod : DavMethod {
         } catch (e: StoreException) {
             if (e.reason != Reason.Forbidden) throw e
             // It is another user's lock (RFC 3744 section 3.5).
-            val isCollection = store.find(target.path)?.isCollection == true
             throw MissingPrivilegesException(
-                listOf(MissingPrivilege(urls.href(target.path, isCollection), "unlock")),
+                listOf(MissingPrivilege(urls.href(target.path, resource?.isCollection == true), "unlock")),
             )
         }
         if (!isDone) conflict(NOT_IN_SCOPE)

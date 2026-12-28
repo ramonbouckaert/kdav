@@ -11,6 +11,7 @@ import io.bouckaert.kdav.protocol.property.propstats
 import io.bouckaert.kdav.protocol.resource.Resources
 import io.bouckaert.kdav.protocol.response.response
 import io.bouckaert.kdav.protocol.response.status
+import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.xml.DAV_NAMESPACE
 import io.bouckaert.kdav.xml.Write
 import io.bouckaert.kdav.xml.XmlWriter
@@ -90,19 +91,19 @@ internal class ExpandPropertyReport private constructor(private val properties: 
         private suspend fun nested(from: Described, url: String, properties: List<ExpandedProperty>): String {
             val text = buildString {
                 val writer = XmlWriter(this)
-                val problem = try {
-                    val target = if (room > 0) from.urls.resolveIfValid(url.trim()) else null
-                    val resource = target?.let { resources.find(it.path) }
-                    if (resource != null) write(writer, resource, properties)
-                    when {
-                        resource != null -> null
-                        room > 0 -> HttpStatusCode.NotFound
-                        else -> HttpStatusCode.InsufficientStorage
-                    }
+                var problem = if (room > 0) HttpStatusCode.NotFound else HttpStatusCode.InsufficientStorage
+                val target = if (room > 0) from.urls.resolveIfValid(url.trim()) else null
+                val resource = try {
+                    target?.let { resources.find(it.path) }
                 } catch (e: DavException) {
-                    e.status
+                    problem = e.status
+                    null
+                } catch (e: StoreException) {
+                    problem = e.reason.status
+                    null
                 }
-                if (problem != null) writer.response(url.trim()) { status(problem) }
+                if (resource != null) write(writer, resource, properties)
+                else writer.response(url.trim()) { status(problem) }
             }
             room -= text.length
             return text

@@ -86,17 +86,17 @@ internal suspend fun Exchange.respondRepresentation(
 }
 
 /**
- * Reports that this [resource] is now at [target], where there was nothing if it [isNew]. If the request itself had the
- * content, the answer has the [etag] of that, and when it was modified.
+ * Reports that this [resource] is now at [target], where there was nothing if it [isNew]. If the request itself
+ * [hasContent] for it, the answer has the ETag of that, and when it was modified.
  */
 internal suspend fun Exchange.respondStored(
     target: Target,
     resource: Resource?,
     isNew: Boolean,
-    etag: String? = null,
+    hasContent: Boolean = true,
 ) {
     if (respondRepresentation(target, if (isNew) HttpStatusCode.Created else HttpStatusCode.OK, resource)) return
-    if (etag != null) resource?.let { call.validators(it, coding = null) }
+    if (hasContent) resource?.let { call.validators(it, coding = null) }
     call.respond(if (isNew) HttpStatusCode.Created else HttpStatusCode.NoContent)
 }
 

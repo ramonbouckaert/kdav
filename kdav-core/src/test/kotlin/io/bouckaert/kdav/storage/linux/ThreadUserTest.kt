@@ -3,6 +3,7 @@ package io.bouckaert.kdav.storage.linux
 import io.bouckaert.kdav.createTestDirectory
 import io.bouckaert.kdav.storage.SystemUser
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import kotlin.io.path.deleteExisting
 import kotlin.test.Test
@@ -33,5 +34,18 @@ class ThreadUserTest {
         } finally {
             file.deleteExisting()
         }
+    }
+
+    /** Even without other users, everything that reads names or runs `zfs` says that it does so as this process. */
+    @Test
+    fun `on an unknown processor, only acting as another user fails`() {
+        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        val process = ProcessBuilder(
+            java, "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"),
+            "io.bouckaert.kdav.storage.linux.UnknownArchitectureKt",
+        ).redirectErrorStream(true).start()
+        val lines = process.inputReader().readLines()
+        assertEquals(listOf("It works", "kdav cannot act as other Linux users on unknown"), lines)
+        assertEquals(0, process.waitFor())
     }
 }

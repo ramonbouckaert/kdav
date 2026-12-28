@@ -23,16 +23,16 @@ internal object CopyMethod : DavMethod {
             if (parent?.isCollection != true) rights.require(destination.parent, parent, Privilege.Bind)
             val position = position(destination.parent)
             store.copy(target.path, destination.path, recurse, call.lockTokens, position) { source, replaced ->
-                if (replaced != null) {
-                    rights.require(destination, replaced, Privilege.WriteContent, Privilege.WriteProperties)
-                }
                 if (replaced == null) {
                     rights.require(destination.parent, parent, Privilege.Bind)
-                } else if (replaced.isCollection != source.isCollection) {
-                    rights.require(destination.parent, parent, Privilege.Bind, Privilege.Unbind)
-                } else if (replaced.isCollection) {
-                    // Its members are replaced one by one.
-                    rights.require(destination, replaced, Privilege.Bind, Privilege.Unbind)
+                } else {
+                    rights.require(destination, replaced, Privilege.WriteContent, Privilege.WriteProperties)
+                    if (replaced.isCollection != source.isCollection) {
+                        rights.require(destination.parent, parent, Privilege.Bind, Privilege.Unbind)
+                    } else if (replaced.isCollection) {
+                        // Its members are replaced one by one.
+                        rights.require(destination, replaced, Privilege.Bind, Privilege.Unbind)
+                    }
                 }
                 check(source, replaced)
             }

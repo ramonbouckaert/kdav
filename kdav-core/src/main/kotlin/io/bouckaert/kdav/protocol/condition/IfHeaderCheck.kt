@@ -5,6 +5,10 @@ import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.ConditionFailedException
 import io.bouckaert.kdav.protocol.failure.badRequest
 import io.bouckaert.kdav.protocol.http.LOCK
+import io.bouckaert.kdav.storage.Resource
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.StoreException.Reason
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
@@ -30,7 +34,7 @@ internal suspend fun Exchange.checkIfHeader() {
     val header = IfHeader.parse(value) { tag ->
         val tagged = urls.resolve(tag)
         if (tagged?.path == target.path) IfHeader.Subject.RequestUri
-        else IfHeader.Subject.Other(tagged?.let { store.find(it.path, urls) })
+        else IfHeader.Subject.Other(tagged?.let { findTagged(it.path) })
     }
     call.attributes.put(key, header)
     val current = store.find(target.path, urls)
@@ -39,4 +43,12 @@ internal suspend fun Exchange.checkIfHeader() {
         val isRefresh = call.request.httpMethod == LOCK && header.lockTokens.isNotEmpty()
         throw ConditionFailedException(if (isRefresh) NOT_IN_SCOPE else null)
     }
+}
+
+/** What the header says something about besides the target. There is nothing if no file can have such a long name. */
+private suspend fun Exchange.findTagged(path: ResourcePath): Resource? = try {
+    store.find(path, urls)
+} catch (e: StoreException) {
+    if (e.reason != Reason.NameTooLong) throw e
+    null
 }

@@ -15,6 +15,6 @@ internal object PutMethod : DavMethod {
     override suspend fun Exchange.answer() {
         val result = storeContent(store.find(target.path, urls), UploadRequest(call).upload)
         call.confirmTime(result.resource)
-        respondStored(target, result.resource, result.created, result.resource.etag)
+        respondStored(target, result.resource, result.created)
     }
 }

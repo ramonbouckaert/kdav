@@ -21,6 +21,6 @@ internal object PatchMethod : DavMethod {
         existing?.let { requireSupported(it) } // before anything says which formats there are
         val result = storeContent(existing, UpdateRequest(call).upload)
         call.confirmTime(result.resource)
-        respondStored(target, result.resource, result.created, result.resource.etag)
+        respondStored(target, result.resource, result.created)
     }
 }

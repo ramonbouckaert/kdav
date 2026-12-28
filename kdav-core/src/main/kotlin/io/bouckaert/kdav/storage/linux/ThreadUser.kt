@@ -33,10 +33,12 @@ internal object ThreadUser {
     }
 
     /** The C library's `setgroups` changes every thread, so this calls the kernel directly. */
-    private val setGroupsNumber = when (val architecture = System.getProperty("os.arch")) {
-        "amd64" -> 116L
-        "aarch64" -> 159L
-        else -> error("kdav cannot act as other Linux users on $architecture")
+    private val setGroupsNumber by lazy {
+        when (val architecture = System.getProperty("os.arch")) {
+            "amd64" -> 116L
+            "aarch64", "riscv64" -> 159L
+            else -> error("kdav cannot act as other Linux users on $architecture")
+        }
     }
 
     /** Whether this process may act as [user]. */
