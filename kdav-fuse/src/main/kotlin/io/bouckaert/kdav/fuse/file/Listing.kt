@@ -9,7 +9,8 @@ import java.time.Instant
 
 /**
  * What is in a folder. The kernel asks for that in parts, and there can be any number of files, so this has them in as
- * few bytes as possible. The position of a file is where it starts in those.
+ * few bytes as possible. These are in pieces, because a single array would need three times as much memory whenever it
+ * has to grow. The position of a file is where it starts, as if all pieces were full.
  */
 internal class Listing(
     /** What [KernelView.change] was before the server was asked for this. */
@@ -17,12 +18,16 @@ internal class Listing(
     /** When that was. */
     val time: Long = 0,
 ) {
-    private class Bytes : ByteArrayOutputStream() {
+    private class Piece : ByteArrayOutputStream() {
+        val output = DataOutputStream(this)
+
         fun from(position: Int) = DataInputStream(ByteArrayInputStream(buf, position, count - position))
+
+        /** Whether there is room for a file with this [name]. One that is too long for any piece has its own. */
+        fun hasRoomFor(name: String) = count == 0 || count + MAX_ATTRIBUTES + MAX_BYTES * name.length <= PIECE
     }
 
-    private val bytes = Bytes()
-    private val output = DataOutputStream(bytes)
+    private val pieces = mutableListOf(Piece())
 
     /** How long the server took, or zero if nobody has waited for all of that. */
     var duration = 0L
@@ -37,8 +42,13 @@ internal class Listing(
         add("..", Attributes(isFolder = true))
     }
 
-    fun add(name: String, attributes: Attributes) = with(output) {
+    fun add(name: String, attributes: Attributes) {
+        if (!pieces.last().hasRoomFor(name)) pieces += Piece()
+        pieces.last().output.write(name, attributes)
         count++
+    }
+
+    private fun DataOutputStream.write(name: String, attributes: Attributes) {
         val kind = if (attributes.isFolder) FOLDER else if (attributes.target != null) LINK else 0
         writeByte(kind or if (attributes.isExecutable) EXECUTABLE else 0)
         writeLong(attributes.size)
@@ -49,7 +59,17 @@ internal class Listing(
 
     /** Calls [take] with every file from [position] on and the position of the next one, for as long as it is true. */
     fun forEachFrom(position: Long, take: (name: String, attributes: Attributes, next: Long) -> Boolean) {
-        val input = bytes.from(position.toInt())
+        var start = (position % PIECE).toInt()
+        for (index in (position / PIECE).toInt()..<pieces.size) {
+            if (!forEachIn(index, start, take)) return
+            start = 0
+        }
+    }
+
+    /** Returns whether [take] was always true. */
+    private fun forEachIn(index: Int, start: Int, take: (String, Attributes, next: Long) -> Boolean): Boolean {
+        val piece = pieces[index]
+        val input = piece.from(start)
         while (input.available() > 0) {
             val kind = input.readByte().toInt()
             val attributes = Attributes(
@@ -59,13 +79,24 @@ internal class Listing(
                 modified = Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()),
                 isExecutable = kind and EXECUTABLE != 0,
             )
-            if (!take(input.readUTF(), attributes, bytes.size() - input.available().toLong())) return
+            val name = input.readUTF()
+            val isLast = input.available() == 0
+            val next = if (isLast) (index + 1L) * PIECE else index.toLong() * PIECE + piece.size() - input.available()
+            if (!take(name, attributes, next)) return false
         }
+        return true
     }
 
     private companion object {
         const val FOLDER = 1
         const val LINK = 2
         const val EXECUTABLE = 4
+
+        /** How large a piece can be, in bytes. */
+        const val PIECE = 64 * 1024
+
+        /** The most bytes for what comes before a name, with its length, and for each character of it. */
+        const val MAX_ATTRIBUTES = 23
+        const val MAX_BYTES = 3
     }
 }

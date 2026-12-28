@@ -158,7 +158,10 @@ internal class KdavOperations(
 
     override fun readdir(path: String, filler: DirFiller, offset: Long, fi: FileInfo, flags: Int) = answer(path) {
         val folder = listings[fi.fh]
-        if (offset == 0L) folder.listing = files.list(path)
+        if (offset == 0L) {
+            folder.listing = Listing() // or there would be two, and each can be large
+            folder.listing = files.list(path)
+        }
         // Only then does the kernel want to know more than names, and gets all that `ls -l` needs without asking again.
         val plus = if (flags has FuseOperations.FUSE_READDIR_PLUS) DirFiller.FUSE_FILL_DIR_PLUS else 0
         folder.listing.forEachFrom(offset) { name, attributes, next ->
