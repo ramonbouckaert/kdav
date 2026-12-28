@@ -4,6 +4,7 @@ import io.bouckaert.kdav.fuse.FakeServer
 import io.bouckaert.kdav.fuse.assertFails
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import io.bouckaert.kdav.fuse.file.Failure
+import java.time.Instant
 import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,7 +22,7 @@ class DeleteTest {
      */
     @Test
     fun `9_6_1 a folder is deleted without a depth`() = FakeServer.agreeing().use {
-        WebDavClient(it.url).deleteFolder("/a", modified = 0)
+        WebDavClient(it.url).deleteFolder("/a", modified = Instant.EPOCH)
         assertEquals("DELETE /a/", "${it.requests.single()}")
         assertNull(it.requests.single()["Depth"])
     }
@@ -65,7 +66,7 @@ class DeleteTest {
             <d:status>HTTP/1.1 423 Locked</d:status><d:error><d:lock-token-submitted/></d:error>
             </d:response></d:multistatus>"""
         FakeServer.always(FakeServer.xml(answer)).use {
-            assertFails(Failure.Busy) { WebDavClient(it.url).deleteFolder("/container", modified = 0) }
+            assertFails(Failure.Busy) { WebDavClient(it.url).deleteFolder("/container", modified = Instant.EPOCH) }
         }
     }
 }

@@ -2,6 +2,7 @@ package io.bouckaert.kdav.storage.engine.part
 
 import io.bouckaert.kdav.storage.Offset
 import io.bouckaert.kdav.storage.filesystem.Entry
+import io.bouckaert.kdav.storage.metadata.Schema
 import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -25,8 +26,9 @@ internal interface FileUpdates {
     fun ensureNewer(path: Path, replaced: FileTime)
 
     /**
-     * Sets the modification time to [time], in whole seconds because clients see no more than that. The rest is random:
-     * entity tags and sync need a different time for different content, and clients can send the same one.
+     * Sets the modification time to exactly [time]. A client can send the same one for different content, but entity
+     * tags and sync need something that differs. So whoever calls this has to give the file a new [Schema.version] too,
+     * and do that first.
      */
     fun setModified(path: Path, time: Instant)
 }

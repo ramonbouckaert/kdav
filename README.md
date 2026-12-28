@@ -61,6 +61,21 @@ Clients can change a part of a file, or add something to it, without sending the
 [format of SabreDAV](https://sabre.io/dav/http-patch/). `kdav-fuse` needs it to let programs write, and so does
 [webdavfs](https://github.com/miquels/webdavfs), which is a similar program.
 
+WebDAV has only whole seconds for when a file was last changed. Nobody has agreed on anything better, so kdav has its
+own extension for that. If a server has it, `<https://bouckaert.io/kdav/modified>` is in the `DAV` header of its answer
+to `OPTIONS`:
+
+- The property `modified` in the namespace `tag:bouckaert.io,2026:kdav` is the exact time in UTC, like
+  `2026-12-28T09:30:00.123456789Z`. Clients have to ask for it by name. They can set it with `PROPPATCH`, but only for
+  files, and from 1970 to 2262.
+- The header `X-KDAV-Mtime` is the same as this property. Clients can send it with `PUT`, `POST` and `PATCH`. The
+  server sends it wherever it sends `Last-Modified`, and in the answer to `MKCOL`.
+
+Clients that do not know this can set the time with the property `DAV:lastmodified`, or with the header `X-OC-Mtime` of
+these requests. Both are in seconds since 1970, and can have a fraction like `1798450200.123456789`. If a file has that time
+already when `PROPPATCH` sets it without a fraction, the rest of it stays. If a request has both headers, `X-KDAV-Mtime`
+counts.
+
 ## Configuration
 
 `kdav-server` reads the file given as its argument, or `config.json` in the current directory:
@@ -252,9 +267,12 @@ the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mou
 - If the connection is lost, programs wait for up to a minute, and then get an error. If something that a program has
   written is lost, it is told when it closes the file, or before.
 - All files belong to you, with the permissions that your umask gives to new files. What you may really do is up to the
-  server. You can make a file executable, but not change its owner, or the date of a folder. Dates are only to the
-  second. Other permissions stay as they are, without an error, because programs like rsync would not work with one. So
-  `chmod 600` does not hide a file from anyone.
+  server. You can make a file executable, but not change its owner, or the date of a folder. Other permissions stay as
+  they are, without an error, because programs like rsync would not work with one. So `chmod 600` does not hide a file
+  from anyone.
+- Dates of files are exact. Older versions of kdav have only seconds. After you update the server, start `kdav-fuse`
+  again so that it finds out. Files that got their date from a client before that have something random after the
+  seconds, until a program sets it again.
 - `rsync -a` and `cp -a` copy everything, but then say that they could not set the dates of folders. For rsync,
   `--omit-dir-times` avoids that.
 - Symbolic links must be relative, because the server cannot know what is on your computer. There are no hard links and

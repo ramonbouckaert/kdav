@@ -4,6 +4,7 @@ import io.bouckaert.kdav.fuse.FakeServer
 import io.bouckaert.kdav.fuse.assertFails
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import io.bouckaert.kdav.fuse.file.Failure
+import java.time.Instant
 import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -38,7 +39,7 @@ class PropfindTest {
         client.list("/a") { _, _ -> }
         client.createFolder("/a")
         client.move("/a", "/b", isFolder = true)
-        client.deleteFolder("/b", modified = 0)
+        client.deleteFolder("/b", modified = Instant.EPOCH)
         assertEquals(listOf("PROPFIND /a/", "MKCOL /a/", "MOVE /a/", "DELETE /b/"), it.requests.map { "$it" })
         assertEquals("/b/", it.requests[2]["Destination"])
     }
@@ -131,12 +132,19 @@ class PropfindTest {
      * has to be a `prop` with the names of properties.
      */
     @Test
-    fun `9_1 properties are asked for by their names`() = FakeServer.agreeing().use {
+    fun `9_1 properties are asked for by their names`() = FakeServer.answering {
+        if (it.method == "OPTIONS") FakeServer.empty(200, "DAV: <https://bouckaert.io/kdav/modified>")
+        else FakeServer.found(it.target)
+    }.use {
         val client = WebDavClient(it.url)
+        client.find("/a")
+        client.learnFeatures() // from now on, it asks for more
         client.find("/a")
         client.list("/") { _, _ -> }
         client.quota()
-        for (request in it.requests) {
+        val requests = it.requests.filter { request -> request.method == "PROPFIND" }
+        assertEquals(4, requests.size)
+        for (request in requests) {
             assertContains(request.body, Regex("<propfind [^>]*><prop><.*/></prop></propfind>"))
             assertFalse("allprop" in request.body)
         }

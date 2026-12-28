@@ -12,15 +12,18 @@ import java.util.Locale
 /** The format in which dates are sent. Java's own has only one digit for the first days of a month. */
 private val format = formatter("EEE, dd MMM yyyy HH:mm:ss 'GMT'")
 
-/** How HTTP writes a time, which is in [seconds] since the start of 1970. */
-internal fun formatDate(seconds: Long): String = format.format(Instant.ofEpochSecond(seconds))
+/** How HTTP writes a [time], which leaves out everything after the seconds. */
+internal fun formatDate(time: Instant): String = format.format(time)
 
-/** Seconds since the start of 1970, or null if this is not a date as HTTP writes it. */
-internal fun parseDate(text: String): Long? =
+/** Null if this is not a date as HTTP writes it. */
+internal fun parseDate(text: String): Instant? =
     parse(text, DateTimeFormatter.RFC_1123_DATE_TIME) ?: oldFormats().firstNotNullOfOrNull { parse(text, it) }
 
-private fun parse(text: String, format: DateTimeFormatter): Long? = try {
-    Instant.from(format.parse(text)).epochSecond
+/** The same for an exact time, as kdav writes it (RFC 3339). */
+internal fun parseExactDate(text: String): Instant? = parse(text, DateTimeFormatter.ISO_INSTANT)
+
+private fun parse(text: String, format: DateTimeFormatter): Instant? = try {
+    Instant.from(format.parse(text))
 } catch (_: DateTimeException) {
     null
 }

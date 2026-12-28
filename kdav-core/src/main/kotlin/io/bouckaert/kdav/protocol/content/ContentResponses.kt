@@ -16,6 +16,7 @@ import io.bouckaert.kdav.protocol.http.parseRange
 import io.bouckaert.kdav.protocol.http.preferences
 import io.bouckaert.kdav.protocol.http.preferencesApplied
 import io.bouckaert.kdav.protocol.http.respondHead
+import io.bouckaert.kdav.protocol.property.file.KDAV_MTIME
 import io.bouckaert.kdav.protocol.resource.contentLanguage
 import io.bouckaert.kdav.protocol.resource.contentTypeAt
 import io.bouckaert.kdav.protocol.resource.lastModified
@@ -103,10 +104,19 @@ internal suspend fun Exchange.respondStored(
 private fun ApplicationCall.negotiateCoding(path: ResourcePath, resource: Resource): Coding? =
     negotiateCoding(resource.contentTypeAt(path), resource.length, resource.etag)
 
+/**
+ * Says exactly when this [resource] was modified. This is wherever there is `Last-Modified`, and in the answer to
+ * MKCOL. A client that shows exact times would otherwise have to ask for the new one after each change.
+ */
+internal fun ApplicationCall.exactlyModified(resource: Resource) =
+    response.header(KDAV_MTIME, resource.modified.toString())
+
 /** With [isResumed], the client has the rest of the file and its headers, and needs only the entity tag. */
 internal fun ApplicationCall.validators(resource: Resource, coding: Coding?, isResumed: Boolean = false) {
     resource.etag?.let { response.header(HttpHeaders.ETag, it.withCoding(coding)) }
-    if (!isResumed) response.header(HttpHeaders.LastModified, resource.lastModified)
+    if (isResumed) return
+    response.header(HttpHeaders.LastModified, resource.lastModified)
+    exactlyModified(resource)
 }
 
 /**

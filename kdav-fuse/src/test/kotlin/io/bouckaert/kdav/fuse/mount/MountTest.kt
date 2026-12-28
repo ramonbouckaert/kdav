@@ -4,7 +4,6 @@ import io.bouckaert.kdav.compression.Coding
 import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.file.RemoteFiles
 import io.bouckaert.kdav.fuse.shell
-import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.io.SyncFailedException
@@ -16,11 +15,13 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
+import java.time.Instant
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
+import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.moveTo
 import kotlin.io.path.name
@@ -38,6 +39,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.io.TempDir
 
 /** Programs use the files through the kernel, like all others. It must not matter which [codings] the client knows. */
 abstract class MountTest(codings: List<Coding>) {
@@ -124,6 +126,23 @@ abstract class MountTest(codings: List<Coding>) {
     }
 
     @Test
+    fun `times are exact`() {
+        val time = Instant.ofEpochSecond(1_000_000_000, 123_456_789)
+        shell("touch a; touch -d @1000000000.123456789 a; cp -p a b; echo x > c; mkdir d")
+        for (root in listOf(folder, directory)) {
+            for (name in listOf("a", "b")) assertEquals(time, root.modified(name), "$root $name")
+        }
+        // What the kernel is told of a change has to be what it finds later.
+        val made = listOf("c", "d").map { folder.modified(it) }
+        assertEquals(made, listOf("c", "d").map { directory.modified(it) })
+        Thread.sleep(1_100)
+        shell("ls -la")
+        assertEquals(made, listOf("c", "d").map { folder.modified(it) })
+    }
+
+    private fun Path.modified(name: String) = resolve(name).getLastModifiedTime().toInstant()
+
+    @Test
     fun `a file can have any size`() {
         assertEquals("he", shell("printf hello > a; truncate -s 2 a; cat a"))
         assertEquals("6865000000", shell("truncate -s 5 a; od -An -tx1 a | tr -d ' '"))
@@ -192,6 +211,7 @@ abstract class MountTest(codings: List<Coding>) {
         val copied = listOf("PROPFIND /d/c", "PUT /d/c", "PATCH /d/c")
         assertEquals(copied, requestsOf("cp /etc/hostname c"), "a new file")
         assertEquals(copied, requestsOf("cp /etc/hostname c"), "a file that there was")
+        assertEquals(copied, requestsOf("cp -p /etc/hostname c"), "the date is sent with the content")
         assertEquals(listOf("PROPFIND /d/n", "MKCOL /d/n/"), requestsOf("mkdir n"))
         assertEquals(listOf("PROPFIND /d/n", "PROPFIND /d/n/", "DELETE /d/n/"), requestsOf("rmdir n"))
         directory.resolve("d/n").createDirectory()

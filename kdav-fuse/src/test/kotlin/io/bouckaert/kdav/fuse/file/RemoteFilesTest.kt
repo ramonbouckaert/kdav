@@ -8,6 +8,7 @@ import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.Place
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
@@ -535,7 +536,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertEquals("01234", file.read(0, 5))
         files.setModified("/a", Instant.ofEpochSecond(1_000_000_000))
         assertEquals("56789", file.read(5, 5))
-        assertEquals(1_000_000_000, look("/a").modified)
+        assertEquals(Instant.ofEpochSecond(1_000_000_000), look("/a").modified)
         files.setExecutable("/a", true)
         assertTrue(look("/a").isExecutable)
         files.close(file)
@@ -600,20 +601,23 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertFails(Failure.NotFound) { files.move("/x", "/y") }
     }
 
-    private val dateOfB get() = directory.resolve("b").getLastModifiedTime().toInstant().epochSecond
+    private val dateOfB get() = directory.resolve("b").getLastModifiedTime().toInstant()
 
-    private fun write(path: String, date: Long) {
+    private fun write(path: String, date: Instant) {
         val file = directory.resolve(path)
         file.writeText(path)
-        file.setLastModifiedTime(FileTime.from(Instant.ofEpochSecond(date)))
+        file.setLastModifiedTime(FileTime.from(date))
     }
 
     /** The server would give it a newer one than that of the file that it replaces (RFC 4918 section 8.8). */
     @Test
     fun `a file keeps its date when it is moved`() {
-        for ((date, requests) in listOf(1_000_000L to 3, 3_000_000L to 1)) {
+        val time = Instant.ofEpochSecond(2_000_000, 500)
+        val old = time.minusSeconds(1_000)
+        // The server also gives it a new one if both have the same.
+        for ((date, requests) in listOf(old to 3, time.minusNanos(1) to 3, time to 3, time.plusNanos(1) to 1)) {
             write("a", date)
-            write("b", 2_000_000)
+            write("b", time)
             look("/b")
             files.attributes("/a")
             assertEquals(requests, server.requestsOf { files.move("/a", "/b") }.size, "$date")
@@ -621,26 +625,27 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
             assertEquals(date, files.attributes("/b").modified)
         }
         // The first attempt finds another file there, and the second one nothing.
-        write("a", 1_000_000)
+        write("a", old)
         look("/b")
         files.attributes("/a")
         server.beforeNext("MOVE") { directory.resolve("b").deleteExisting() }
         assertEquals(listOf("MOVE /a", "PROPFIND /b", "MOVE /a"), server.requestsOf { files.move("/a", "/b") })
-        assertEquals(1_000_000, dateOfB)
+        assertEquals(old, dateOfB)
         // Somebody has changed it, and we only know that.
-        write("a", 1_000_000)
-        write("b", 2_000_000)
+        write("a", old)
+        write("b", time)
         look("/b")
         files.setExecutable("/a", true)
         files.move("/a", "/b")
-        assertEquals(1_000_000, dateOfB)
+        assertEquals(old, dateOfB)
     }
 
     /** A program would think that the file is still where it was. */
     @Test
     fun `a file has been moved even if it cannot get its date`() {
-        write("a", 1_000_000)
-        write("b", 2_000_000)
+        val time = Instant.ofEpochSecond(2_000_000)
+        write("a", time.minusSeconds(1))
+        write("b", time)
         look("/b")
         files.attributes("/a")
         server.intercept = { if (it.startsWith("PROPPATCH")) 403 else null }
@@ -885,6 +890,66 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertTrue(files.attributes("/a").isExecutable)
     }
 
+    /** This is what cp does before it closes the file. */
+    @Test
+    fun `the last part of a file is sent together with its new time`() {
+        val time = Instant.ofEpochSecond(1_000_000_000, 123_456_789)
+        val file = create("/a")
+        val requests = server.requestsOf {
+            file.write("hello", 0)
+            files.setModified("/a", time)
+            file.file.flush()
+            assertEquals(time, files.attributes("/a").modified)
+        }
+        assertEquals(listOf("PATCH /a"), requests)
+        assertEquals("hello", a.readText())
+        assertEquals(time, a.getLastModifiedTime().toInstant())
+        assertEquals(look("/a"), files.attributes("/a"))
+        // Then there is nothing left to send with it.
+        assertEquals(listOf("PROPPATCH /a"), server.requestsOf { files.setModified("/a", time.plusNanos(1)) })
+        // Somebody else has changed the file, so it takes more, but the file has to get the time.
+        a.writeText("another")
+        file.append("!")
+        files.setModified("/a", time)
+        assertEquals("another!", a.readText())
+        assertEquals(time, a.getLastModifiedTime().toInstant())
+        files.close(file)
+    }
+
+    @Test
+    fun `the time is set separately if the server does not do both at once`() {
+        val old = RemoteFiles(WebDavClient(server.url)) // it has not asked what the server can do
+        val file = old.create("/a", isExecutable = false, isExclusive = true, isWritable = true)
+        val requests = server.requestsOf {
+            file.write("hello", 0)
+            old.setModified("/a", Instant.ofEpochSecond(1_000_000_000, 5))
+        }
+        assertEquals(listOf("PATCH /a", "PROPPATCH /a"), requests)
+        assertEquals(Instant.ofEpochSecond(1_000_000_000), a.getLastModifiedTime().toInstant())
+        old.close(file)
+        old.close()
+    }
+
+    @Test
+    fun `an error with the last part or its time is not lost`() {
+        val file = create("/a")
+        file.write("hello", 0)
+        // The server cannot have such a time, and does not say so with PATCH.
+        val requests = server.requestsOf {
+            assertFailsWith<IOException> { files.setModified("/a", Instant.parse("1960-01-01T00:00:00Z")) }
+        }
+        assertEquals(listOf("PATCH /a", "PROPPATCH /a"), requests)
+        assertEquals("hello", a.readText())
+        server.intercept = { if (it.startsWith("PATCH")) 507 else null }
+        file.write("x", 0)
+        files.setModified("/a", Instant.EPOCH)
+        assertFails(Failure.NoSpace) { file.file.flush() }
+        server.intercept = { null }
+        assertEquals("hello", a.readText())
+        assertEquals(Instant.EPOCH, a.getLastModifiedTime().toInstant())
+        files.close(file)
+    }
+
     /** Otherwise the kernel would get the size of a file that is not there anymore. */
     @Test
     fun `what somebody else has changed is asked for`() {
@@ -937,7 +1002,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
             assertTrue(files.attributes("/d").isFolder)
         }
         assertEquals(listOf("MKCOL /d/"), requests)
-        assertEquals(look("/d").copy(modified = 0), Attributes(isFolder = true))
+        assertEquals(look("/d").copy(modified = Instant.EPOCH), Attributes(isFolder = true))
         assertEquals(listOf("PROPFIND /d/", "DELETE /d/"), server.requestsOf { files.deleteFolder("/d") })
     }
 
@@ -957,13 +1022,28 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertEquals(listOf("MOVE /d/"), server.requestsOf { files.move("/d", "/e") })
     }
 
+    /** Programs look for files there first, so the client asks for a list before anybody needs it. */
+    @Test
+    fun `a new file is in the next list of the first folder`() {
+        fun names() = buildList { files.list("/").forEachFrom(0) { name, _, _ -> add(name) } } - setOf(".", "..")
+        a.writeText("a")
+        assertEquals(setOf("a"), names().toSet())
+        now += Duration.ofSeconds(2).toNanos()
+        assertFails(Failure.NotFound) { look("/x/y") }
+        files.close(create("/b"))
+        assertEquals(setOf("a", "b"), names().toSet())
+        assertFails(Failure.NotFound) { look("/x/y") }
+        files.delete("/a")
+        assertEquals(setOf("b"), names().toSet())
+    }
+
     /** What the kernel knows can be a second old. */
     @Test
     fun `a move replaces only what is really there`() {
         val b = directory.resolve("b")
-        a.writeText("a")
         look("/b".also { b.writeText("old") })
-        b.writeText("newer")
+        write("b", Instant.ofEpochSecond(2_000_000))
+        a.writeText("a")
         assertEquals(
             listOf("PROPFIND /a", "MOVE /a", "PROPFIND /b", "MOVE /a"),
             server.requestsOf { files.move("/a", "/b") }.also { assertEquals("a", b.readText()) },

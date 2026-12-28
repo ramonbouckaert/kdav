@@ -5,6 +5,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.time.Instant
 
 /**
  * What is in a folder. The kernel asks for that in parts, and there can be any number of files, so this has them in as
@@ -41,7 +42,8 @@ internal class Listing(
         val kind = if (attributes.isFolder) FOLDER else if (attributes.target != null) LINK else 0
         writeByte(kind or if (attributes.isExecutable) EXECUTABLE else 0)
         writeLong(attributes.size)
-        writeLong(attributes.modified)
+        writeLong(attributes.modified.epochSecond)
+        writeInt(attributes.modified.nano)
         writeUTF(name)
     }
 
@@ -54,7 +56,7 @@ internal class Listing(
                 isFolder = kind and FOLDER != 0,
                 target = "".takeIf { kind and LINK != 0 },
                 size = input.readLong(),
-                modified = input.readLong(),
+                modified = Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()),
                 isExecutable = kind and EXECUTABLE != 0,
             )
             if (!take(input.readUTF(), attributes, bytes.size() - input.available().toLong())) return

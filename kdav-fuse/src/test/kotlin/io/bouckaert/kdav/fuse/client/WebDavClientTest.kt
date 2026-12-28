@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ExecutionException
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
@@ -21,6 +22,7 @@ import kotlin.io.path.writeText
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -58,9 +60,10 @@ class WebDavClientTest {
     @Test
     fun `everything is known about a file`() {
         val file = directory.resolve("a b").apply { writeText("hello") }
-        file.setLastModifiedTime(FileTime.from(Instant.ofEpochMilli(1_600_000_000_900)))
+        val time = Instant.ofEpochSecond(1_600_000_000, 123_456_789)
+        file.setLastModifiedTime(FileTime.from(time))
         val attributes = client.find("/a b")
-        assertEquals(Attributes(size = 5, modified = 1_600_000_000, etag = attributes.etag), attributes)
+        assertEquals(Attributes(size = 5, modified = time, etag = attributes.etag), attributes)
         assertTrue(attributes.isFile)
         assertNotNull(attributes.etag)
         client.setExecutable("/a b", true)
@@ -191,7 +194,7 @@ class WebDavClientTest {
     @Test
     fun `a server does not have to say what time it is`() {
         FakeServer.always("HTTP/1.1 201 Created\nContent-Length: 0\n\n").use {
-            val start = Instant.now().epochSecond
+            val start = Instant.now().truncatedTo(ChronoUnit.SECONDS)
             assertTrue(WebDavClient(it.url).create("/a").modified >= start)
         }
     }
@@ -199,14 +202,84 @@ class WebDavClientTest {
     @Test
     fun `the time of a file can be set`() {
         val file = directory.resolve("a").createFile()
-        client.setModified("/a", Instant.ofEpochSecond(1_000_000_000))
-        assertEquals(1_000_000_000, file.getLastModifiedTime().toInstant().epochSecond)
-        assertEquals(1_000_000_000, client.find("/a").modified)
-        // As milliseconds, this would be so small that the server takes it for seconds.
-        client.setModified("/a", Instant.ofEpochSecond(1_000_000))
-        assertEquals(1_000_000, file.getLastModifiedTime().toInstant().epochSecond)
+        for (time in listOf(Instant.ofEpochSecond(1_000_000_000, 123_456_789), Instant.EPOCH)) {
+            val version = client.setModified("/a", time)
+            assertEquals(time, version.modified)
+            assertEquals(time, file.getLastModifiedTime().toInstant())
+            val attributes = client.find("/a")
+            assertEquals(time to version.etag, attributes.modified to attributes.etag)
+        }
         directory.resolve("d").createDirectory()
         assertRefused(403) { client.setModified("/d", Instant.now()) }
+    }
+
+    /** This is what kdav says before the client has asked what it can do, and other servers always. */
+    @Test
+    fun `a server that does not know exact times gets and tells seconds`() {
+        val file = directory.resolve("a").createFile()
+        val client = WebDavClient(server.url)
+        val time = Instant.ofEpochSecond(1_000_000_000)
+        assertEquals(time, client.setModified("/a", time.plusNanos(123_456_789)).modified)
+        assertEquals(time, file.getLastModifiedTime().toInstant())
+        file.setLastModifiedTime(FileTime.from(time.plusNanos(5)))
+        assertEquals(time, client.find("/a").modified)
+        client.list("/") { _, attributes -> assertEquals(time, attributes.modified) }
+        assertEquals(0, client.create("/b").modified.nano)
+    }
+
+    /** SabreDAV can change a part of a file too, but has nothing else of kdav. */
+    @Test
+    fun `another server gets nothing that only kdav knows`() = FakeServer.answering {
+        when (it.method) {
+            "OPTIONS" -> FakeServer.empty(200, "DAV: 1, 3, extended-mkcol, sabredav-partialupdate, 2")
+            "PROPFIND" -> FakeServer.found(it.target)
+            else -> FakeServer.empty(204, "ETag: \"e\"")
+        }
+    }.use {
+        val client = WebDavClient(it.url)
+        assertTrue(client.learnFeatures())
+        client.create("/a")
+        val time = Instant.ofEpochSecond(1_000_000_000, 5)
+        val version = client.write("/a", Place.End, bytes("hello"), etag = "\"e\"", modified = time)
+        assertNull(version.modified, "The server has not said that the file has that time")
+        client.setModified("/a", time)
+        client.find("/a")
+        client.list("/") { _, _ -> }
+        val methods = listOf("OPTIONS", "PUT", "PATCH", "PROPPATCH", "PROPFIND", "PROPFIND")
+        assertEquals(methods, it.requests.map { request -> request.method })
+        for (request in it.requests) {
+            assertNull(request["X-KDAV-Mtime"], request.head)
+            assertFalse("bouckaert.io" in request.body, request.body)
+        }
+    }
+
+    /** It keeps any property that it does not know, and says that all is well. */
+    @Test
+    fun `a server can be replaced by one that does not know exact times`() {
+        val date = "Sun, 09 Sep 2001 01:46:40 GMT"
+        val time = Instant.ofEpochSecond(1_000_000_000, 5)
+        FakeServer.answering {
+            when (it.method) {
+                "OPTIONS" -> FakeServer.empty(200, "DAV: 1, <https://bouckaert.io/kdav/modified>")
+                "PROPFIND" -> FakeServer.found("/a", "<getlastmodified>$date</getlastmodified>")
+                else -> FakeServer.empty(204, "Last-Modified: $date", "ETag: \"e\"")
+            }
+        }.use {
+            val client = WebDavClient(it.url)
+            client.learnFeatures()
+            assertEquals(time.minusNanos(5), client.find("/a").modified)
+            assertContains(it.requests.last().body, "tag:bouckaert.io,2026:kdav")
+            assertEquals(time.minusNanos(5), client.setModified("/a", time, "\"e\"").modified)
+            val (exact, coarse) = it.requests.takeLast(2)
+            assertContains(exact.body, "2001-09-09T01:46:40.000000005Z")
+            assertContains(coarse.body, "<lastmodified>1000000000</lastmodified>")
+            assertEquals("\"e\"", coarse["If-Match"])
+            // From then on, it is not tried again.
+            client.setModified("/a", time)
+            client.find("/a")
+            assertEquals(listOf("PROPPATCH /a", "PROPFIND /a"), it.requests.takeLast(2).map(Any::toString))
+            assertFalse("tag:bouckaert.io,2026:kdav" in it.requests.last().body)
+        }
     }
 
     @Test
@@ -217,7 +290,7 @@ class WebDavClientTest {
         assertRefused(409) { client.createFolder("/x/y") }
         assertRefused(400) { client.delete("/d") }
         val modified = client.find("/d").modified
-        assertRefused(412) { client.deleteFolder("/d", modified - 1) }
+        assertRefused(412) { client.deleteFolder("/d", modified.minusSeconds(1)) }
         client.deleteFolder("/d", modified)
         assertFalse(directory.resolve("d").exists())
     }

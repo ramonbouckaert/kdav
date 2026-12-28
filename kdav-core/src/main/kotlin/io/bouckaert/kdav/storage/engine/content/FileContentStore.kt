@@ -11,6 +11,7 @@ import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
+import io.bouckaert.kdav.storage.engine.file.newVersion
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.engine.operation.changeIfOwner
@@ -188,6 +189,7 @@ internal class FileContentStore(
     /** Records what the client said about the content with [file]. */
     private fun record(received: Received, file: Path) {
         received.upload.contentType?.let { metadata.write(file, Schema.contentType, it) }
+        if (received.upload.modified != null) metadata.write(file, Schema.version, newVersion())
         if (received.upload.properties.isNotEmpty()) {
             metadata.writeProperties(file, metadata.readAnyway(file).properties() + received.upload.properties)
         }

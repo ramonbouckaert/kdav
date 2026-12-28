@@ -3,6 +3,7 @@ package io.bouckaert.kdav.protocol.method.namespace
 import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.protocol.condition.checkPreconditions
 import io.bouckaert.kdav.protocol.condition.lockTokens
+import io.bouckaert.kdav.protocol.content.exactlyModified
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.protocol.http.MINIMAL
@@ -30,8 +31,8 @@ import io.bouckaert.kdav.protocol.response.status
 import io.bouckaert.kdav.storage.StoreException
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respond
-import org.w3c.dom.Element
 import javax.xml.namespace.QName
+import org.w3c.dom.Element
 
 /** Creates a collection, perhaps with properties (RFC 5689), as far as the [rules] allow these. */
 internal class MkcolMethod(private val rules: PropertyRules) : DavMethod {
@@ -58,7 +59,9 @@ internal class MkcolMethod(private val rules: PropertyRules) : DavMethod {
     private suspend fun Exchange.create(changes: List<PropertyChange>): Map<QName, Refusal> = try {
         val properties = emptyMap<QName, Element>().after(changes) - RESOURCE_TYPE
         val orderingType = call.request.headers[ORDERING_TYPE_HEADER]?.let { parseOrderingType(it.trim()) }
-        store.createCollection(target.path, properties, call.lockTokens, orderingType, position(target.parent))
+        val created =
+            store.createCollection(target.path, properties, call.lockTokens, orderingType, position(target.parent))
+        call.exactlyModified(created)
         emptyMap()
     } catch (e: StoreException) {
         if (changes.isEmpty() || e.reason.status != HttpStatusCode.InsufficientStorage) throw e

@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 class DateTest {
     /** The time of a new file if this [date] is in the answer, which is when the server has created it. */
     private fun read(date: String): Instant = FakeServer.always(FakeServer.empty(201, "Date: $date")).use {
-        Instant.ofEpochSecond(WebDavClient(it.url).create("/a").modified)
+        WebDavClient(it.url).create("/a").modified
     }
 
     /**
@@ -67,8 +67,8 @@ class DateTest {
     @Test
     fun `5_6_7 dates are sent in the preferred format`() = FakeServer.agreeing().use {
         val client = WebDavClient(it.url)
-        client.deleteFolder("/a", modified = 784111777)
-        client.deleteFolder("/a", modified = 0)
+        client.deleteFolder("/a", modified = Instant.ofEpochSecond(784111777, 999_999_999))
+        client.deleteFolder("/a", modified = Instant.EPOCH)
         assertEquals(
             listOf<String?>("Sun, 06 Nov 1994 08:49:37 GMT", "Thu, 01 Jan 1970 00:00:00 GMT"),
             it.requests.map { request -> request["If-Unmodified-Since"] },

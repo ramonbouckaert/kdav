@@ -9,14 +9,17 @@ import javax.xml.namespace.QName
  * See [ResourceStore] for the parameters that functions have in common.
  */
 public interface CollectionStore {
-    /** Creates a collection with all of its [properties], or not at all. With an [orderingType] it is ordered. */
+    /**
+     * Creates a collection with all of its [properties], or not at all, and returns it. With an [orderingType] it is
+     * ordered.
+     */
     public suspend fun createCollection(
         path: ResourcePath,
         properties: Map<QName, Element> = emptyMap(),
         lockTokens: Set<String> = emptySet(),
         orderingType: String? = null,
         position: Position? = null,
-    )
+    ): Resource
 
     /**
      * Changes the order of a collection's members. [orderingType] is called with other changes through this store to

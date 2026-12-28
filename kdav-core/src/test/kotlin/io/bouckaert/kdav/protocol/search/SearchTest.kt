@@ -27,7 +27,9 @@ import io.bouckaert.kdav.testStore
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsText
 import java.nio.file.Files
+import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
+import java.time.Instant
 import kotlin.io.path.createDirectory
 import kotlin.random.Random
 import kotlin.test.Test
@@ -73,6 +75,20 @@ class SearchTest {
         val isToken = compare("like", "http%", property = "<sync-token/>")
         assertEquals(listOf("/"), found("<not>$isToken</not>"))
         assertEquals(1, snapshotsFor(directory).size)
+    }
+
+    @Test
+    fun `files can be found by the exact time at which they were changed`() = webDavTest {
+        for ((name, nanoseconds) in listOf("a" to 1L, "b" to 2L, "c" to 3L)) {
+            send("PUT", "/$name", "x")
+            val time = Instant.ofEpochSecond(1_700_000_000, nanoseconds)
+            Files.setLastModifiedTime(directory.resolve(name), FileTime.from(time))
+        }
+        val modified = "<k:modified xmlns:k='tag:bouckaert.io,2026:kdav'/>"
+        val isFirst = compare("lt", "2023-11-14T22:13:20.000000002Z", property = modified)
+        assertEquals(listOf("/a"), found("<and>$files$isFirst</and>"))
+        val order = "<order><prop>$modified</prop><descending/></order>"
+        assertEquals(listOf("/c", "/b", "/a"), search(searchBody(files, order = order)).hrefs)
     }
 
     @Test

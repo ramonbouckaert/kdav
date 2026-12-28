@@ -100,13 +100,13 @@ class FirefoxTest {
         val page = arrayOf("Origin: $server", "Referer: $server/c%20d/?C=N&O=A")
         val file = "/c%20d/%C3%A9%20%231%3F.txt"
         expect(404, "HEAD $file", *page)
-        expect(201, "PUT $file", "X-OC-Mtime: 1700000000", "If-None-Match: *", *page, body = "hello")
+        expect(201, "PUT $file", "X-OC-Mtime: 1700000000.123", "If-None-Match: *", *page, body = "hello")
         val stored = directory.resolve("c d/é #1?.txt")
         assertEquals("hello", stored.readText())
-        assertEquals(1_700_000_000, stored.getLastModifiedTime().toInstant().epochSecond)
+        assertEquals(1_700_000_000_123, stored.getLastModifiedTime().toMillis())
 
         assertNull(expect(200, "HEAD $file", *page)["Content-Location"])
-        expect(412, "PUT $file", "X-OC-Mtime: 1700000000", "If-None-Match: *", *page, body = "x")
+        expect(412, "PUT $file", "X-OC-Mtime: 1700000000.123", "If-None-Match: *", *page, body = "x")
         expect(204, "PUT $file", "X-OC-Mtime: 1650000000", *page, body = "new")
         assertEquals("new", stored.readText())
 

@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.protocol.property.update
 
 import io.bouckaert.kdav.protocol.property.LiveProperties
+import io.bouckaert.kdav.protocol.property.MODIFIED
 import io.bouckaert.kdav.protocol.property.RESOURCE_TYPE
 import io.bouckaert.kdav.protocol.property.datatype.datatype
 import io.bouckaert.kdav.protocol.property.datatype.fitsDatatype
@@ -56,7 +57,7 @@ internal class PropertyRules(private val live: LiveProperties<*>) {
 
     /** The modification time can be set, but only of a file that belongs to the user. */
     private fun fileTimeRefusal(change: PropertyChange, resource: Resource?): Refusal? = when {
-        change.name != LAST_MODIFIED || change.value == null -> null
+        change.name != MODIFIED && (change.name != LAST_MODIFIED || change.value == null) -> null
         resource?.canChangeFile != true -> Refusal(HttpStatusCode.Forbidden)
         change.fileTime == null -> Refusal(HttpStatusCode.Conflict)
         else -> null

@@ -127,10 +127,12 @@ class RealServerTest {
             head -c 100000 text | dd of=copied bs=100000 seek=1 conv=notrunc status=none
             truncate -s 2M copied; truncate -s 3M copied; cp empty nothing
             mv new/'file 2' new/moved; rm new/'file 1'; chmod +x copy; cp copy text
+            touch -d @1600000000.123456789 text; cp -p text dated; cp -p text nothing; mv nothing text
+            touch nothing; stat -c '%y %n' text dated
             sha256sum copy copied text new/moved nothing; stat -c '%s %n' copy copied text; test -x copy
         """
         assertEquals(local.shell(script), folder.shell(script))
-        for (root in listOf(folder, served)) assertEquals("", directory.shell("$diff '$local' '$root'"))
+        for (root in listOf(folder, served)) assertEquals("", directory.shell("$diff '$local' '$root'"), "$root")
     }
 
     /** Does all that with these two, and returns what they have sent. */

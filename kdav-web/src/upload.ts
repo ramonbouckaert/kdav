@@ -87,7 +87,7 @@ async function uploadFile(names: string[], source: File | FileSystemEntry, isNew
     await (file.size > 0 ? file.slice(0, 1) : file).arrayBuffer();
 
     // Asked first, because browsers send the whole file before they look at what the server says.
-    const headers: Record<string, string> = { 'X-OC-Mtime': `${Math.floor(file.lastModified / 1000)}` };
+    const headers: Record<string, string> = { 'X-OC-Mtime': `${file.lastModified / 1000}` };
     if (isNew || !await isFile(path)) headers['If-None-Match'] = '*';
     else if (!await mayReplace(name)) return;
     if (cancelling.signal.aborted) return;

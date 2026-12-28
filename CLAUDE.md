@@ -100,8 +100,8 @@ HTTP/1.0, on purpose.
 
 A new `DavMethod`, `LiveProperty` or `Report` has to be listed in `Protocol`, in the order that clients get. What a
 resource supports is stated in more places that have to agree: `SupportedMethods` (for `Allow`) and `ComplianceClasses`
-(for the `DAV` header). `Described` is what PROPFIND, REPORT and SEARCH work on, whether it is a resource or a
-principal.
+(for the `DAV` header). What kdav has invented itself is in the README, because others can only know it from there.
+`Described` is what PROPFIND, REPORT and SEARCH work on, whether it is a resource or a principal.
 
 ### Storage
 
@@ -111,6 +111,8 @@ The doc comments of `ResourceStore` and its roles are the contract. `ZfsStore` i
 - Collections are directories and everything else is a regular file. Symlinks and special files are not served.
 - Dead properties, locks, bindings, redirects and member order are extended attributes, with size limits that keep ZFS's
   writes of them atomic. People have files with these, so their names and formats must stay as they are.
+- Files have exactly the modification time that a client gives them, which can be the same for different content. So
+  whatever sets it also writes a new `Schema.version`, before the time. That is part of the ETag, and sync compares it.
 - Bindings (RFC 5842) are hard links, so a file can have several paths. Access control (RFC 3744) is POSIX ACLs.
 - Sync tokens (RFC 6578) come from ZFS snapshots, which expire.
 - There are no versions of files. What is left of RFC 3253 (REPORT, `expand-property` and the `supported-*-set`
@@ -217,7 +219,8 @@ Rules that are easy to break:
   everything that is compressed is in `codings.use { }`, which does it again without. Requests ask for `identity` in
   `Accept-Encoding`, except for lists of folders.
 - What is written is sent later (`OpenFile.settle`). Whatever reads attributes or content has to settle first, and an
-  error has to reach the program at its next write, flush or close.
+  error has to reach the program at its next write, flush or close. If the program sets the date before that, as `cp -a`
+  does, both are in one request (`OpenFile.setModified`).
 - Each request is a round trip, which can take longer than everything else, so none may be sent without need. The kernel
   and programs ask for one thing after the other, and these classes ask for what comes next at the same time:
   - `FoldersAhead` for all folders of a path when the kernel asks for the first. For the first folder and the one around
@@ -244,9 +247,12 @@ Rules that are easy to break:
 - The answer to a change has the ETag and the date of the new version, so `OpenFile` knows its attributes without
   asking, but only if the last version was the one that it knew. Older servers do not say the date, or anything after
   PROPPATCH, and then it asks.
+- Dates are exact if the server said at the start that it knows them (`hasExactTimes`), and otherwise whole seconds.
+  They must never be a mixture: programs would think that somebody has changed the file.
 - A move first goes by what the kernel has been told in the last second (`KernelView.known`). That is safe only because
-  the server compares it (`If`, `Overwrite: F`). If it refuses, `RemoteFiles` asks and tries again. If the file is older
-  than the one that it replaces, the server gives it a new date (RFC 4918 section 8.8), so the old one is set again.
+  the server compares it (`If`, `Overwrite: F`). If it refuses, `RemoteFiles` asks and tries again. If the file is not
+  newer than the one that it replaces, the server gives it a new date (RFC 4918 section 8.8), so the old one is set
+  again.
 - For a folder, the kernel must get all attributes with the names. If it has to ask for each file, `ls -l` takes minutes
   in a large folder. Tests count requests for this (`TestServer.requestsOf`).
 

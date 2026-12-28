@@ -1,5 +1,7 @@
 package io.bouckaert.kdav.fuse.client
 
+import java.time.Instant
+
 /** What the server says about a file, a folder or a link. */
 internal data class Attributes(
     val isFolder: Boolean = false,
@@ -7,8 +9,8 @@ internal data class Attributes(
     val target: String? = null,
     /** In bytes. For a link, it is the length of its [target]. */
     val size: Long = 0,
-    /** Seconds since the start of 1970. The server does not tell more precisely. */
-    val modified: Long = 0,
+    /** Only to the second if the server cannot say it exactly. */
+    val modified: Instant = Instant.EPOCH,
     /** Stands for exactly this version of a file. Null if the server does not say, as for folders and links. */
     val etag: String? = null,
     val isExecutable: Boolean = false,

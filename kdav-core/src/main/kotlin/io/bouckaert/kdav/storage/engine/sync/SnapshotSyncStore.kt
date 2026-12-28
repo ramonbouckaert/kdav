@@ -18,7 +18,6 @@ import io.bouckaert.kdav.storage.metadata.Metadata
 import io.bouckaert.kdav.storage.metadata.MetadataStore
 import io.bouckaert.kdav.storage.metadata.Schema
 import io.bouckaert.kdav.storage.metadata.snapshot.SnapshotStore
-import java.nio.file.FileSystemException
 import java.nio.file.Path
 
 /** Makes snapshots for sync tokens, and compares those to find out about changes. */
@@ -65,10 +64,10 @@ internal class SnapshotSyncStore(
         return CollectionSync(fileSystem, snapshots, dataset, directory, comparison)
     }
 
-    /** What clients can set in the metadata of [entry]. If the user may not read it, that is nothing. */
-    private fun settableIn(entry: Entry): Metadata = try {
-        metadata.read(entry.path).filter(Schema::isCopied)
-    } catch (_: FileSystemException) {
-        Metadata(emptyMap())
-    }
+    /**
+     * What clients can set in the metadata of [entry], and which version of a file it is. If the user may not read it,
+     * there is only the version.
+     */
+    private fun settableIn(entry: Entry): Metadata =
+        metadata.of(entry).filter { Schema.isCopied(it) || it == Schema.version.name }
 }

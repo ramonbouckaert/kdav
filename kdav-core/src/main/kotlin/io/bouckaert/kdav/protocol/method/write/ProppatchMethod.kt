@@ -43,7 +43,9 @@ internal class ProppatchMethod(private val rules: PropertyRules) : DavMethod {
         call.checkPreconditions(resource)
         var changed: Resource? = null
         val refusals = rules.refusals(changes, resource).ifEmpty {
-            make(changes, changes.fileTime.takeIf { resource.canChangeFile }) { changed = it }
+            // A client that knows only seconds must not take away the rest if the time is still the same.
+            val time = changes.fileTime?.takeIf { resource.canChangeFile && !it.isTimeOf(resource.modified) }
+            make(changes, time?.time) { changed = it }
         }
         if (refusals.isEmpty() && call.preferences.isMinimal) {
             call.preferencesApplied(MINIMAL)

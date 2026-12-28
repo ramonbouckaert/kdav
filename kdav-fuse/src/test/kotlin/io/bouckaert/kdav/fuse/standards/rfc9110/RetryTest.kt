@@ -66,7 +66,7 @@ class RetryTest {
         val requests = listOf<(WebDavClient) -> Unit>(
             { it.write("/a", Place.End, ByteBuffer.allocate(1), null) }, { it.create("/a") }, { it.createFolder("/a") },
             { it.createLink("/a", "b") }, { it.move("/a", "/b", isFolder = false) }, { it.delete("/a") },
-            { it.deleteFolder("/a", modified = 0) },
+            { it.deleteFolder("/a", modified = Instant.EPOCH) },
         )
         for (request in requests) {
             failing(1).use {

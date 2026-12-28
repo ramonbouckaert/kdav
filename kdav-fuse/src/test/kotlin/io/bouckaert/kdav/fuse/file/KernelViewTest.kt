@@ -4,6 +4,7 @@ import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.StatusException
 import java.io.IOException
 import java.time.Duration
+import java.time.Instant
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,8 +16,8 @@ import kotlin.test.assertTrue
 class KernelViewTest {
     private var now = 0L
     private val view = KernelView { now }
-    private val old = Attributes(size = 5, modified = 1, etag = "\"a\"")
-    private val new = Attributes(size = 6, modified = 1, etag = "\"b\"")
+    private val old = Attributes(size = 5, modified = Instant.EPOCH, etag = "\"a\"")
+    private val new = Attributes(size = 6, modified = Instant.EPOCH, etag = "\"b\"")
     private var searches = 0
 
     private fun find(attributes: Attributes) = {
@@ -138,7 +139,7 @@ class KernelViewTest {
         assertStale { view.checkOpened("/a") { find(new)() } }
         view.tell("/a", find(new))
         pass(Duration.ofSeconds(3))
-        assertStale { view.checkOpened("/a") { find(new.copy(modified = 2))() } }
+        assertStale { view.checkOpened("/a") { find(new.copy(modified = Instant.EPOCH.plusNanos(1)))() } }
     }
 
     /** Then other programs go on to change it. */
@@ -280,7 +281,7 @@ class KernelViewTest {
             assertFalse(view.hasChanged(path, view.change), path)
         }
         assertFalse(view.hasChanged("/d", before))
-        for ((folder, isChanged) in mapOf("/d" to true, "/e" to true, "/x" to false)) {
+        for ((folder, isChanged) in mapOf("/d" to true, "/e" to true, "/x" to false, "/" to true)) {
             assertEquals(isChanged, view.hasChangedIn(folder, before), folder)
             assertFalse(view.hasChangedIn(folder, view.change), folder)
         }
@@ -318,5 +319,6 @@ class KernelViewTest {
         assertTrue("/a/b/c".isIn("/a"))
         assertFalse("/ab".isIn("/a"))
         assertFalse("/".isIn("/a"))
+        for (path in listOf("/", "/a", "/a/b")) assertTrue(path.isIn("/"), path)
     }
 }

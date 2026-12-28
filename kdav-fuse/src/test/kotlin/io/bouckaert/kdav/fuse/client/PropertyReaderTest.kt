@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.fuse.client
 
 import java.io.IOException
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -24,9 +25,25 @@ class PropertyReaderTest {
         ).getValue("/a")
         assertEquals(5, properties.size)
         assertEquals("\"e\"", properties.etag)
-        assertEquals(784111777, properties.modified)
+        assertEquals(Instant.ofEpochSecond(784111777), properties.modified)
         assertNull(properties.used)
         assertNull(properties.target)
+    }
+
+    @Test
+    fun `an exact time counts more`() {
+        val coarse = "<getlastmodified>Sun, 06 Nov 1994 08:49:37 GMT</getlastmodified>"
+        fun exact(time: String) = "<modified xmlns=\"tag:bouckaert.io,2026:kdav\">$time</modified>"
+        for ((properties, expected) in listOf(
+            coarse + exact("1994-11-06T08:49:37.000000001Z") to "1994-11-06T08:49:37.000000001Z",
+            exact("1994-11-06T08:49:37.5Z") + coarse to "1994-11-06T08:49:37.5Z",
+            coarse + exact("now") to "1994-11-06T08:49:37Z",
+            "$coarse<modified>1994-11-06T08:49:37.5Z</modified>" to "1994-11-06T08:49:37Z",
+        )) {
+            val answer = "<multistatus xmlns=\"DAV:\"><response><href>/a</href><propstat><prop>$properties</prop>" +
+                "<status>HTTP/1.1 200 OK</status></propstat></response></multistatus>"
+            assertEquals(Instant.parse(expected), read(answer).getValue("/a").modified, properties)
+        }
     }
 
     @Test

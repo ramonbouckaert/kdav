@@ -34,13 +34,19 @@ internal object Schema {
     /** Some of the paths of a file that has several, because ZFS cannot say where a file's hard links are. */
     val bindings = Field("kdav.bindings", BindingsFormat, maxSize = 8 * 1024, isCopied = false)
 
+    /**
+     * Changes whenever a client sets the time of a file, and is part of the file's entity tag. Without this, that could
+     * be the one that the file had with other content, if a client sets the same time again.
+     */
+    val version = Field("kdav.version", TextFormat, isCopied = false)
+
     /** Makes an empty file a redirect reference. Many clients refuse a longer header than this has room for. */
     val redirect = Field("kdav.redirect", RedirectFormat, maxSize = 8 * 1024)
 
     /** The order of a collection's members. Only collections have one, and those have no bindings or redirect. */
     val order = Field("kdav.order", OrderFormat, maxSize = 16 * 1024)
 
-    private val fields = listOf(contentType, language, properties, locks, bindings, redirect, order)
+    private val fields = listOf(contentType, language, properties, locks, bindings, version, redirect, order)
     private val names = fields.map { it.name }.toSet()
     private val namesNotCopied = fields.filterNot { it.isCopied }.map { it.name }.toSet()
 

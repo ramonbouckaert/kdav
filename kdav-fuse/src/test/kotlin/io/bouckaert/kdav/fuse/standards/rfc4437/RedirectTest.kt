@@ -46,7 +46,7 @@ class RedirectTest {
         client.createLink("/c", "a")
         client.move("/c", "/d", isFolder = false)
         client.delete("/d")
-        client.deleteFolder("/b", modified = 0)
+        client.deleteFolder("/b", modified = Instant.EPOCH)
         val methods = setOf(
             "OPTIONS", "PROPFIND", "GET", "PUT", "PATCH", "PROPPATCH", "MKCOL", "MKREDIRECTREF", "MOVE", "DELETE",
         )

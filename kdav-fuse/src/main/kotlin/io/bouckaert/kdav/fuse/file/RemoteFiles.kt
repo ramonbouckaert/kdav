@@ -231,7 +231,7 @@ internal class RemoteFiles(
     }
 
     private fun move(from: String, to: String, isFolder: Boolean, keepsOther: Boolean) {
-        var date: Long? = null
+        var date: Instant? = null
         untilUnchanged { attempt ->
             date = null
             // The kernel has just asked for both. If that is not right anymore, or if there is anything but a file, the
@@ -243,7 +243,7 @@ internal class RemoteFiles(
                 other.isFolder -> if (isFolder) deleteFolder(to) else throw FileException(Failure.IsFolder)
                 isFolder -> throw FileException(Failure.NotFolder)
                 other.etag == null -> client.delete(to)
-                else -> date = (kernel.known(from) ?: client.find(from)).modified.takeIf { it < other.modified }
+                else -> date = (kernel.known(from) ?: client.find(from)).modified.takeIf { it <= other.modified }
             }
             client.move(from, to, isFolder, replaced = other?.etag)
         }
@@ -260,11 +260,11 @@ internal class RemoteFiles(
     }
 
     /**
-     * On a disk, a file keeps its date when it is moved. But the server gives it a newer one if it was older than the
-     * one that it replaces, because the date of a URL must not go back (RFC 4918 section 8.8), unless we say so.
+     * On a disk, a file keeps its date when it is moved. But the server gives it a newer one if it was not newer than
+     * the one that it replaces, because the date of a URL must not go back (RFC 4918 section 8.8), unless we say so.
      */
-    private fun restoreDate(path: String, date: Long) = try {
-        setModified(path, Instant.ofEpochSecond(date))
+    private fun restoreDate(path: String, date: Instant) = try {
+        setModified(path, date)
     } catch (_: IOException) {
         // The file has been moved, and a program that hears of an error would think that it has not.
     }

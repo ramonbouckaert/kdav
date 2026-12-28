@@ -203,7 +203,7 @@ class PropfindTest {
                 "acl-restrictions", "inherited-acl-set", "principal-collection-set",
                 "supported-query-grammar-set",
             ).map { davName(it) } + QName("http://apache.org/dav/props/", "executable") +
-            QName("tag:bouckaert.io,2026:kdav", "name")
+            QName("tag:bouckaert.io,2026:kdav", "name") + QName("tag:bouckaert.io,2026:kdav", "modified")
         assertEquals(expected, result.properties("/a").keys)
         assertTrue(result.properties("/a").values.all { !it.hasChildNodes() })
     }

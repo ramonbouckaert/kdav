@@ -17,7 +17,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.header
 
 /** The file in the body of a request, and what the headers say about it. */
-internal class UploadRequest(private val call: ApplicationCall) {
+internal class UploadRequest(call: ApplicationCall) {
     val upload: Upload
 
     init {
@@ -28,11 +28,11 @@ internal class UploadRequest(private val call: ApplicationCall) {
         val language = call.request.headers[HttpHeaders.ContentLanguage]
         if (language != null && !isContentLanguage(language)) badRequest()
         val properties = listOfNotNull(language).associate { CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, it) }
-        upload = Upload(contentType, properties, call.request.headers.fileTime) { call.receiveBody(it) }
+        upload = Upload(contentType, properties, call.request.headers.fileTime?.time) { call.receiveBody(it) }
     }
+}
 
-    /** Tells a client that asked for it that the [resource] it has uploaded kept its modification time. */
-    fun confirmTime(resource: Resource) {
-        if (call.request.headers.isKeptBy(resource)) call.response.header(OC_MTIME, "accepted")
-    }
+/** Tells a client that asked for it that the [resource] it has uploaded or updated has its modification time. */
+internal fun ApplicationCall.confirmTime(resource: Resource) {
+    if (request.headers.isKeptBy(resource)) response.header(OC_MTIME, "accepted")
 }

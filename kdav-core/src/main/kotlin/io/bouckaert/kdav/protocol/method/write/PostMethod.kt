@@ -4,6 +4,7 @@ import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.protocol.condition.checkPreconditions
 import io.bouckaert.kdav.protocol.condition.lockTokens
 import io.bouckaert.kdav.protocol.content.UploadRequest
+import io.bouckaert.kdav.protocol.content.confirmTime
 import io.bouckaert.kdav.protocol.content.memberNames
 import io.bouckaert.kdav.protocol.content.respondStored
 import io.bouckaert.kdav.protocol.exchange.Exchange
@@ -24,19 +25,19 @@ internal object PostMethod : DavMethod {
         if (call.isFromAnotherSite) forbidden()
         val collection = find(Privilege.Bind)
         requireSupported(collection)
-        val request = UploadRequest(call)
+        val upload = UploadRequest(call).upload
         call.checkPreconditions(collection)
         val member = store.addMember(
             target.path,
             memberNames(call.request.headers["Slug"]),
-            request.upload,
+            upload,
             call.lockTokens,
             position(target),
         ) { call.checkPreconditions(it) }
 
         val created = target.member(member.name)
         call.response.header(HttpHeaders.Location, urls.href(created.path, isCollection = false))
-        request.confirmTime(member.resource)
+        call.confirmTime(member.resource)
         respondStored(created, member.resource, isNew = true, member.resource.etag)
     }
 }

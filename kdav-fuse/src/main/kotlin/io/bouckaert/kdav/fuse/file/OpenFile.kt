@@ -91,11 +91,14 @@ internal class OpenFile(
 
     /** Sends what has been written. If that fails, the next program that writes to the file or closes it is told. */
     @Synchronized
-    fun settle() {
+    fun settle() = sendUnsent()
+
+    /** Like [settle]. If the server can do both at once, the file is then from the time [modified]. */
+    private fun sendUnsent(modified: Instant? = null) {
         val block = unsent ?: return
         unsent = null
         try {
-            send(block.flip())
+            send(block.flip(), modified)
         } catch (e: IOException) {
             failure = e
         } finally {
@@ -116,23 +119,23 @@ internal class OpenFile(
         throw lost
     }
 
-    private fun send(content: ByteBuffer) {
+    private fun send(content: ByteBuffer, modified: Instant?) {
         val memory = blocks.take() // to compress it
         try {
-            send(content, memory)
+            send(content, memory, modified)
         } finally {
             memory?.let(blocks::giveBack)
         }
     }
 
-    private fun send(content: ByteBuffer, memory: ByteBuffer?) {
+    private fun send(content: ByteBuffer, memory: ByteBuffer?, modified: Instant?) {
         // If the file is still the version that we know, we know what the next one has, too. Programs that read it can
         // then go on, also if this adds something to the end.
         val start = place
         val known = etag
         val count = content.remaining()
         val next = try {
-            client.write(path, place, content, known, memory)
+            client.write(path, place, content, known, memory, modified)
         } catch (e: StatusException) {
             if (e.status != CHANGED || known == null) throw e
             return changed(client.write(path, place, content, null, memory).etag, from = null, now = null)
@@ -161,7 +164,10 @@ internal class OpenFile(
 
     @Synchronized
     fun setModified(time: Instant) {
-        settle()
+        // Programs like cp do this right after they have written the last part.
+        val hasWritten = unsent != null
+        sendUnsent(modified = time)
+        if (hasWritten && attributes?.modified == time) return
         val known = attributes?.etag
         val next = try {
             known?.let { client.setModified(path, time, it) }

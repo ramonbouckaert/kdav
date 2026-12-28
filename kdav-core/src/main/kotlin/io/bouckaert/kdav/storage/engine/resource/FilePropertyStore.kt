@@ -5,6 +5,7 @@ import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
+import io.bouckaert.kdav.storage.engine.file.newVersion
 import io.bouckaert.kdav.storage.engine.operation.Coordinator
 import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.engine.part.FileUpdates
@@ -12,10 +13,10 @@ import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.metadata.MetadataStore
-import org.w3c.dom.Element
+import io.bouckaert.kdav.storage.metadata.Schema
 import java.time.Instant
-import java.util.concurrent.TimeUnit
 import javax.xml.namespace.QName
+import org.w3c.dom.Element
 
 internal class FilePropertyStore(
     private val session: Session,
@@ -42,13 +43,19 @@ internal class FilePropertyStore(
             val updated = update(describer.describe(current, recorded))
             locks.requireToken(current, lockTokens)
             // The content stays the same, and so does the entity tag if this is the time that the file has already.
-            val time = modified?.takeIf { it.epochSecond != current.modified.to(TimeUnit.SECONDS) }
-            time?.let { updates.setModified(current.path, it) }
+            val time = modified?.takeIf { it != current.modified.toInstant() }
             try {
+                if (time != null) {
+                    metadata.write(current.path, Schema.version, newVersion())
+                    updates.setModified(current.path, time)
+                }
                 isExecutable?.let { fileSystem.permissions.setExecutable(current, it) }
                 metadata.writeProperties(current.path, updated)
             } catch (e: Exception) {
-                if (time != null) fileSystem.setModified(current.path, current.modified)
+                if (time != null) {
+                    metadata.restore(current.path, Schema.version, recorded)
+                    fileSystem.setModified(current.path, current.modified)
+                }
                 if (isExecutable != null) fileSystem.permissions.restoreExecutable(current)
                 throw e
             }

@@ -128,8 +128,8 @@ class FoldersAheadTest {
         val time = FileTime.fromMillis(1_000_000_000_000)
         for (path in way.drop(1)) Files.setLastModifiedTime(server.directory.resolve(path.drop(1)), time)
         folders.changed("/a/b/file")
-        assertEquals(1_000_000_000, folders.find("/a/b").modified)
-        assertTrue(folders.find("/a").modified > 1_000_000_000, "nothing in it was made or deleted")
+        assertEquals(1_000_000_000, folders.find("/a/b").modified.epochSecond)
+        assertTrue(folders.find("/a").modified.epochSecond > 1_000_000_000, "nothing in it was made or deleted")
         asked(4) { folders.find("/") }
         server.directory.resolve("a").toFile().deleteRecursively()
         folders.changed("/a")

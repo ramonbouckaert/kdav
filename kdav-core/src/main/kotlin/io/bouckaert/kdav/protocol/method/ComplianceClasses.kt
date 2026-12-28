@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.protocol.method
 
+import io.bouckaert.kdav.protocol.property.MODIFIED
 import io.bouckaert.kdav.storage.Resource
 
 /** The value of the `DAV` header, which says what works where. */
@@ -16,8 +17,14 @@ internal object ComplianceClasses {
      */
     private const val PARTIAL_UPDATE = "sabredav-partialupdate"
 
+    /**
+     * That there is kdav's own property [MODIFIED], and the same in a header. RFC 4918 section 10.1 wants a URL for
+     * what is not in an RFC. The namespace of the property has a comma, at which many clients would split it.
+     */
+    private const val EXACT_TIMES = "<https://bouckaert.io/kdav/modified>"
+
     /** RFC 4918 section 18, RFC 5689 section 3.1 and RFC 4437 section 16. */
-    private const val IN_STORE = "1, 2, 3, extended-mkcol, $EVERYWHERE, redirectrefs, $PARTIAL_UPDATE"
+    private const val IN_STORE = "1, 2, 3, extended-mkcol, $EVERYWHERE, redirectrefs, $PARTIAL_UPDATE, $EXACT_TIMES"
 
     /** RFC 3648 section 10 allows this only for collections, and where there could be one. */
     private const val ORDERED_COLLECTIONS = "ordered-collections"

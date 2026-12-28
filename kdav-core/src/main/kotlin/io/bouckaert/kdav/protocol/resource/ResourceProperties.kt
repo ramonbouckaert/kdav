@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.protocol.resource
 
 import io.bouckaert.kdav.protocol.property.LiveProperty
+import io.bouckaert.kdav.protocol.property.MODIFIED
 import io.bouckaert.kdav.protocol.property.NAME
 import io.bouckaert.kdav.protocol.property.RESOURCE_TYPE
 import io.bouckaert.kdav.protocol.property.StructuredProperty
@@ -37,13 +38,18 @@ internal val resourceProperties: List<LiveProperty<LocatedResource>> = listOf(
 /** The root of the store has none. */
 internal val resourceName = TextProperty<LocatedResource>(NAME, "string") { it.path.segments.lastOrNull() }
 
+/** Unlike `getlastmodified`, this can be in the future: whoever wants to know it wants to know what the file has. */
+internal val resourceModified = TextProperty<LocatedResource>(MODIFIED, "dateTime", isProtected = false) {
+    it.resource.modified.toString()
+}
+
 /** RFC 4331. */
 internal val quotaProperties: List<LiveProperty<LocatedResource>> = listOf(
     TextProperty(dav("quota-available-bytes"), "nonNegativeInteger") { it.resource.quota?.available?.toString() },
     TextProperty(dav("quota-used-bytes"), "nonNegativeInteger") { it.resource.quota?.used?.toString() },
 )
 
-/** The only one of these properties that clients can change. */
+/** Clients can change this too. */
 internal val executable = TextProperty<LocatedResource>(EXECUTABLE, "string", isProtected = false) {
     it.resource.isExecutable?.let { can -> if (can) "T" else "F" }
 }

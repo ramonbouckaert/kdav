@@ -47,7 +47,7 @@ internal class FileDescriber(
             created = entry.created.toInstant(),
             modified = entry.modified.toInstant(),
             length = if (entry.isDirectory) 0 else entry.size,
-            etag = if (entry.isDirectory || redirect != null) null else entry.entityTag,
+            etag = if (entry.isDirectory || redirect != null) null else entry.entityTag(recorded),
             contentType = recorded[Schema.contentType],
             redirect = redirect,
             orderingType = if (entry.isDirectory) recorded[Schema.order]?.type else null,

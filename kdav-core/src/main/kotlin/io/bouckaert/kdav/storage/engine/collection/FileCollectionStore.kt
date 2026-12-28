@@ -44,7 +44,7 @@ internal class FileCollectionStore(
         lockTokens: Set<String>,
         orderingType: String?,
         position: Position?,
-    ): Unit = session.io {
+    ): Resource = session.io {
         if (path.isRoot) throw StoreException(Reason.AlreadyExists)
         val target = files.newMember(path)
         paths.require(target, isDirectory = true)
@@ -61,6 +61,7 @@ internal class FileCollectionStore(
                     }
                 }
             }
+            describer.describe(files.existing(target))
         }
     }
 

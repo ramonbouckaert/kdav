@@ -17,7 +17,6 @@ import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Instant
-import java.time.temporal.ChronoUnit
 import kotlin.random.Random
 
 /** Overwrites files in place, which keeps the inode and with it hard links, attributes and ACLs. */
@@ -92,10 +91,7 @@ internal class InPlaceUpdates(
         }
     }
 
-    override fun setModified(path: Path, time: Instant) {
-        val fraction = Random.nextLong(1_000_000_000)
-        fileSystem.setModified(path, FileTime.from(time.truncatedTo(ChronoUnit.SECONDS).plusNanos(fraction)))
-    }
+    override fun setModified(path: Path, time: Instant) = fileSystem.setModified(path, FileTime.from(time))
 
     private companion object {
         /**

@@ -1,13 +1,15 @@
 package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ListingTest {
+    private val time = Instant.ofEpochSecond(-1, 999_999_999)
     private val files = listOf(
-        "folder" to Attributes(isFolder = true, modified = 5),
-        "é\uD83D\uDE00\n" to Attributes(size = Long.MAX_VALUE, modified = -1, isExecutable = true),
+        "folder" to Attributes(isFolder = true, modified = Instant.ofEpochSecond(5)),
+        "é\uD83D\uDE00\n" to Attributes(size = Long.MAX_VALUE, modified = time, isExecutable = true),
         "link" to Attributes(target = "", size = 7),
         "a".repeat(255) to Attributes(),
     )

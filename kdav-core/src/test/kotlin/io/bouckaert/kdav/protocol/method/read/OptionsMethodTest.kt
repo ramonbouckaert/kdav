@@ -3,6 +3,7 @@ package io.bouckaert.kdav.protocol.method.read
 import io.bouckaert.kdav.webDavTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class OptionsMethodTest {
     @Test
@@ -21,6 +22,16 @@ class OptionsMethodTest {
         for ((path, allow) in expected) {
             val response = send("OPTIONS", path) { headers["Apply-To-Redirect-Ref"] = "T" }
             assertEquals(allow, response.headers["Allow"], path)
+        }
+    }
+
+    /** Many clients split this at each comma, so there must be none in the name. */
+    @Test
+    fun `OPTIONS advertises exact times`() = webDavTest {
+        send("PUT", "/a", "x")
+        for (path in listOf("/", "/a")) {
+            val classes = send("OPTIONS", path).headers["DAV"]!!.split(',').map { it.trim() }
+            assertTrue("<https://bouckaert.io/kdav/modified>" in classes, path)
         }
     }
 

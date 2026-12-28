@@ -2,13 +2,17 @@ package io.bouckaert.kdav.fuse.client
 
 import java.io.IOException
 import java.io.InputStream
+import javax.xml.namespace.QName
 import javax.xml.stream.XMLInputFactory
 import javax.xml.stream.XMLStreamConstants
 import javax.xml.stream.XMLStreamException
 import javax.xml.stream.XMLStreamReader
 
-/** The namespace of the property that says whether a file can be executed. It comes from Apache. */
-internal const val APACHE = "http://apache.org/dav/props/"
+/** Says whether a file can be executed. It comes from Apache. */
+internal val EXECUTABLE = QName("http://apache.org/dav/props/", "executable")
+
+/** When a file was modified, exactly. Only kdav has this, and `getlastmodified` has only seconds. */
+internal val MODIFIED = QName("tag:bouckaert.io,2026:kdav", "modified")
 
 /**
  * Reads the answer to a PROPFIND (RFC 4918 section 14.16) while it arrives, and calls [found] with each URL in it and
@@ -85,12 +89,15 @@ private fun XMLStreamReader.readProp(properties: Properties) = forEachChild {
         }
         "reftarget" -> forEachChild { if (davName == "href") properties.target = text() else skip() }
         "getcontentlength" -> properties.size = text().toLongOrNull()
-        "getlastmodified" -> properties.modified = parseDate(text())
+        "getlastmodified" -> properties.lastModified = text()
         "getetag" -> properties.etag = text()
         "quota-available-bytes" -> properties.available = text().toLongOrNull()
         "quota-used-bytes" -> properties.used = text().toLongOrNull()
-        else -> if (namespaceURI == APACHE && localName == "executable") properties.isExecutable = text() == "T"
-        else skip()
+        else -> when (name) {
+            EXECUTABLE -> properties.isExecutable = text() == "T"
+            MODIFIED -> properties.exactlyModified = parseExactDate(text())
+            else -> skip()
+        }
     }
 }
 

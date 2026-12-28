@@ -194,10 +194,9 @@ internal class KdavOperations(
         gid = identity.gid
         size = attributes.size
         setRoom(attributes.size)
-        val modified = Instant.ofEpochSecond(attributes.modified)
-        aTime().set(modified)
-        mTime().set(modified)
-        cTime().set(modified)
+        aTime().set(attributes.modified)
+        mTime().set(attributes.modified)
+        cTime().set(attributes.modified)
     }
 
     private val Attributes.permissions: Int

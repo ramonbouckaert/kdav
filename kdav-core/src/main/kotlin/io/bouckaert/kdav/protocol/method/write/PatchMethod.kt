@@ -2,6 +2,7 @@ package io.bouckaert.kdav.protocol.method.write
 
 import io.bouckaert.kdav.protocol.access.privilege.find
 import io.bouckaert.kdav.protocol.content.UpdateRequest
+import io.bouckaert.kdav.protocol.content.confirmTime
 import io.bouckaert.kdav.protocol.content.respondStored
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.method.DavMethod
@@ -19,6 +20,7 @@ internal object PatchMethod : DavMethod {
         val existing = store.find(target.path, urls)
         existing?.let { requireSupported(it) } // before anything says which formats there are
         val result = storeContent(existing, UpdateRequest(call).upload)
+        call.confirmTime(result.resource)
         respondStored(target, result.resource, result.created, result.resource.etag)
     }
 }

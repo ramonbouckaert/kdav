@@ -290,4 +290,4 @@ internal fun folderOf(path: String): String = path.substringBeforeLast('/').ifEm
 internal fun pathIn(folder: String, name: String): String = folder.trimEnd('/') + "/" + name
 
 /** Whether this path is [folder] or anything in it. */
-internal fun String.isIn(folder: String): Boolean = this == folder || startsWith("$folder/")
+internal fun String.isIn(folder: String): Boolean = this == folder || startsWith(pathIn(folder, ""))

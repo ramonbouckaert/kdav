@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.protocol.property.file
 
+import io.bouckaert.kdav.protocol.property.MODIFIED
 import io.bouckaert.kdav.xml.dav
 import javax.xml.namespace.QName
 
@@ -19,4 +20,4 @@ internal val WINDOWS_LAST_MODIFIED = QName("urn:schemas-microsoft-com:", "Win32L
 internal val EXECUTABLE: QName = QName("http://apache.org/dav/props/", "executable")
 
 /** The ones that are not stored as properties, because they change the file itself. */
-internal val propertiesOfFile = setOf(LAST_MODIFIED, EXECUTABLE)
+internal val propertiesOfFile = setOf(LAST_MODIFIED, MODIFIED, EXECUTABLE)

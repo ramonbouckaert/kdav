@@ -16,7 +16,9 @@ import java.net.http.HttpResponse.BodySubscribers
 import java.nio.ByteBuffer
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.CompletableFuture
+import javax.xml.namespace.QName
 
 /**
  * Asks a server for what is in the folder at [root], and changes it. If the server refuses anything, that is a
@@ -32,6 +34,10 @@ internal class WebDavClient(
     private val codings = ServerCodings(codings)
     private val http = Http(login, isSecure = root.scheme == "https", patience)
 
+    /** Whether the server has said that it knows [MODIFIED]. */
+    @Volatile
+    private var hasExactTimes = false
+
     /**
      * Finds out what the server can do, which is how files get compressed from then on. Returns whether it can change a
      * part of a file. kdav always can, and there is no other way to write one.
@@ -39,18 +45,20 @@ internal class WebDavClient(
     fun learnFeatures(): Boolean {
         val headers = send(request("OPTIONS", "/", isFolder = true), isRepeatable = true).headers()
         codings.learn(headers)
-        return PARTIAL_UPDATE in headers.list("DAV")
+        val classes = headers.list("DAV")
+        hasExactTimes = EXACT_TIMES in classes
+        return PARTIAL_UPDATE in classes
     }
 
     fun find(path: String): Attributes {
         var found: Attributes? = null
-        propfind(path, depth = 0, PROPERTIES) { _, properties -> found = attributes(path, properties) }
+        propfind(path, depth = 0, properties()) { _, properties -> found = attributes(path, properties) }
         return found ?: throw notFound(path)
     }
 
     /** Like [find], but does not wait. It is not tried again if anything goes wrong. */
     fun startFinding(path: String): CompletableFuture<Attributes> {
-        val request = propfindRequest(path, depth = 0, PROPERTIES)
+        val request = propfindRequest(path, depth = 0, properties())
         return http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_ANSWER)).thenApply {
             it.check()
             var found: Attributes? = null
@@ -58,6 +66,13 @@ internal class WebDavClient(
             found ?: throw notFound(path)
         }
     }
+
+    /**
+     * The names of what to ask for. The time is there twice, because the server can be replaced by one that knows only
+     * the first.
+     */
+    private fun properties(withETags: Boolean = true) =
+        PROPERTIES + (if (hasExactTimes) MODIFIED.element() else "") + if (withETags) "<getetag/>" else ""
 
     private fun notFound(path: String) = StatusException(NOT_FOUND, "PROPFIND $path")
 
@@ -71,7 +86,7 @@ internal class WebDavClient(
         found: (name: String, attributes: Attributes) -> Unit,
     ): Attributes? {
         var folder: Attributes? = null
-        propfind(path, depth = 1, if (withETags) PROPERTIES else PROPERTIES_IN_LIST) { href, properties ->
+        propfind(path, depth = 1, properties(withETags)) { href, properties ->
             addMember(path, href, properties, found) { folder = it }
         }
         return folder
@@ -85,7 +100,7 @@ internal class WebDavClient(
         path: String,
         withETags: Boolean = false,
     ): CompletableFuture<(found: (name: String, attributes: Attributes) -> Unit) -> Unit> {
-        val request = propfindRequest(path, depth = 1, if (withETags) PROPERTIES else PROPERTIES_IN_LIST)
+        val request = propfindRequest(path, depth = 1, properties(withETags))
         request.setHeader("Accept-Encoding", codings.accepted)
         return http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_LIST)).thenApply { answer ->
             { found ->
@@ -179,7 +194,7 @@ internal class WebDavClient(
         if (response.statusCode() != PARTIAL) return null
         val attributes = Attributes(
             size = ContentRange.parse(response.header("Content-Range"), coding)?.size ?: return null,
-            modified = parseDate(response.header("Last-Modified")) ?: return null,
+            modified = response.version.modified ?: return null,
             etag = response.etag ?: return null,
         )
         return Opening(attributes, memory.slice(0, response.body()))
@@ -215,17 +230,30 @@ internal class WebDavClient(
     /** Those of something that the server has just made, which has nothing in it. */
     private val HttpResponse<*>.attributesOfNew: Attributes
         get() {
-            val modified = version.modified ?: parseDate(header("Date")) ?: Instant.now().epochSecond
-            return Attributes(modified = modified, etag = etag)
+            val now = parseDate(header("Date")) ?: Instant.now().truncatedTo(ChronoUnit.SECONDS)
+            return Attributes(modified = version.modified ?: now, etag = etag)
         }
 
-    private val HttpResponse<*>.version: Version get() = Version(etag, parseDate(header("Last-Modified")))
+    private val HttpResponse<*>.version: Version
+        get() {
+            // If the server is newer than at the start, its lists are still without exact times. Both have to agree.
+            val exactly = if (hasExactTimes) parseExactDate(header(EXACT_TIME)) else null
+            return Version(etag, exactly ?: parseDate(header("Last-Modified")), isExact = exactly != null)
+        }
 
     /**
      * Writes the rest of [content] at a [place] in a file that exists, if that is still the version [etag] or if that
-     * is null. Returns the new version. The content is only compressed if there is [memory] for that.
+     * is null. Returns the new version. The content is only compressed if there is [memory] for that. The file gets the
+     * time [modified] only if the server can do that with the same request, and then the new version has it too.
      */
-    fun write(path: String, place: Place, content: ByteBuffer, etag: String?, memory: ByteBuffer? = null): Version =
+    fun write(
+        path: String,
+        place: Place,
+        content: ByteBuffer,
+        etag: String?,
+        memory: ByteBuffer? = null,
+        modified: Instant? = null,
+    ): Version =
         codings.use { coding ->
             val encoded = if (memory == null) null else coding?.compress(content, memory)
             val range = when (place) {
@@ -237,6 +265,7 @@ internal class WebDavClient(
                 .header("X-Update-Range", range)
                 .header("If-Match", etag ?: "*")
             if (encoded != null) request.header("Content-Encoding", coding?.label)
+            if (modified != null && hasExactTimes) request.header(EXACT_TIME, "$modified")
             // The same content at the same place can be written twice. At the end, it would be there twice.
             send(request, isRepeatable = place is Place.At).version
         }
@@ -267,12 +296,20 @@ internal class WebDavClient(
      * Sets when a file was modified, if it is still the version [etag] or if that is null. The server knows the time
      * itself for folders and links, and refuses this. Returns the new version, or nothing if the server is old.
      */
-    fun setModified(path: String, time: Instant, etag: String? = null): Version =
-        change(path, "<lastmodified>${time.epochSecond}</lastmodified>", etag)
+    fun setModified(path: String, time: Instant, etag: String? = null): Version {
+        if (hasExactTimes) {
+            val next = change(path, MODIFIED.element("$time"), etag)
+            if (next.isExact) return next
+            // This is an older server than the one that was there at the start. It keeps any property that it does not
+            // know, but that does nothing.
+            hasExactTimes = false
+        }
+        return change(path, "<lastmodified>${time.epochSecond}</lastmodified>", etag)
+    }
 
     /** Returns the version that the file has then, which is mostly the same, or nothing if the server is old. */
     fun setExecutable(path: String, isExecutable: Boolean): Version =
-        change(path, "<executable xmlns=\"$APACHE\">${if (isExecutable) "T" else "F"}</executable>")
+        change(path, EXECUTABLE.element(if (isExecutable) "T" else "F"))
 
     private fun change(path: String, property: String, etag: String? = null): Version {
         val body = "<propertyupdate xmlns=\"DAV:\"><set><prop>$property</prop></set></propertyupdate>"
@@ -299,7 +336,7 @@ internal class WebDavClient(
     }
 
     /** Deletes a folder with all that is in it, unless that has changed since the time [modified]. */
-    fun deleteFolder(path: String, modified: Long) {
+    fun deleteFolder(path: String, modified: Instant) {
         send(request("DELETE", path, isFolder = true).header("If-Unmodified-Since", formatDate(modified)))
     }
 
@@ -340,7 +377,7 @@ internal class WebDavClient(
             isFolder = properties.isFolder,
             target = target,
             size = target?.toByteArray()?.size?.toLong() ?: properties.size ?: 0,
-            modified = properties.modified ?: 0,
+            modified = properties.modified ?: Instant.EPOCH,
             etag = properties.etag?.takeIfStrong(),
             isExecutable = properties.isExecutable,
         )
@@ -420,9 +457,13 @@ internal class WebDavClient(
         const val MAX_LIST = 128L shl 10
         const val PARTIAL_UPDATE = "sabredav-partialupdate"
 
-        const val PROPERTIES_IN_LIST = "<resourcetype/><getcontentlength/><getlastmodified/><reftarget/>" +
-            "<executable xmlns=\"$APACHE\"/>"
-        const val PROPERTIES = "$PROPERTIES_IN_LIST<getetag/>"
+        /** By this name, a server says that it knows [MODIFIED]. */
+        const val EXACT_TIMES = "<https://bouckaert.io/kdav/modified>"
+
+        /** The header that is the same as [MODIFIED]. */
+        const val EXACT_TIME = "X-KDAV-Mtime"
+
+        val PROPERTIES = "<resourcetype/><getcontentlength/><getlastmodified/><reftarget/>" + EXECUTABLE.element()
         const val QUOTA = "<quota-available-bytes/><quota-used-bytes/>"
 
         const val PARTIAL = 206
@@ -430,5 +471,9 @@ internal class WebDavClient(
         const val NOT_FOUND = 404
         const val CHANGED = 412
         const val AFTER_END = 416
+
+        fun QName.element() = "<$localPart xmlns=\"$namespaceURI\"/>"
+
+        fun QName.element(text: String) = "<$localPart xmlns=\"$namespaceURI\">$text</$localPart>"
     }
 }
