@@ -144,7 +144,7 @@ private suspend fun ApplicationCall.respondContent(
         respondHead(status, type, resource.length, coding)
     } else {
         val body = WrittenContent(type, status, coding, resource.length) {
-            write(content, 0..<resource.length, isCompressed = coding != null)
+            write(content, 0..<resource.length)
         }
         respond(body.prepared())
     }
@@ -186,7 +186,7 @@ private suspend fun ApplicationCall.respondPart(
     restrictFile()
     val type = if (isResumed) null else resource.contentTypeAt(path)
     val body = WrittenContent(type, HttpStatusCode.PartialContent, coding, size, isPart = true) {
-        write(content, range, isCompressed = coding != null)
+        write(content, range)
     }
     respond(body.prepared())
 }
@@ -194,18 +194,15 @@ private suspend fun ApplicationCall.respondPart(
 private const val READ_SIZE = 64 * 1024
 
 /** Writes this [range] of the [content], which can be all of it. */
-private suspend fun AnswerBody.write(content: Content, range: LongRange, isCompressed: Boolean) {
+private suspend fun AnswerBody.write(content: Content, range: LongRange) {
     content.stream.skipNBytes(range.first)
     val buffer = ByteArray(READ_SIZE)
     var left = range.last - range.first + 1
     while (left > 0) {
         val count = content.stream.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
-        if (count < 0) {
-            // A program other than kdav has made the file shorter, and the client has to notice. It sees that something
-            // is missing if it knows how much there should be, but not if that is compressed.
-            if (isCompressed) throw EOFException("The file has become shorter")
-            return
-        }
+        // A program other than kdav has made the file shorter, and the client has to notice. If it knows how much there
+        // should be, it would otherwise wait for the rest, and if this is compressed, it would take this for all.
+        if (count < 0) throw EOFException("The file has become shorter")
         write(buffer, count)
         left -= count
     }

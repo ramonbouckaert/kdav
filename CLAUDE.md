@@ -93,10 +93,11 @@ milliseconds more, for each request.
 `kdav-server` also accepts HTTP/2 without TLS (h2c), only from clients that start with it. Ktor's support for that lacks
 a few things that HTTP/1.1 has, such as limits on what it keeps in memory. `CleartextHttp2.kt` and `Http2Bodies.kt` add
 them, so do not set `enableH2c` without those. `Http1Bodies.kt` makes the body of a request fail if the connection is
-lost, which Ktor would take for its end. `Http1Requests.kt` gives Ktor only one request of a connection at a time, and
-closes the connection so that the last answer arrives. If a client waits for `100 Continue`, it gets that only when
-something reads the body, so whatever can be refused without the body has to be checked before. There is no support for
-HTTP/1.0, on purpose.
+lost, which Ktor would take for its end. `CutOffAnswers.kt` closes the connection if an answer fails, before Ktor knows,
+which could otherwise still send the regular end. `Http1Requests.kt` gives Ktor only one request of a connection at a
+time, and closes the connection so that the last answer arrives. If a client waits for `100 Continue`, it gets that only
+when something reads the body, so whatever can be refused without the body has to be checked before. There is no support
+for HTTP/1.0, on purpose.
 
 A new `DavMethod`, `LiveProperty` or `Report` has to be listed in `Protocol`, in the order that clients get. What a
 resource supports is stated in more places that have to agree: `SupportedMethods` (for `Allow`) and `ComplianceClasses`

@@ -84,7 +84,7 @@ class SlowClientTest {
     @Test
     fun `a download of a file that is overwritten is cut off`() = send("GET /big").use { socket ->
         assertEquals(200, socket.getInputStream().readHead())
-        // Of the same length, because Ktor notices if there is less to send than it has announced.
+        // Of the same length, because kdav also notices if the file ends too early.
         send("PUT /big", body = "b".repeat(SIZE)).use { assertEquals(204, it.getInputStream().readHead()) }
         val content = socket.getInputStream().readAllBytes()
         assertTrue(content.all { it == 'a'.code.toByte() }, "The old content is mixed with the new")

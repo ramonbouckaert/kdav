@@ -79,6 +79,7 @@ internal fun server(
 }) {
     install(http1BodiesOnDemand)
     install(http2Bodies)
+    install(cutOffAnswers)
     install(fullUrls)
     if (isSecure) install(clientAddresses) else if (authentication == null) install(localNamesOnly)
     routing { if (authentication == null) webDav(store, isSecure = isSecure) else webDav(store, authentication) }

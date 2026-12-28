@@ -4,31 +4,18 @@ import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
-import io.bouckaert.kdav.testStore
-import io.bouckaert.kdav.webDav
 import io.bouckaert.kdav.webDavTest
-import io.bouckaert.kdav.withTestDirectory
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpMethod
-import io.ktor.server.engine.embeddedServer
-import io.ktor.server.netty.Netty
-import io.ktor.server.routing.routing
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import java.io.IOException
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.seconds
 
@@ -85,28 +72,9 @@ class MultiStatusTest {
     }
 
     /**
-     * What comes before that is right, but if the end came too, it would look as if there were no more files. This is a
-     * real server, because only the connection shows that something is missing.
+     * Then nothing has been sent yet, so the client can still be told. What it sees of a long one is tested in
+     * `CutOffAnswersTest` in `kdav-server`.
      */
-    @Test
-    fun `a long answer that cannot be finished is not complete`() = withTestDirectory { directory ->
-        for (name in listOf("a", "b")) fill(directory.resolve(name), count = 500)
-        val store = changed(testStore(directory)) { error("The disk is gone") }
-        val server = embeddedServer(Netty, port = 0, host = "127.0.0.1") { routing { webDav(store) } }.start()
-        try {
-            val port = runBlocking { server.engine.resolvedConnectors().single().port }
-            val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/")).header("Depth", "infinity")
-                .method("PROPFIND", HttpRequest.BodyPublishers.noBody()).build()
-            HttpClient.newHttpClient().use { client ->
-                assertFailsWith<IOException> { client.send(request, HttpResponse.BodyHandlers.ofString()) }
-            }
-            assertEquals(2, opened)
-        } finally {
-            server.stop(gracePeriodMillis = 0, timeoutMillis = 0)
-        }
-    }
-
-    /** Then nothing has been sent yet, so the client can still be told. */
     @Test
     fun `a short answer that cannot be finished is an error`() = test(5, { error("The disk is gone") }) {
         assertEquals(500, prepare().execute { it.status.value })

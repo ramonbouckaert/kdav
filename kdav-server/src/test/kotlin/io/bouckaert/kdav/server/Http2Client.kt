@@ -63,6 +63,10 @@ internal class Http2Client(port: Int) : AutoCloseable {
     fun data(stream: Int, content: ByteArray, isLast: Boolean = false) =
         write(Http2FrameTypes.DATA, stream, content, if (isLast) END_STREAM else 0)
 
+    /** Lets the server send [count] bytes more on the whole connection (RFC 9113 section 6.9). */
+    fun allowMore(count: Int) =
+        write(Http2FrameTypes.WINDOW_UPDATE, stream = 0, ByteBuffer.allocate(4).putInt(count).array())
+
     fun reset(stream: Int, error: Int) =
         write(Http2FrameTypes.RST_STREAM, stream, ByteBuffer.allocate(4).putInt(error).array())
 
