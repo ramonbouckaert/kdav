@@ -16,18 +16,18 @@ import io.bouckaert.kdav.storage.engine.operation.Session
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
 import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
-import io.bouckaert.kdav.storage.filesystem.FileContents
+import io.bouckaert.kdav.storage.filesystem.Entry
+import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.filesystem.OpenListing
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import java.nio.channels.Channels
 import kotlin.time.Duration.Companion.milliseconds
 
 internal class FileResourceReader(
     private val session: Session,
     private val files: ResourceFiles,
     private val paths: AllowedPaths,
-    private val contents: FileContents,
+    private val fileSystem: FileSystem,
     private val coordinator: Coordinator,
     private val openFiles: OpenFiles,
     private val describer: ResourceDescriber,
@@ -77,14 +77,30 @@ internal class FileResourceReader(
         return part
     }
 
-    override suspend fun open(path: ResourcePath): Content = session.open(close = { it.stream.close() }) {
-        // Held so that an overwrite cannot fall between reading the metadata and opening the file.
-        coordinator.hold(path) { current ->
-            if (current.isDirectory) throw StoreException(Reason.IsCollection)
-            paths.require(current)
-            val resource = describer.describe(current)
-            val stream = Channels.newInputStream(contents.openToRead(current.path))
-            Content(resource, openFiles.reading(current, stream))
+    override suspend fun open(path: ResourcePath): Content =
+        session.open(close = { it.stream.close() }) { openFile(path) }
+
+    private fun openFile(path: ResourcePath): Content {
+        while (true) {
+            // Held so that an overwrite cannot fall between opening the file and reading the metadata.
+            coordinator.hold(path) { found -> openIfThere(found)?.let { return it } }
+        }
+    }
+
+    /** Null if another program has just put something else in the place of the file that was [found]. */
+    private fun openIfThere(found: Entry): Content? {
+        if (found.isDirectory) throw StoreException(Reason.IsCollection)
+        paths.require(found)
+        val look = { fileSystem.asUser { fileSystem.entry(found.path) }?.takeIf { it.isSameFile(found) } }
+        val channel = fileSystem.openToRead(found.path)
+        var content: Content? = null
+        try {
+            val start = openFiles.startOf(channel)
+            // Another program may also have changed it since it was found.
+            content = look()?.let { Content(describer.describe(it), openFiles.reading(it, channel, start, look)) }
+            return content
+        } finally {
+            if (content == null) channel.close()
         }
     }
 

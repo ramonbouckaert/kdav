@@ -26,6 +26,7 @@ import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
+import kotlin.io.path.moveTo
 import kotlin.io.path.writeBytes
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -92,7 +93,7 @@ class CutOffAnswersTest {
         assertTrue(answer.body.length < SIZE, "Everything was sent")
     }
 
-    /** kdav cannot prevent this, and then there is no error either: the file just ends too early. */
+    /** If it has another name by then, kdav does not notice, and there is no error: the file just ends too early. */
     @Test
     fun `the connection is closed if another program makes the file shorter`() {
         for (range in listOf(null, "bytes=1-")) {
@@ -108,7 +109,7 @@ class CutOffAnswersTest {
 
     /**
      * Fails when it should list the second folder in the first one, and in the middle of a file. The one that is called
-     * `shorter` becomes that in the [directory] after it has been opened.
+     * `shorter` gets another name in the [directory] and becomes that, after it has been opened.
      */
     private class Failing(private val store: ResourceStore, private val directory: Path) : ResourceStore by store {
         private var opened = 0
@@ -121,7 +122,8 @@ class CutOffAnswersTest {
         override suspend fun open(path: ResourcePath): Content {
             val content = store.open(path)
             if (path.segments == listOf("shorter")) {
-                FileChannel.open(directory.resolve("shorter"), StandardOpenOption.WRITE).use { it.truncate(SIZE / 2L) }
+                val moved = directory.resolve("shorter").moveTo(directory.resolve("moved"), overwrite = true)
+                FileChannel.open(moved, StandardOpenOption.WRITE).use { it.truncate(SIZE / 2L) }
                 return content
             }
             val stream = object : FilterInputStream(content.stream) {

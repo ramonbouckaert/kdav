@@ -142,7 +142,9 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
   `changeLocks`, which holds `changes` for writing.
 - Files are overwritten in place, as a whole or only a part (`Upload.offset`), while clients can still be reading them.
   Do that only with `FileUpdates`, which first tells `OpenFiles`, so that nobody gets the start of one version and the
-  rest of another. It also makes sure that there is room before it changes anything.
+  rest of another. It also makes sure that there is room before it changes anything. Other programs do not tell
+  `OpenFiles`, so it looks at the date and the size after each read. If they are different, the file must still have
+  what was read last.
 - `User.paths` limits a user to some paths, like file permissions that belong to paths. `AllowedPaths` checks that, and
   everything that reads or changes a file for a user has to ask it, for each member too if it is about a whole
   collection. Without its path, a resource has no `access`. What is added to a collection or removed from it needs only
