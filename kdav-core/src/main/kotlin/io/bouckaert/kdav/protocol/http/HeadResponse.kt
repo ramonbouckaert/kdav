@@ -56,5 +56,5 @@ internal suspend fun ApplicationCall.respondDocument(
 ) = when {
     request.httpMethod == HttpMethod.Head -> respondHead(status, type, content.size.toLong(), coding)
     coding == null -> respondBytes(content, type, status)
-    else -> respond(WrittenContent(type, status, coding, content.size.toLong()) { write(content) })
+    else -> respond(WrittenContent(type, status, coding, content.size.toLong()) { write(content) }.prepared())
 }

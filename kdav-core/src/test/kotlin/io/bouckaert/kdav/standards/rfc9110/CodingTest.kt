@@ -83,7 +83,7 @@ class CodingTest {
      * > while generating the content.
      *
      * The tag without compression is the one that PROPFIND reports. How long the file is when it is compressed turns
-     * out only at the end.
+     * out only when kdav does that, so HEAD does not say it.
      */
     @Test
     fun `8_8_3_3 and 9_3_2 the file has another ETag if it is compressed`() = webDavTest {
@@ -92,10 +92,11 @@ class CodingTest {
             val headers = if (coding == null) emptyArray() else arrayOf("Accept-Encoding" to coding)
             val get = ask("GET", "/a", *headers)
             val head = ask("HEAD", "/a", *headers)
-            val fields = listOf("ETag", "Content-Encoding", "Content-Length", "Content-Type", "Vary", "Last-Modified")
+            val fields = listOf("ETag", "Content-Encoding", "Content-Type", "Vary", "Last-Modified")
             for (name in fields) assertEquals(get.headers[name], head.headers[name], "$coding $name")
             assertEquals(coding, head.coding)
-            assertEquals("${TEXT.length}".takeIf { coding == null }, get.headers["Content-Length"])
+            assertEquals("${get.bodyAsBytes().size}", get.headers["Content-Length"], coding)
+            assertEquals("${TEXT.length}".takeIf { coding == null }, head.headers["Content-Length"])
             get.headers["ETag"]!!
         }
         assertEquals(tags, tags.distinct())
@@ -235,7 +236,7 @@ class CodingTest {
                 assertEquals(206, response.status.value, range)
                 assertEquals("kdav-$coding ${part.first}-${part.last}/$size", response.headers["Content-Range"], range)
                 assertNull(response.coding)
-                assertNull(response.headers["Content-Length"])
+                assertEquals("${response.bodyAsBytes().size}", response.headers["Content-Length"], "It is what is sent")
                 assertEquals(etag, response.headers["ETag"])
                 assertEquals(TEXT.substring(part), response.bodyAsBytes().decoded(coding).decodeToString(), range)
             }

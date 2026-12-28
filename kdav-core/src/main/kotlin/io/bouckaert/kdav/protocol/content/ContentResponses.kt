@@ -136,7 +136,7 @@ private suspend fun ApplicationCall.respondContent(
         val body = WrittenContent(type, status, coding, resource.length) {
             write(content, 0..<resource.length, isCompressed = coding != null)
         }
-        respond(body)
+        respond(body.prepared())
     }
 }
 
@@ -175,11 +175,10 @@ private suspend fun ApplicationCall.respondPart(
     if (!isResumed) resource.contentLanguage?.let { response.header(HttpHeaders.ContentLanguage, it) }
     restrictFile()
     val type = if (isResumed) null else resource.contentTypeAt(path)
-    respond(
-        WrittenContent(type, HttpStatusCode.PartialContent, coding, size, isPart = true) {
-            write(content, range, isCompressed = coding != null)
-        },
-    )
+    val body = WrittenContent(type, HttpStatusCode.PartialContent, coding, size, isPart = true) {
+        write(content, range, isCompressed = coding != null)
+    }
+    respond(body.prepared())
 }
 
 private const val READ_SIZE = 64 * 1024

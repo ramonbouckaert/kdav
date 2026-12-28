@@ -2,6 +2,7 @@ package io.bouckaert.kdav.standards.rfc9110
 
 import io.bouckaert.kdav.encoded
 import io.bouckaert.kdav.webDavTest
+import io.ktor.client.statement.bodyAsBytes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -168,6 +169,41 @@ class ContentTest {
             val response = send(method, path, "x") { headers["Content-Type"] = "text/x-other" }
             assertEquals(415, response.status.value, method)
             assertNull(response.headers["Accept-Encoding"], method)
+        }
+    }
+
+    /**
+     * [Section 8.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6):
+     *
+     * > Aside from the cases defined above, in the absence of Transfer-Encoding, an origin server SHOULD send a
+     * > Content-Length header field when the content size is known prior to sending the complete header section. This
+     * > will allow downstream recipients to measure transfer progress, know when a received message is complete, and
+     * > potentially reuse the connection for additional requests.
+     *
+     * kdav writes these answers itself. As long as they are short, it finishes them first, so that it knows. Most of
+     * what clients ask for is like that, and some proxies need much longer for an answer without a length.
+     */
+    @Test
+    fun `8_6 short answers say how long they are`() = webDavTest {
+        send("PUT", "/a.txt", "some text ".repeat(200))
+        repeat(20) { send("PUT", "/file$it", "x") }
+        val change = "<propertyupdate xmlns='DAV:'><set><prop><x/></prop></set></propertyupdate>"
+        val search = "<searchrequest xmlns='DAV:'><basicsearch><select><allprop/></select><from><scope><href>/</href>" +
+            "<depth>infinity</depth></scope></from></basicsearch></searchrequest>"
+        suspend fun ask(method: String, path: String, vararg headers: Pair<String, String>, body: String? = null) =
+            send(method, path, body) { headers.forEach { (name, value) -> this.headers[name] = value } }
+
+        for (coding in listOf("identity", "gzip", "zstd")) {
+            val accepted = "Accept-Encoding" to coding
+            val answers = listOf(
+                ask("PROPFIND", "/a.txt", accepted, "Depth" to "0"), ask("PROPFIND", "/", accepted, "Depth" to "1"),
+                ask("PROPPATCH", "/a.txt", accepted, body = change), ask("SEARCH", "/", accepted, body = search),
+                ask("GET", "/a.txt", accepted), ask("GET", "/a.txt", "Range" to "kdav-$coding=0-1500"),
+            )
+            for (answer in answers) {
+                assertTrue(answer.status.value in listOf(200, 206, 207), "$answer")
+                assertEquals("${answer.bodyAsBytes().size}", answer.headers["Content-Length"], "$coding $answer")
+            }
         }
     }
 

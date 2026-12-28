@@ -7,7 +7,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.toByteArray
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -27,6 +29,28 @@ internal class WrittenContent(
     override val contentLength: Long? = if (coding == null) size else null
     override val headers: Headers = if (isPart) Headers.Empty else encodedWith(coding)
 
+    /** Whether it can be compressed as a whole before it is sent. That takes no more memory than doing it in parts. */
+    private val isShort = coding != null && size != null && size <= SHORT
+
+    /**
+     * What to send. If this is short, that is done with writing already, so that the answer says how long it is.
+     * Otherwise, its end is sent separately, and proxies can hold that back for as long as a round trip or two.
+     */
+    suspend fun prepared(): OutgoingContent {
+        if (!isShort) return this
+        val channel = ByteChannel() // it takes a mebibyte before it waits for somebody to read
+        writeTo(channel)
+        channel.flushAndClose()
+        val bytes = channel.toByteArray()
+        return object : ByteArrayContent() {
+            override val contentType = this@WrittenContent.contentType
+            override val status = this@WrittenContent.status
+            override val headers = this@WrittenContent.headers
+            override val contentLength = bytes.size.toLong()
+            override fun bytes() = bytes
+        }
+    }
+
     /** Both compressing and what is written can take a while, and wait for the file system. */
     override suspend fun writeTo(channel: ByteWriteChannel) = withContext(Dispatchers.IO) {
         coding?.encoder(size).use { encoder ->
@@ -35,6 +59,11 @@ internal class WrittenContent(
                 finish()
             }
         }
+    }
+
+    private companion object {
+        /** In bytes. */
+        const val SHORT = 64 * 1024
     }
 }
 

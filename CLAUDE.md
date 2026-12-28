@@ -72,7 +72,10 @@ Parts are put together only in `Protocol`, `UserParts` (for the engine) and `Zfs
    `StoreFailures.kt` maps each reason to a status and a precondition code. Protocol code throws `DavException`.
 
 Responses of any size are written to Ktor's channel, which suspends while the client is slow (`FileContent`,
-`MultiStatus`). Do not use `respondOutputStream`: it keeps one of 64 threads for as long as the client takes.
+`MultiStatus`). Do not use `respondOutputStream`: it keeps one of 64 threads for as long as the client takes. What is
+short is finished before it is sent, so that it has a `Content-Length` (`respondMultiStatus` and
+`WrittenContent.prepared`). Without one, the end is sent separately, and through a proxy that can take tens of
+milliseconds more, for each request.
 
 `protocol.compression` decides how an answer is compressed (`negotiateCoding`) and does it (`WrittenContent`,
 `AnswerBody`). `receiveBody` undoes it for requests, so nothing else may read a body. Rules that are easy to break:
