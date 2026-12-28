@@ -135,7 +135,7 @@ class MainTest {
         process.awaitMount(folder)
         folder.resolve("a").writeText("hello")
         assertEquals(listOf("a"), server.directory.listDirectoryEntries().map { it.name })
-        assertEquals(0, ProcessBuilder("fusermount3", "-u", "$folder").inheritIO().start().waitFor())
+        folder.unmount()
         assertEquals(0, process.awaitEnd())
         assertFalse("secret" in process.inputReader().readText())
     }
