@@ -8,18 +8,11 @@ public class User(
     public val name: String,
     /** The Linux user whose permissions apply to files, or null for the one that runs this process. */
     public val systemUser: SystemUser? = null,
-    /** What the user may not do, even where the permissions on the files allow it. */
-    public val denied: Set<Privilege> = emptySet(),
     /**
-     * If this is not null, the user may do nothing with a resource unless this matches all of its path, even where the
-     * permissions on the files allow it. What counts to add or remove something is the path of that, and not of the
-     * collection that it is in.
-     *
-     * A path is decoded, has names as they are stored, and starts with a slash, which is all there is for the root of
-     * the store. That of a collection ends with one too, like `/photos/2026/`. Names can have line breaks in them,
-     * which `.` matches only with [RegexOption.DOT_MATCHES_ALL].
+     * All that the user may do, as far as the permissions on the files allow it too. Each rule adds something. If this
+     * is null, only those permissions count.
      */
-    public val paths: Regex? = null,
+    public val allowed: List<AccessRule>? = null,
 )
 
 /** The Linux user whose permissions apply to files. */

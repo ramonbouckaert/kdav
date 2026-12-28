@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.resource
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.Lock
 import io.bouckaert.kdav.storage.Member
@@ -39,7 +40,7 @@ internal class FileResourceReader(
 
     override suspend fun members(path: ResourcePath): List<Member> = session.io {
         val directory = files.existing(path)
-        paths.require(directory)
+        paths.require(directory, Privilege.Read)
         val inherited = locks.passedOnBy(directory)
         ordering.membersOf(directory).map { Member(it.name, describer.describeMember(it, inherited)) }
     }
@@ -48,7 +49,7 @@ internal class FileResourceReader(
         session.whileOpen(
             open = {
                 val directory = files.existing(path)
-                paths.require(directory)
+                paths.require(directory, Privilege.Read)
                 val inherited = locks.passedOnBy(directory)
                 files.read(directory) to inherited // last, because nothing would close it if something failed after it
             },
@@ -90,7 +91,7 @@ internal class FileResourceReader(
     /** Null if another program has just put something else in the place of the file that was [found]. */
     private fun openIfThere(found: Entry): Content? {
         if (found.isDirectory) throw StoreException(Reason.IsCollection)
-        paths.require(found)
+        paths.require(found, Privilege.Read)
         val look = { fileSystem.asUser { fileSystem.entry(found.path) }?.takeIf { it.isSameFile(found) } }
         val channel = fileSystem.openToRead(found.path)
         var content: Content? = null

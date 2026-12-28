@@ -1,13 +1,13 @@
 package io.bouckaert.kdav.protocol.content
 
 import io.bouckaert.kdav.Privilege.Read
-import io.bouckaert.kdav.User
 import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.Upload
+import io.bouckaert.kdav.userWithout
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -22,7 +22,7 @@ import kotlin.test.assertNull
 class ContentResponsesTest {
     @Test
     fun `a user who cannot read is not sent content in other responses`() {
-        webDavTest(user = { User("a", denied = setOf(Read)) }) {
+        webDavTest(user = { userWithout("a", setOf(Read)) }) {
             for (etag in listOf("*", "\"other\"")) {
                 directory.resolve("a").writeText("secret")
                 val response = send("PUT", "/a", "x") {

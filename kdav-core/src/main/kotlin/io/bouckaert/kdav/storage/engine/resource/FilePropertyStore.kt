@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.resource
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.PropertyStore
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
@@ -37,7 +38,7 @@ internal class FilePropertyStore(
         update: (Resource) -> Map<QName, Element>,
     ): Resource = session.io {
         coordinator.change(path) { current ->
-            paths.require(current)
+            paths.require(current, Privilege.WriteProperties)
             val recorded = metadata.readAnyway(current.path)
             recorded.properties() // fails if they are damaged, rather than overwriting them
             val updated = update(describer.describe(current, recorded))

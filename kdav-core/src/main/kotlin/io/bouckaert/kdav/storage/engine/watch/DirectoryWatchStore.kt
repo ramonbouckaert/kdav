@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.watch
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.Access
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
@@ -61,7 +62,8 @@ internal class DirectoryWatchStore(
     }
 
     private fun isReadable(directory: Entry) =
-        directory in paths && fileSystem.permissions.allows(directory, Access.Read)
+        paths.allows(directory.path, isDirectory = true, Privilege.Read) &&
+            fileSystem.permissions.allows(directory, Access.Read)
 
     private companion object {
         val CHECK_INTERVAL = 30.seconds

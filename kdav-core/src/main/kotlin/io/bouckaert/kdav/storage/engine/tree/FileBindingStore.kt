@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.tree
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.BindingStore
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Resource
@@ -46,9 +47,10 @@ internal class FileBindingStore(
         val source = files.existing(from)
         if (source.isDirectory) throw StoreException(Reason.IsCollection) // a directory cannot have hard links
         val target = files.newMember(to)
-        // The source too, or another path would be a way around the limit.
-        paths.require(source)
-        paths.require(target, isDirectory = false)
+        // Or they could give others what they may not have themselves.
+        paths.require(source, Privilege.Read)
+        paths.require(target, isDirectory = false, Privilege.Bind)
+        paths.requireNoMore(source.path, target, isDirectory = false)
         coordinator.changeAffected({ renaming.find(source.path, target) }) { rename ->
             val replaced = rename.replaced
             check(describer.describe(rename.source), replaced?.let { describer.describe(it) })

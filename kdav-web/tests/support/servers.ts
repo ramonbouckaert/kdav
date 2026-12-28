@@ -8,16 +8,21 @@ import { join, resolve } from 'node:path';
 /** The password of every user. */
 export const PASSWORD = 'secret';
 
-/** Users by name, with what each of them may not do. */
-const denied = { alice: [], adder: ['unbind'], remover: ['bind'], reader: ['write'] };
+/** Users by name, with what each of them may do. Without that, it is everything. */
+const allowed = {
+    alice: undefined,
+    adder: ['read', 'write-content', 'write-properties', 'bind'],
+    remover: ['read', 'write-content', 'write-properties', 'unbind'],
+    reader: ['read'],
+};
 
 const program = resolve(import.meta.dirname, '../../../kdav-server/build/install/kdav-server/bin/kdav-server');
 
-const users = Object.entries(denied).map(([name, deny]) => ({
+const users = Object.entries(allowed).map(([name, actions]) => ({
     name,
     linuxUser: userInfo().username,
     password: { 'SHA-256': createHash('sha256').update(`${name}:kdav:${PASSWORD}`).digest('hex') },
-    deny,
+    allow: actions && [{ actions }],
 }));
 
 /** Starts kdav, and returns its URL when it is ready. */

@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.resource
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.FoundRedirect
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Redirect
@@ -46,7 +47,7 @@ internal class FileRedirectStore(
         position: Position?,
     ): Unit = session.io {
         val target = files.newMember(path)
-        paths.require(target, isDirectory = false)
+        paths.require(target, isDirectory = false, Privilege.Bind)
         coordinator.change(path.parent) { parent ->
             locks.requireToken(parent, lockTokens)
             creator.createFile(target, parent, position) { metadata.write(it, Schema.redirect, redirect) }
@@ -59,7 +60,7 @@ internal class FileRedirectStore(
         update: (Resource) -> Redirect,
     ): Unit = session.io {
         coordinator.change(path) { current ->
-            paths.require(current)
+            paths.require(current, Privilege.WriteProperties)
             val updated = update(describer.describe(current))
             locks.requireToken(current, lockTokens)
             metadata.write(current.path, Schema.redirect, updated)

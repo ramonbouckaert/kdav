@@ -32,9 +32,9 @@ public interface ResourceStore :
     WatchStore,
     Housekeeping {
     /**
-     * This store as [user] sees it: with their file permissions, only for the paths that they may use, and able to use
-     * only their own locks. Something that is at another path can be found, but nothing else can be done with it.
-     * Fails if this process may not act as their Linux user.
+     * This store as [user] sees it: with their file permissions, only for what they are [allowed][User.allowed] to do,
+     * and able to use only their own locks. Everything can be found, even if they may do nothing else with it. Fails if
+     * this process may not act as their Linux user.
      */
     public fun actingAs(user: User): ResourceStore
 }

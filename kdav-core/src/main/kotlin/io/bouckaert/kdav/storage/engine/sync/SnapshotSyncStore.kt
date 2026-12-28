@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.sync
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.Access
 import io.bouckaert.kdav.storage.Change
 import io.bouckaert.kdav.storage.ResourcePath
@@ -32,7 +33,7 @@ internal class SnapshotSyncStore(
     override suspend fun changes(path: ResourcePath, token: String?, recurse: Boolean, limit: Int): SyncResult? =
         session.io {
             val directory = files.find(path)?.takeIf { it.isDirectory } ?: throw StoreException(Reason.NotFound)
-            paths.require(directory)
+            paths.require(directory, Privilege.Read)
             syncOf(directory.path)?.changes(token, recurse, limit)?.let { result ->
                 val changes = result.differences.map {
                     Change(ResourcePath(path.segments + it.path), it.isDirectory, it.kind)
@@ -57,7 +58,9 @@ internal class SnapshotSyncStore(
             fileSystem,
             mounts.map { mount -> directory.relativize(mount).map { it.toString() } }.toSet(),
             // An entry can be from a snapshot, which has another path.
-            isAllowed = { path -> paths.allows(path.fold(directory, Path::resolve), isDirectory = true) },
+            isAllowed = { path ->
+                paths.allows(path.fold(directory, Path::resolve), isDirectory = true, Privilege.Read)
+            },
             isReadable = { fileSystem.permissions.allows(it, Access.Read) },
             metadata = { settableIn(it) },
         )

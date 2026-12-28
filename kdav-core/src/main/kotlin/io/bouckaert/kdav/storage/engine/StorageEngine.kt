@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine
 
+import io.bouckaert.kdav.AccessRule
 import io.bouckaert.kdav.User
 import io.bouckaert.kdav.storage.BindingStore
 import io.bouckaert.kdav.storage.CollectionStore
@@ -40,12 +41,12 @@ internal class StorageEngine private constructor(
     WatchStore by parts.watches,
     Housekeeping by parts.housekeeping {
     /**
-     * Acts for the user with this name, or if that is null, for nobody in particular. They may use only the paths that
-     * [paths] matches, or if that is null, all of them.
+     * Acts for the user with this name, or if that is null, for nobody in particular. They may do only what the [rules]
+     * allow, or if that is null, everything.
      */
-    constructor(shared: SharedParts, fileSystem: FileSystem, user: String? = null, paths: Regex? = null) :
-        this(shared, fileSystem, UserParts(shared, fileSystem, user, paths))
+    constructor(shared: SharedParts, fileSystem: FileSystem, user: String? = null, rules: List<AccessRule>? = null) :
+        this(shared, fileSystem, UserParts(shared, fileSystem, user, rules))
 
     override fun actingAs(user: User): StorageEngine =
-        StorageEngine(shared, fileSystem.actingAs(user.systemUser), user.name, user.paths)
+        StorageEngine(shared, fileSystem.actingAs(user.systemUser), user.name, user.allowed)
 }

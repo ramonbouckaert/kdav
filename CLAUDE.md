@@ -145,10 +145,11 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
   rest of another. It also makes sure that there is room before it changes anything. Other programs do not tell
   `OpenFiles`, so it looks at the date and the size after each read. If they are different, the file must still have
   what was read last.
-- `User.paths` limits a user to some paths, like file permissions that belong to paths. `AllowedPaths` checks that, and
-  everything that reads or changes a file for a user has to ask it, for each member too if it is about a whole
-  collection. Without its path, a resource has no `access`. What is added to a collection or removed from it needs only
-  its own path, so `bind` and `unbind` look at `canChangeMembers` instead.
+- `User.allowed` limits what a user can do at which paths, like file permissions that belong to paths. `AllowedPaths`
+  checks that, and everything that reads or changes a file for a user has to ask it for the right `Privilege`, for each
+  member too if it is about a whole collection. For `Bind` and `Unbind`, what counts is the path of what is added or
+  removed. `Resource.allowed` of a collection can only say that they may be possible in there, so the store has to
+  check them. Whatever gives a file another path also needs `requireNoMore`, or that would be a way around the rules.
 - The `check` and `update` callbacks run while those are held, so preconditions are evaluated right before the change.
 - On datasets with `normalization` or `casesensitivity=insensitive`, a file is found by several names. Compare paths
   only after `ResourceFiles` has given the stored spelling.

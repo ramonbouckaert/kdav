@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.tree
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.CopyStore
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Resource
@@ -42,14 +43,15 @@ internal class FileCopyStore(
         if (existing?.isSameFile(source) == true) throw StoreException(Reason.Forbidden)
         // Checked again when the copy is complete. Checking now saves a pointless copy.
         check(describer.describe(source), existing?.let { describer.describe(it) })
-        paths.require(source)
-        paths.require(target, source.isDirectory)
+        val isUpdate = existing != null && existing.isDirectory == source.isDirectory
+        paths.require(source, Privilege.Read)
+        if (isUpdate) paths.require(existing, Privilege.WriteContent, Privilege.WriteProperties)
+        else paths.require(target, source.isDirectory, Privilege.Bind)
         placement.requireToken(source, existing, target, to, lockTokens)
         ordering.requirePlace(target, position, lockTokens)
 
         // Changing something does not need permission to add to the collection that it is in.
-        val isInside = existing != null && existing.isDirectory == source.isDirectory &&
-            !fileSystem.permissions.canChange(target.parent)
+        val isInside = isUpdate && !fileSystem.permissions.canChange(target.parent)
         if (isInside && !source.isDirectory) {
             return@io placement.placeOver(source, existing, lockTokens, position, check)
         }

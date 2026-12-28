@@ -11,6 +11,7 @@ import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.filesystem.OpenDirectory
 import io.bouckaert.kdav.storeTest
 import io.bouckaert.kdav.testFileSystem
+import io.bouckaert.kdav.userAt
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -80,7 +81,7 @@ class RemovalTest {
         for ((paths, left) in mapOf("/|/c/(.*/)?|/c/.*x" to listOf("secret"), ".*" to emptyList(), null to emptyList())) {
             collection.resolve("d").createDirectories()
             isAdded = false
-            changed.actingAs(User("a", paths = paths?.let { Regex(it) })).unbind(path("c"))
+            changed.actingAs(if (paths == null) User("a") else userAt("a", paths)).unbind(path("c"))
             assertTrue(isAdded)
             assertFalse(collection.exists())
             val files = directory.toFile().walk().filter { it.isFile }.toList()

@@ -14,6 +14,7 @@ import io.bouckaert.kdav.neededPrivileges
 import io.bouckaert.kdav.parseXml
 import io.bouckaert.kdav.qName
 import io.bouckaert.kdav.setAcl
+import io.bouckaert.kdav.userWithout
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsBytes
 import kotlin.io.path.createDirectory
@@ -175,7 +176,7 @@ class PrivilegeTest {
     @Test
     fun `7_1_1 what is denied to the user is reported too`() {
         val denied = setOf(Privilege.Bind, Privilege.Unbind, Privilege.WriteContent)
-        webDavTest(user = { User("alice", denied = denied) }) {
+        webDavTest(user = { userWithout("alice", denied) }) {
             directory.resolve("c").createDirectory()
             directory.resolve("c/a").writeText("x")
             assertEquals(listOf("/c/" to "bind"), needs("PUT", "/c/new", body = "x"))

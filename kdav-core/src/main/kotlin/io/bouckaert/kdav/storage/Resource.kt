@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage
 
+import io.bouckaert.kdav.Privilege
 import org.w3c.dom.Element
 import java.time.Instant
 import java.util.UUID
@@ -21,9 +22,10 @@ public class Resource(
     public val orderingType: String?,
     /** Every lock that covers this resource, wherever it was taken out. */
     public val locks: List<Lock>,
-    /** Whether the user may change the [permissions], as the owner and root may. */
+    /** Whether the [permissions] are the user's to change, as they are for the owner and root. */
     public val canChangePermissions: Boolean,
     access: Lazy<Set<Access>>,
+    allowed: Lazy<Set<Privilege>>,
     permissions: Lazy<Permissions?>,
     properties: Lazy<Map<QName, Element>>,
     quota: Lazy<Quota?>,
@@ -33,17 +35,19 @@ public class Resource(
     public val hasOtherBindings: Boolean = false,
     /** Whether anybody has permission to execute this file. Null unless this is a file with content. */
     public val isExecutable: Boolean? = null,
-    canChangeMembers: Lazy<Boolean> = lazy { Access.Write in access.value },
 ) {
-    /** What the user may do. It is looked up when it is first read. */
+    /**
+     * What the permissions on the file let the user do. They may do that only as far as it is [allowed] too. It is
+     * looked up when it is first read.
+     */
     public val access: Set<Access> by access
 
     /**
-     * Whether the user may add members to this collection and remove them, as far as they may use the paths of those.
-     * That can be so even if they may not use the path of the collection, and then have no [access]. It is looked up
-     * when it is first read.
+     * What [io.bouckaert.kdav.User.allowed] lets the user do, whatever the permissions on the file are. For a
+     * collection, [Privilege.Bind] and [Privilege.Unbind] are about its members. Whether they are allowed can depend on
+     * the member, and then the store knows only when it is asked to do it. It is looked up when it is first read.
      */
-    public val canChangeMembers: Boolean by canChangeMembers
+    public val allowed: Set<Privilege> by allowed
 
     /** Looked up when they are first read, and null if the resource has gone by then. */
     public val permissions: Permissions? by permissions

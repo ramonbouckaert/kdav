@@ -7,11 +7,15 @@ import io.bouckaert.kdav.storage.Resource
 
 /** Whether the user, who may be nobody in particular, has [privilege] for [resource]. */
 internal fun User?.has(privilege: Privilege, resource: Resource): Boolean = !isDenied(privilege) && when (privilege) {
-    Privilege.Read -> Access.Read in resource.access
-    Privilege.WriteContent, Privilege.WriteProperties -> Access.Write in resource.access
+    Privilege.Read -> privilege in resource.allowed && Access.Read in resource.access
+    Privilege.WriteContent, Privilege.WriteProperties ->
+        privilege in resource.allowed && Access.Write in resource.access
     // These mean nothing for anything else (RFC 3744 sections 3.9 and 3.10).
-    Privilege.Bind, Privilege.Unbind -> !resource.isCollection || resource.canChangeMembers
-    Privilege.WriteAcl -> resource.canChangePermissions
+    Privilege.Bind, Privilege.Unbind ->
+        !resource.isCollection || privilege in resource.allowed && Access.Write in resource.access
+    Privilege.WriteAcl -> privilege in resource.allowed && resource.canChangePermissions
 }
 
-internal fun User?.isDenied(privilege: Privilege): Boolean = this != null && privilege in denied
+/** Whether the user may not do this anywhere. */
+internal fun User?.isDenied(privilege: Privilege): Boolean =
+    this?.allowed?.none { privilege in it.privileges } ?: false

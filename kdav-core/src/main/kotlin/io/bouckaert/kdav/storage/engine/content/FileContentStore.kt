@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.content
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.ContentStore
 import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.Position
@@ -53,9 +54,9 @@ internal class FileContentStore(
     ): PutResult {
         val (target, isElsewhere) = session.io {
             val target = files.newMember(path)
-            paths.require(target, isDirectory = false)
             // Checked again when the upload is complete. Checking now saves a pointless upload.
             val existing = fileSystem.entry(target)
+            paths.require(target, false, if (existing == null) Privilege.Bind else Privilege.WriteContent)
             if (existing == null) requireStart(upload)
             locks.requireToken(existing ?: files.existing(target.parent), lockTokens)
             ordering.requirePlace(target, position, lockTokens)
@@ -87,8 +88,7 @@ internal class FileContentStore(
             names.firstNotNullOf { name ->
                 val target = files.placeOf(directory, (collection / name).name)
                 val isPossible = target != null && !fileSystem.exists(target)
-                // This does not go on with other names, because there is no end to them, and maybe none is allowed.
-                if (isPossible) paths.require(target, isDirectory = false)
+                // If this is not allowed, it does not go on with other names, because there is no end to them.
                 val result = if (isPossible) create(received, target) { check(describer.describe(it)) } else null
                 result?.let { Member(name, it.resource) }
             }
@@ -134,6 +134,7 @@ internal class FileContentStore(
 
     /** Returns null if something else has just taken the name. */
     private fun create(received: Received, target: Path, check: (parent: Entry) -> Unit): PutResult? {
+        paths.require(target, isDirectory = false, Privilege.Bind)
         requireStart(received.upload)
         val parent = files.existing(target.parent)
         val file = received.file.path
@@ -161,6 +162,7 @@ internal class FileContentStore(
     /** Returns null if [existing] has just been deleted or replaced. */
     private fun overwrite(received: Received, existing: Entry, check: (Resource?) -> Unit): PutResult? {
         if (existing.isDirectory) throw StoreException(Reason.IsCollection)
+        paths.require(existing, Privilege.WriteContent)
         // Before holding up other changes, because it can take a while.
         received.file.openToRead().use { updates.requireRoom(it, existing, received.upload.offset) }
         val parent = if (received.position == null) null else files.existing(existing.path.parent)

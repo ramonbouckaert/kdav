@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine
 
+import io.bouckaert.kdav.AccessRule
 import io.bouckaert.kdav.storage.BindingStore
 import io.bouckaert.kdav.storage.CollectionStore
 import io.bouckaert.kdav.storage.ContentStore
@@ -59,9 +60,9 @@ import io.bouckaert.kdav.storage.metadata.MetadataStore
  * What a store has for each [user], put together. This is the only place that knows which class does what: the parts
  * know each other by their interfaces.
  */
-internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: String?, paths: Regex?) {
+internal class UserParts(shared: SharedParts, fileSystem: FileSystem, user: String?, rules: List<AccessRule>?) {
     private val files = ResourceFiles(shared.root, fileSystem)
-    private val allowed = AllowedPaths(files, paths)
+    private val allowed = AllowedPaths(files, rules)
     private val session = Session(shared.dispatcher, fileSystem)
     private val coordinator = Coordinator(files, shared.mutexes)
     private val metadata: MetadataStore = AttributeMetadataStore(fileSystem.attributes, fileSystem)

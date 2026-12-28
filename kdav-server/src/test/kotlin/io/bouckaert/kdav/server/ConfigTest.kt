@@ -46,7 +46,8 @@ class ConfigTest {
 
     @Test
     fun `a user has a Linux user, authentication methods and restrictions`() {
-        val more = """, "authentication": ["basic", "digest"], "deny": ["write", "read"], "paths": "/|/a\\.b/.*""""
+        val rules = """{ "actions": ["read"], "paths": "/|/a\\.b/.*" }, { "actions": ["write", "write-acl"] }"""
+        val more = """, "authentication": ["basic", "digest"], "allow": [$rules]"""
         val content = users(
             """{ "name": "alice", "linuxUser": "$self", $password }""",
             """{ "name": "bob", "linuxUser": "root", $password $more }""",
@@ -56,14 +57,36 @@ class ConfigTest {
         assertEquals("alice", alice.user.name)
         assertEquals(SystemUser.find(self).id, alice.user.systemUser!!.id)
         assertEquals(setOf(LoginMethod.Digest), alice.methods)
-        assertEquals(emptySet(), alice.user.denied)
+        assertNull(alice.user.allowed)
         assertEquals(hash.sha256, alice.password.sha256)
         assertEquals(0, bob.user.systemUser!!.id)
         assertEquals(LoginMethod.entries.toSet(), bob.methods)
-        assertEquals(Privilege.entries.toSet(), bob.user.denied)
-        assertNull(alice.user.paths)
-        val paths = listOf("/", "/a.b/", "/a.b/x\ny", "/a", "/a-b/", "/c/a.b/").filter { bob.user.paths!!.matches(it) }
+        val (read, write) = bob.user.allowed!!
+        assertEquals(setOf(Privilege.Read), read.privileges)
+        val paths = listOf("/", "/a.b/", "/a.b/x\ny", "/a", "/a-b/", "/c/a.b/").filter { read.paths!!.matches(it) }
         assertEquals(listOf("/", "/a.b/", "/a.b/x\ny"), paths)
+        assertEquals(Privilege.entries.toSet() - Privilege.Read, write.privileges)
+        assertNull(write.paths)
+    }
+
+    @Test
+    fun `each action allows only what it says`() {
+        fun allowed(rules: String): List<Set<Privilege>> {
+            val user = """{ "name": "a", "linuxUser": "$self", $password, "allow": [$rules] }"""
+            return read(users(user)).accounts().single().user.allowed!!.map { it.privileges }
+        }
+
+        val parts = mapOf(
+            "write-content" to Privilege.WriteContent, "write-properties" to Privilege.WriteProperties,
+            "bind" to Privilege.Bind, "unbind" to Privilege.Unbind,
+        )
+        val single = parts + mapOf("read" to Privilege.Read, "write-acl" to Privilege.WriteAcl)
+        for ((name, privilege) in single) {
+            assertEquals(listOf(setOf(privilege)), allowed("""{ "actions": ["$name"] }"""), name)
+        }
+        // Not to give others access. That has to be allowed by its name.
+        assertEquals(listOf(parts.values.toSet()), allowed("""{ "actions": ["write"] }"""))
+        assertEquals(emptyList(), allowed(""))
     }
 
     @Test
@@ -85,9 +108,17 @@ class ConfigTest {
             users(user(name = "a:b")) to "a:b",
             users(user(more = """, "nme": 1""")) to "nme",
             users(user(linuxUser = "no-such-user")) to "no Linux user called no-such-user",
-            users(user(more = """, "deny": ["everything"]""")) to "everything",
-            users(user(more = """, "paths": "/(a"""")) to "\"paths\" is not a regular expression: Unclosed group",
-            users(user(more = """, "paths": "photos/.*"""")) to "every path starts with a slash",
+            users(user(more = """, "allow": [{ "actions": ["everything"] }]""")) to "everything",
+            users(user(more = """, "allow": [{ "actions": [] }]""")) to "\"actions\" is empty",
+            users(user(more = """, "allow": [{ "paths": "/" }]""")) to "actions",
+            users(user(more = """, "allow": [{ "actions": ["read"], "path": "/" }]""")) to "'path'",
+            users(user(more = """, "allow": [{ "actions": ["read"], "paths": "/(a" }]""")) to
+                "\"paths\" is not a regular expression: Unclosed group",
+            users(user(more = """, "allow": [{ "actions": ["read"], "paths": "photos/.*" }]""")) to
+                "every path starts with a slash",
+            // Older versions had these. If they were ignored, the user could do everything.
+            users(user(more = """, "deny": ["write"]""")) to "'deny'",
+            users(user(more = """, "paths": "/"""")) to "'paths'",
             users(user(more = """, "authentication": []""")) to "\"authentication\" is empty",
             users(user(more = """, "authentication": ["basic"]""")) to "HTTPS",
             users("""{ "name": "a", "linuxUser": "$self", "password": { "SHA-256": "secret" } }""") to "64 characters",
@@ -109,7 +140,7 @@ class ConfigTest {
     @Test
     fun `everything can be set`() {
         val user = """{
-            "name": "alice", "linuxUser": "$self", "authentication": ["digest"], "deny": [],
+            "name": "alice", "linuxUser": "$self", "authentication": ["digest"], "allow": [{ "actions": ["read"] }],
             "password": { "SHA-256": "${hash.sha256}", "MD5": "${hash.md5}" }
         }"""
         val config = read(

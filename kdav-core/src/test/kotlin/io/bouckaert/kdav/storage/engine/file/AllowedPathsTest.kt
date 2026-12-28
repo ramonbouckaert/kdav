@@ -1,5 +1,13 @@
 package io.bouckaert.kdav.storage.engine.file
 
+import io.bouckaert.kdav.AccessRule
+import io.bouckaert.kdav.Privilege
+import io.bouckaert.kdav.Privilege.Bind
+import io.bouckaert.kdav.Privilege.Read
+import io.bouckaert.kdav.Privilege.Unbind
+import io.bouckaert.kdav.Privilege.WriteAcl
+import io.bouckaert.kdav.Privilege.WriteContent
+import io.bouckaert.kdav.Privilege.WriteProperties
 import io.bouckaert.kdav.User
 import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.found
@@ -12,6 +20,7 @@ import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storeTest
 import io.bouckaert.kdav.sync
+import io.bouckaert.kdav.userAt
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
@@ -35,7 +44,7 @@ import kotlin.test.assertTrue
 
 class AllowedPathsTest {
     private fun limitedTest(paths: String, dataset: Path? = null, test: suspend WebDavTestScope.() -> Unit) {
-        val user = User("a", paths = Regex(paths))
+        val user = userAt("a", paths)
         if (dataset == null) webDavTest(user = { user }, test = test)
         else webDavTest(user = { user }, dataset = dataset, test = test)
     }
@@ -54,61 +63,96 @@ class AllowedPathsTest {
     private val patch = "<propertyupdate xmlns='DAV:'><set><prop><x/></prop></set></propertyupdate>"
     private val toReference = "Apply-To-Redirect-Ref" to "T"
 
-    /**
-     * Requests, with every path that they do something with. There are the files `/a`, `/b`, `/c/x`, `/d/x` and `/d/y`,
-     * and the redirect `/ref`.
-     */
-    private val requests: Map<String, Pair<Set<String>, suspend WebDavTestScope.() -> HttpResponse>> = mapOf(
-        "OPTIONS" to (setOf("/a") to { send("OPTIONS", "/a") }),
-        "GET" to (setOf("/a") to { send("GET", "/a") }),
-        "HEAD" to (setOf("/a") to { send("HEAD", "/a") }),
-        "GET of a collection" to (setOf("/c/") to { send("GET", "/c/") }),
-        "GET without the slash" to (setOf("/c/") to { send("GET", "/c") }),
-        "GET of a member" to (setOf("/c/x") to { send("GET", "/c/x") }),
-        "GET of a reference" to (setOf("/ref") to { send("GET", "/ref") }),
-        "PROPFIND" to (setOf("/") to { send("PROPFIND", "/") { headers["Depth"] = "0" } }),
-        "REPORT" to (setOf("/a") to { send("REPORT", "/a", "<expand-property xmlns='DAV:'/>") }),
-        "PUT" to (setOf("/new") to { send("PUT", "/new", "new") }),
-        "PUT over a file" to (setOf("/a") to { send("PUT", "/a", "new") }),
-        "PATCH" to (setOf("/a") to { update("/a") }),
-        "PATCH of nothing" to (setOf("/new") to { update("/new") }),
-        "POST" to (setOf("/new") to { send("POST", "/", "new") { headers["Slug"] = "new" } }),
-        "MKCOL" to (setOf("/new/") to { send("MKCOL", "/new") }),
-        "MKREDIRECTREF" to (setOf("/new") to { changeRedirect("MKREDIRECTREF", "/new", "/a") }),
-        "UPDATEREDIRECTREF" to (setOf("/ref") to {
+    /** What a request needs to be allowed at which paths, and how to send it. */
+    private class Case(vararg needed: Pair<Privilege, String>, val send: suspend WebDavTestScope.() -> HttpResponse) {
+        val needed: List<Pair<Privilege, String>> =
+            needed.flatMap { (privilege, paths) -> paths.split(' ').map { privilege to it } }
+    }
+
+    /** There are the files `/a`, `/b`, `/c/x`, `/c/z`, `/d/x` and `/d/y`, and the redirect `/ref`. */
+    private val requests: Map<String, Case> = mapOf(
+        "OPTIONS" to Case(Read to "/a") { send("OPTIONS", "/a") },
+        "GET" to Case(Read to "/a") { send("GET", "/a") },
+        "HEAD" to Case(Read to "/a") { send("HEAD", "/a") },
+        "GET of a collection" to Case(Read to "/c/") { send("GET", "/c/") },
+        "GET without the slash" to Case(Read to "/c/") { send("GET", "/c") },
+        "GET of a member" to Case(Read to "/c/x") { send("GET", "/c/x") },
+        "GET of a reference" to Case(Read to "/ref") { send("GET", "/ref") },
+        "PROPFIND" to Case(Read to "/") { send("PROPFIND", "/") { headers["Depth"] = "0" } },
+        "REPORT" to Case(Read to "/a") { send("REPORT", "/a", "<expand-property xmlns='DAV:'/>") },
+        "PUT" to Case(Bind to "/new") { send("PUT", "/new", "new") },
+        "PUT over a file" to Case(WriteContent to "/a") { send("PUT", "/a", "new") },
+        "PATCH" to Case(WriteContent to "/a") { update("/a") },
+        "PATCH of nothing" to Case(Bind to "/new") { update("/new") },
+        "POST" to Case(Bind to "/new") { send("POST", "/", "new") { headers["Slug"] = "new" } },
+        "MKCOL" to Case(Bind to "/new/") { send("MKCOL", "/new") },
+        "MKREDIRECTREF" to Case(Bind to "/new") { changeRedirect("MKREDIRECTREF", "/new", "/a") },
+        "UPDATEREDIRECTREF" to Case(WriteProperties to "/ref") {
             changeRedirect("UPDATEREDIRECTREF", "/ref", "/b", null, toReference)
-        }),
-        "PROPPATCH" to (setOf("/a") to { send("PROPPATCH", "/a", patch) }),
-        "PROPPATCH of a collection" to (setOf("/c/") to { send("PROPPATCH", "/c", patch) }),
-        "ORDERPATCH" to (setOf("/") to { orderpatch("/", place("a", "<last/>")) }),
-        "ACL" to (setOf("/a") to {
+        },
+        "PROPPATCH" to Case(WriteProperties to "/a") { send("PROPPATCH", "/a", patch) },
+        "PROPPATCH of a collection" to Case(WriteProperties to "/c/") { send("PROPPATCH", "/c", patch) },
+        "ORDERPATCH" to Case(WriteProperties to "/") { orderpatch("/", place("a", "<last/>")) },
+        "ACL" to Case(WriteAcl to "/a") {
             val owner = "<principal><property><owner/></property></principal>"
             val privileges = "<privilege><read/></privilege><privilege><write/></privilege>"
             send("ACL", "/a", "<acl xmlns='DAV:'><ace>$owner<grant>$privileges</grant></ace></acl>")
-        }),
-        "LOCK" to (setOf("/a") to { send("LOCK", "/a", lockInfo()) }),
-        "LOCK of nothing" to (setOf("/new") to { send("LOCK", "/new", lockInfo()) }),
-        "LOCK of a collection" to (setOf("/d/", "/d/x", "/d/y") to { send("LOCK", "/d/", lockInfo()) }),
-        "DELETE" to (setOf("/a") to { send("DELETE", "/a") }),
-        "DELETE of a collection" to (setOf("/d/", "/d/x", "/d/y") to { send("DELETE", "/d/") }),
-        "COPY" to (setOf("/a", "/new") to { transfer("COPY", "/a", "/new") }),
-        "COPY over a file" to (setOf("/a", "/b") to { transfer("COPY", "/a", "/b") }),
-        "COPY of a collection" to (setOf("/c/", "/c/x", "/new/", "/new/x") to { transfer("COPY", "/c/", "/new/") }),
-        "COPY over a collection" to
-            (setOf("/c/", "/c/x", "/d/", "/d/x", "/d/y") to { transfer("COPY", "/c/", "/d/") }),
-        "COPY of a file over a collection" to
-            (setOf("/a", "/d", "/d/", "/d/x", "/d/y") to { transfer("COPY", "/a", "/d") }),
-        "MOVE" to (setOf("/a", "/new") to { transfer("MOVE", "/a", "/new") }),
-        "MOVE over a file" to (setOf("/a", "/b") to { transfer("MOVE", "/a", "/b") }),
-        "MOVE of a collection" to (setOf("/c/", "/c/x", "/new/", "/new/x") to { transfer("MOVE", "/c/", "/new/") }),
-        "MOVE of a file over a collection" to
-            (setOf("/a", "/d", "/d/", "/d/x", "/d/y") to { transfer("MOVE", "/a", "/d") }),
-        "BIND" to (setOf("/a", "/new") to { changeBinding("BIND", "/", "new", "/a") }),
-        "BIND over a collection" to
-            (setOf("/a", "/d", "/d/", "/d/x", "/d/y") to { changeBinding("BIND", "/", "d", "/a") }),
-        "REBIND" to (setOf("/c/", "/c/x", "/new/", "/new/x") to { changeBinding("REBIND", "/", "new", "/c/") }),
-        "UNBIND" to (setOf("/d/", "/d/x", "/d/y") to { changeBinding("UNBIND", "/", "d") }),
+        },
+        "LOCK" to Case(WriteContent to "/a") { send("LOCK", "/a", lockInfo()) },
+        "LOCK of nothing" to Case(Bind to "/new") { send("LOCK", "/new", lockInfo()) },
+        "LOCK of a collection" to Case(WriteContent to "/d/ /d/x /d/y") { send("LOCK", "/d/", lockInfo()) },
+        "DELETE" to Case(Unbind to "/a") { send("DELETE", "/a") },
+        "DELETE of a collection" to Case(Unbind to "/d/ /d/x /d/y") { send("DELETE", "/d/") },
+        "COPY" to Case(Read to "/a", Bind to "/new") { transfer("COPY", "/a", "/new") },
+        "COPY over a file" to Case(Read to "/a", WriteContent to "/b", WriteProperties to "/b") {
+            transfer("COPY", "/a", "/b")
+        },
+        "COPY of a collection" to Case(Read to "/c/ /c/x /c/z", Bind to "/new/ /new/x /new/z") {
+            transfer("COPY", "/c/", "/new/")
+        },
+        "COPY over a collection" to Case(
+            Read to "/c/ /c/x /c/z", WriteContent to "/d/ /d/x", WriteProperties to "/d/ /d/x", Bind to "/d/z",
+            Unbind to "/d/y",
+        ) { transfer("COPY", "/c/", "/d/") },
+        "COPY of a file over a collection" to Case(
+            Read to "/a", WriteContent to "/d/", WriteProperties to "/d/", Bind to "/d", Unbind to "/d/ /d/x /d/y",
+        ) { transfer("COPY", "/a", "/d") },
+        "MOVE" to Case(Unbind to "/a", Bind to "/new") { transfer("MOVE", "/a", "/new") },
+        "MOVE over a file" to Case(Unbind to "/a /b", Bind to "/b") { transfer("MOVE", "/a", "/b") },
+        "MOVE of a collection" to Case(Unbind to "/c/ /c/x /c/z", Bind to "/new/ /new/x /new/z") {
+            transfer("MOVE", "/c/", "/new/")
+        },
+        "MOVE of a file over a collection" to Case(Unbind to "/a /d/ /d/x /d/y", Bind to "/d") {
+            transfer("MOVE", "/a", "/d")
+        },
+        "BIND" to Case(Read to "/a", Bind to "/new") { changeBinding("BIND", "/", "new", "/a") },
+        "BIND over a collection" to Case(Read to "/a", Bind to "/d", Unbind to "/d/ /d/x /d/y") {
+            changeBinding("BIND", "/", "d", "/a")
+        },
+        "REBIND" to Case(Unbind to "/c/ /c/x /c/z", Bind to "/new/ /new/x /new/z") {
+            changeBinding("REBIND", "/", "new", "/c/")
+        },
+        "UNBIND" to Case(Unbind to "/d/ /d/x /d/y") { changeBinding("UNBIND", "/", "d") },
     )
+
+    private suspend fun HttpResponse.isRefused() = status == HttpStatusCode.Forbidden ||
+        status == HttpStatusCode.MultiStatus && "HTTP/1.1 403 " in bodyAsText()
+
+    /** Sends one of the [requests] as somebody who may do only what is [allowed]. */
+    private fun requestTest(
+        case: Case,
+        allowed: List<AccessRule>,
+        test: suspend WebDavTestScope.(response: HttpResponse, before: (String) -> String?) -> Unit,
+    ) {
+        var user: User? = null
+        webDavTest(user = { user }) {
+            files("a", "b", "c/x", "c/z", "d/x", "d/y")
+            redirect("/ref", "/a")
+            val before = case.needed.associate { (_, path) -> path to content(path) }
+            user = User("a", allowed = allowed)
+            test(case.send(this)) { before[it] }
+        }
+    }
 
     /** What is at [path], which ends with a slash if that is to be a directory. Null if there is no such thing. */
     private fun WebDavTestScope.content(path: String): String? {
@@ -121,22 +165,124 @@ class AllowedPathsTest {
     }
 
     @Test
-    fun `nothing can be done with a path that is not allowed, and everything with the others`() {
-        val all = requests.values.flatMap { it.first }.toSortedSet()
-        for (path in all) for ((name, request) in requests) {
-            val (needed, send) = request
-            var user: User? = null
-            webDavTest(user = { user }) {
-                files("a", "b", "c/x", "d/x", "d/y")
-                redirect("/ref", "/a")
-                val before = content(path)
-                user = User("a", paths = Regex("(?!${Regex.escape(path)}$).*"))
-                val response = send()
-                val isRefused = response.status == HttpStatusCode.Forbidden ||
-                    response.status == HttpStatusCode.MultiStatus && "HTTP/1.1 403 " in response.bodyAsText()
-                assertEquals(path in needed, isRefused, "$name without $path got ${response.status}")
-                if (path in needed) assertEquals(before, content(path), "$name without $path changed it")
+    fun `a request works if exactly what it needs is allowed`() {
+        for ((name, case) in requests) {
+            val rules = case.needed.groupBy({ it.first }, { it.second })
+                .map { (privilege, paths) ->
+                    AccessRule(setOf(privilege), Regex(paths.joinToString("|") { Regex.escape(it) }))
+                }
+            requestTest(case, rules) { response, _ ->
+                assertTrue(response.status.value < 400 && !response.isRefused(), "$name got ${response.status}")
             }
+        }
+    }
+
+    @Test
+    fun `a request is refused if any of what it needs is not allowed`() {
+        for ((name, case) in requests) for ((privilege, path) in case.needed) {
+            val rules = listOf(
+                AccessRule(Privilege.entries.toSet() - privilege),
+                AccessRule(setOf(privilege), Regex("(?!${Regex.escape(path)}$).*")),
+            )
+            requestTest(case, rules) { response, before ->
+                assertTrue(response.isRefused(), "$name without $privilege for $path got ${response.status}")
+                assertEquals(before(path), content(path), "$name without $privilege for $path changed it")
+            }
+        }
+    }
+
+    @Test
+    fun `nothing gets to a path where the user may do more with it`() {
+        val gained = listOf(Read, WriteContent, WriteProperties, WriteAcl)
+        for (lost in listOf("/a", "/c/", "/c/x")) for (privilege in gained) {
+            val rules = listOf(
+                AccessRule(Privilege.entries.toSet() - privilege),
+                AccessRule(setOf(privilege), Regex("(?!${Regex.escape(lost)}$).*")),
+            )
+            val from = if (lost == "/a") "/a" else "/c/"
+            val to = if (lost == "/a") "/new" else "/new/"
+            val ways = mutableMapOf<String, suspend WebDavTestScope.() -> HttpResponse>(
+                "MOVE" to { transfer("MOVE", from, to) },
+                "REBIND" to { changeBinding("REBIND", "/", "new", from) },
+            )
+            if (from == "/a") ways["BIND"] = { changeBinding("BIND", "/", "new", from) }
+            for ((name, send) in ways) webDavTest(user = { User("a", allowed = rules) }) {
+                files("a", "c/x")
+                assertTrue(send().isRefused(), "$name without $privilege for $lost")
+                assertFalse(directory.resolve("new").exists(), "$name without $privilege for $lost")
+            }
+        }
+    }
+
+    @Test
+    fun `something can get to a path where the user may do less with it`() {
+        val rules = listOf(AccessRule(setOf(Bind, Unbind)), AccessRule(setOf(Read), Regex("(?!/new).*")))
+        for (method in listOf("MOVE", "BIND")) webDavTest(user = { User("a", allowed = rules) }) {
+            files("a")
+            val response =
+                if (method == "BIND") changeBinding("BIND", "/", "new", "/a") else transfer("MOVE", "/a", "/new")
+            assertEquals(201, response.status.value, method)
+            assertEquals(403, status("GET", "/new"), method)
+        }
+    }
+
+    @Test
+    fun `each rule adds something`() {
+        val rules = listOf(
+            AccessRule(setOf(Read), Regex("/|/c/")),
+            AccessRule(setOf(Read, Bind), Regex("/c/.*x")),
+            AccessRule(setOf(Unbind), Regex("/c/.*y")),
+        )
+        webDavTest(user = { User("a", allowed = rules) }) {
+            files("c/y", "c/z")
+            assertEquals(201, status("PUT", "/c/x", body = "x"))
+            assertEquals("x", text("/c/x"))
+            for (path in listOf("/c/x", "/c/z")) assertEquals(403, status("DELETE", path), path)
+            for (path in listOf("/c/y", "/c/z")) assertEquals(403, status("GET", path), path)
+            assertEquals(204, status("DELETE", "/c/y"))
+            assertEquals(403, status("PUT", "/c/y", body = "y"))
+            // The page offers what is possible for some names.
+            assertContains(text("/c/"), " data-can=\"add remove\"")
+        }
+    }
+
+    @Test
+    fun `a page offers only what can be possible in its folder`() {
+        val rules = listOf(AccessRule(setOf(Read)), AccessRule(setOf(Bind), Regex("/c/|/c/.*x")))
+        webDavTest(user = { User("a", allowed = rules) }) {
+            files("c/d/a", "e/a")
+            for (path in listOf("/c/", "/c/d/")) assertContains(text(path), " data-can=\"add\"")
+            assertContains(text("/e/"), " data-can=\"\"")
+        }
+    }
+
+    @Test
+    fun `without any rule nothing is allowed`() = webDavTest(user = { User("a", allowed = emptyList()) }) {
+        files("a")
+        for ((method, path) in listOf("GET" to "/", "GET" to "/a", "PUT" to "/a", "PUT" to "/b", "DELETE" to "/a")) {
+            assertEquals(403, status(method, path, body = if (method == "PUT") "x" else null), "$method $path")
+        }
+        assertEquals("a", directory.resolve("a").readText())
+    }
+
+    @Test
+    fun `privileges are reported as they are at the path`() {
+        val rules = listOf(
+            AccessRule(setOf(Read)),
+            AccessRule(setOf(WriteContent, WriteProperties, Bind, Unbind), Regex("/|/a")),
+            AccessRule(setOf(WriteAcl), Regex("/b")),
+        )
+        webDavTest(user = { User("a", allowed = rules) }) {
+            files("a", "b", "c")
+            val body = "<propfind xmlns='DAV:'><prop><current-user-privilege-set/></prop></propfind>"
+            suspend fun privileges(path: String) = Regex("<D:privilege><D:([a-z-]*)/>")
+                .findAll(send("PROPFIND", path, body) { headers["Depth"] = "0" }.bodyAsText())
+                .map { it.groupValues[1] }.toList()
+            val expected = mapOf(
+                "/" to listOf("read", "write"), "/a" to listOf("read", "write"), "/b" to listOf("read", "write-acl"),
+                "/c" to listOf("read"),
+            )
+            assertEquals(expected, expected.mapValues { privileges(it.key) })
         }
     }
 
@@ -233,8 +379,7 @@ class AllowedPathsTest {
                 directory.resolve("c/d/link").createSymbolicLinkPointingTo(Path.of("/nowhere"))
                 val response =
                     if (isRebind) changeBinding("REBIND", "/", "new", "/c/") else transfer("MOVE", "/c/", "/new/")
-                val isRefused = response.status == HttpStatusCode.Forbidden ||
-                    response.status == HttpStatusCode.MultiStatus && "HTTP/1.1 403 " in response.bodyAsText()
+                val isRefused = response.isRefused()
                 assertEquals(lost != "/other", isRefused, "$lost: ${response.status}")
                 val left = directory.resolve(if (isRefused) "c/d" else "new/d").listDirectoryEntries().map { it.name }
                 assertEquals(listOf("link", "x"), left.sorted())
@@ -251,9 +396,9 @@ class AllowedPathsTest {
                 files("a", "c/x")
                 val token = lockToken(locked)
                 suspend fun refresh() = lock(locked, "If" to "(<$token>)", body = null).status.value
-                user = User("a", paths = Regex("(?!/b$).*"))
+                user = userAt("a", "(?!/b$).*")
                 assertEquals(200, refresh(), locked)
-                user = User("a", paths = Regex("(?!${Regex.escape(lost)}$).*"))
+                user = userAt("a", "(?!${Regex.escape(lost)}$).*")
                 assertEquals(403, refresh(), "$locked without $lost")
                 assertEquals(204, unlock(locked, token).status.value)
             }
@@ -302,12 +447,11 @@ class AllowedPathsTest {
     fun `the store itself refuses too`() = storeTest {
         put("x")
         directory.resolve("c").createDirectory()
-        val limited = store.actingAs(User("a", paths = Regex("/")))
+        val limited = store.actingAs(userAt("a", "/"))
         val collection = path("c")
         val resource = limited.find(file)!!
-        assertTrue(resource.access.isEmpty())
-        assertFalse(resource.canChangePermissions)
-        assertTrue(limited.find(collection)!!.canChangeMembers)
+        assertTrue(resource.allowed.isEmpty())
+        assertTrue(limited.find(collection)!!.allowed.isEmpty())
         val refused: List<suspend () -> Any?> = listOf(
             { limited.open(file) },
             { limited.members(collection) },
@@ -323,5 +467,9 @@ class AllowedPathsTest {
             assertEquals(Reason.NotPermitted, assertFailsWith<StoreException>("$number") { request() }.reason)
         }
         assertEquals(listOf("a", "c"), limited.members(ResourcePath(emptyList())).map { it.name })
+        // Whoever may only add a path must not use that to give others a file that they cannot read themselves.
+        val adding = store.actingAs(User("a", allowed = listOf(AccessRule(setOf(Bind)))))
+        val refusal = assertFailsWith<StoreException> { adding.bind(file, path("new")) { _, _ -> } }
+        assertEquals(Reason.NotPermitted, refusal.reason)
     }
 }

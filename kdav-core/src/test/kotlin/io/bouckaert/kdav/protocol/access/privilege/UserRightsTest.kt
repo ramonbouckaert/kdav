@@ -7,10 +7,10 @@ import io.bouckaert.kdav.Privilege.Unbind
 import io.bouckaert.kdav.Privilege.WriteAcl
 import io.bouckaert.kdav.Privilege.WriteContent
 import io.bouckaert.kdav.Privilege.WriteProperties
-import io.bouckaert.kdav.User
 import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.lockInfo
 import io.bouckaert.kdav.place
+import io.bouckaert.kdav.userWithout
 import io.bouckaert.kdav.webDavTest
 import kotlin.io.path.createDirectory
 import kotlin.test.Test
@@ -45,8 +45,9 @@ class UserRightsTest {
                 (Privilege.entries.toSet() - WriteAcl to { transfer("COPY", "/c", "/d").status.value }),
             "MOVE" to (setOf(Bind, Unbind) to { transfer("MOVE", "/a", "/new").status.value }),
             "MOVE over a file" to (setOf(Bind, Unbind) to { transfer("MOVE", "/a", "/b").status.value }),
-            "BIND" to (setOf(Bind) to { changeBinding("BIND", "/", "new", "/a").status.value }),
-            "BIND over a file" to (setOf(Bind, Unbind) to { changeBinding("BIND", "/", "b", "/a").status.value }),
+            "BIND" to (setOf(Read, Bind) to { changeBinding("BIND", "/", "new", "/a").status.value }),
+            "BIND over a file" to
+                (setOf(Read, Bind, Unbind) to { changeBinding("BIND", "/", "b", "/a").status.value }),
             "REBIND" to (setOf(Bind, Unbind) to { changeBinding("REBIND", "/", "new", "/a").status.value }),
             "UNBIND" to (setOf(Unbind) to { changeBinding("UNBIND", "/", "a").status.value }),
             "ORDERPATCH" to (setOf(WriteProperties) to { orderpatch("/", place("a", "<last/>")).status.value }),
@@ -67,7 +68,7 @@ class UserRightsTest {
         )
         for (denied in Privilege.entries) for ((name, request) in isDenied) {
             var restricted = emptySet<Privilege>()
-            webDavTest(user = { User("a", denied = restricted) }) {
+            webDavTest(user = { userWithout("a", restricted) }) {
                 for ((path, method) in setup) send(method, path, if (method == "PUT") "old" else null)
                 redirect("/ref", "/a")
                 restricted = setOf(denied)

@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.tree
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
@@ -65,12 +66,10 @@ internal class CopyPlacement(
     private fun carryOut(plan: Plan, copy: Entry, existing: Entry?, lockTokens: Set<String>): TransferResult {
         val device = plan.parent.device
         val failures = Failures(files, fileSystem)
-        for ((_, member) in plan.updated) if (member.path != plan.target) {
-            val covering = locks.on(member, inherited = emptyList())
-            failures.collect(member) {
-                paths.require(member)
-                locks.requireToken(covering, files.pathOf(member), lockTokens)
-            }
+        for ((_, member) in plan.updated) failures.collect(member) {
+            paths.require(member, Privilege.WriteContent, Privilege.WriteProperties)
+            if (member.path == plan.target) return@collect // whose locks have been checked
+            locks.requireToken(locks.on(member, inherited = emptyList()), files.pathOf(member), lockTokens)
         }
         for ((source, place) in plan.added) requireAllowed(source, place, failures)
         for (removed in plan.removed) removal.findObstacles(removed, device, lockTokens, failures)
@@ -91,7 +90,7 @@ internal class CopyPlacement(
     private fun requireAllowed(copy: Entry, target: Path, failures: Failures) {
         if (!paths.isLimited) return
         fun check(member: Entry, place: Path) =
-            failures.collect(member, place) { paths.require(place, member.isDirectory) }
+            failures.collect(member, place) { paths.require(place, member.isDirectory, Privilege.Bind) }
         check(copy, target)
         files.forEachWithin(copy) { check(it, target.resolve(copy.path.relativize(it.path))) }
     }

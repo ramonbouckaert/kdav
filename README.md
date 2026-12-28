@@ -100,7 +100,7 @@ counts.
       "name": "alice-phone",
       "linuxUser": "alice",
       "password": { "SHA-256": "(from kdav-server password alice-phone)" },
-      "deny": ["write"]
+      "allow": [{ "actions": ["read"] }]
     }
   ]
 }
@@ -122,8 +122,7 @@ Each user has:
 | `linuxUser` | | The Linux user whose file permissions they have, and who will own the files they create |
 | `password` | | Run `kdav-server password <name>` to make this. Leave out `MD5` to refuse older clients that support nothing better |
 | `authentication` | `["digest"]` | How they can log in: `digest`, `basic` or both. `basic` sends the password itself, so it needs `behindHttpsProxy` |
-| `deny` | `[]` | What they may not do, even if their Linux user can: `read`, `write`, or a part of `write`, which is `write-content`, `write-properties`, `bind` (add to a directory), `unbind` (remove from one) or `write-acl` (change who has access) |
-| `paths` | every path | The only [paths](#limiting-users-to-some-paths) that they may use, as a regular expression |
+| `allow` | everything | A list of [what they may do, and where](#limiting-what-users-can-do), as far as their Linux user can do it too |
 
 Users can give each other access to their files and folders, with a WebDAV client that supports RFC 3744. Everyone who
 can log in can therefore find out the names and groups of the Linux users in this file. The ZFS dataset needs
@@ -136,30 +135,52 @@ Browsers use HTTP/2 only with a proxy that adds HTTPS.
 The password hashes are enough to log in with, so kdav insists that other Linux users cannot read the file.
 kdav reads it, and looks up the Linux users and their groups, only when it starts.
 
-### Limiting users to some paths
+### Limiting what users can do
 
-With `paths`, a user can neither read nor change a file or folder, unless this regular expression matches its path.
-What they may do with those that match is still up to `deny` and the permissions of their Linux user. For example, this
-is for somebody who may use only the folder `photos`, and of that only JPEG files and other folders:
+Without `allow`, a user can do everything that their Linux user can. With it, they can do only what it lists. Each entry
+has `actions`, and `paths` where these are allowed, as a regular expression. Without `paths`, that is everywhere. If
+several entries match a path, all of their actions are allowed there. For example, this is for somebody who can look
+into the folder `photos` and add JPEG files to it, but cannot open, change or delete any, not even their own:
 
 ```json
-"paths": "/|/photos/(.*/)?|/photos/.*\\.jpg"
+"allow": [
+  { "actions": ["read"], "paths": "/|/photos/" },
+  { "actions": ["bind"], "paths": "/photos/[^/]*\\.jpg" }
+]
 ```
+
+| Action | Meaning |
+|---|---|
+| `read` | Open a file, or list a folder |
+| `bind` | Add a file or folder that is not there yet, with its content |
+| `unbind` | Delete it, or move it away |
+| `write-content` | Change the content of a file that is there already, and lock it |
+| `write-properties` | Change its properties, such as its date |
+| `write` | The last four together |
+| `write-acl` | Change who has access. This is not a part of `write` |
 
 - The path starts at `root`, like `/photos/2026/a.jpg`. That of a folder ends with a slash, and `/` is the `root`
   itself.
 - The expression has to match all of the path, so `/photos/` alone does not include what is in there. It has the
   [syntax of Java](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html), and in
   JSON, each backslash has to be there twice.
-- To look in a folder, users need its path too. Without `/`, they cannot start at the top, but have to know the URL of
-  something that they may use. In a folder that they may look in, they see the names of all files, but not what is in
-  those that do not match.
-- To add, rename or delete a file, they do not need the path of the folder that it is in, but renaming needs both the
-  old and the new path of the file. If the path of a folder matches, they can delete the folder too, but what is in
-  there and does not match stays.
+- To look in a folder, users need `read` for its path. Without that for `/`, they cannot start at the top, but have to
+  know the URL of something that they may read. In a folder that they may look in, they see the names of all files, but
+  nothing else about those that they may not read.
+- To add, rename or delete a file, what counts is its own path, and not that of the folder that it is in. Renaming needs
+  `unbind` for the old path and `bind` for the new one. If a user may delete a folder, but not everything in it, the
+  rest stays.
+- Nothing can be moved to a path where the user may do more with it than before, such as read it. To give a file another
+  path as well (`BIND`), they also have to be allowed to read it.
+- Some programs first create an empty file or a lock, and then write to it, or upload under another name and then rename
+  that. Only `bind` is not enough for these.
 - Capital letters count, and names are compared as they are stored, even on a dataset that finds files by other
   spellings.
-- A file with several paths (hard links) can be used at each one that matches.
+- A file with several paths (hard links) can be used at each one, as far as that is allowed there.
+
+Older versions had `deny` and `paths` instead. kdav does not start with these, because the user could do everything if
+it ignored them. `"deny": ["write"]` is now `"allow": [{ "actions": ["read"] }]`, and `"paths": "..."` is
+`"allow": [{ "actions": ["read", "write", "write-acl"], "paths": "..." }]`.
 
 ### Acting as Linux users
 

@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.collection
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.CollectionStore
 import io.bouckaert.kdav.storage.Placement
 import io.bouckaert.kdav.storage.Position
@@ -47,7 +48,7 @@ internal class FileCollectionStore(
     ): Resource = session.io {
         if (path.isRoot) throw StoreException(Reason.AlreadyExists)
         val target = files.newMember(path)
-        paths.require(target, isDirectory = true)
+        paths.require(target, isDirectory = true, Privilege.Bind)
         coordinator.change(path.parent) { parent ->
             locks.requireToken(parent, lockTokens)
             val isPlain = properties.isEmpty() && orderingType == null && position == null
@@ -73,7 +74,7 @@ internal class FileCollectionStore(
     ): List<ResourceFailure> = session.io {
         coordinator.change(path) { current ->
             if (!current.isDirectory) throw StoreException(Reason.ParentNotFound)
-            paths.require(current)
+            paths.require(current, Privilege.WriteProperties)
             val type = orderingType(describer.describe(current))
             locks.requireToken(current, lockTokens)
             reorder(current, path, type, placements)

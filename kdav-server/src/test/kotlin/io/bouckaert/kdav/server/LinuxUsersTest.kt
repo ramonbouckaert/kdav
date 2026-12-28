@@ -558,7 +558,7 @@ class LinuxUsersTest {
             LinuxServer(
                 LinuxServer.user("alice", "secret", "daemon"),
                 LinuxServer.user("bob", "secret", "bin"),
-                LinuxServer.user("reader", "secret", "daemon", """, "deny": ["write"]"""),
+                LinuxServer.user("reader", "secret", "daemon", """, "allow": [{ "actions": ["read"] }]"""),
             )
         }
 

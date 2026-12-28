@@ -29,6 +29,7 @@ internal object BindMethod : DavMethod {
         val collection = requireCollection("bind-into-collection")
         val source = source(request, "bind-source-exists")
         if (source.path.isFixed) forbidden("binding-allowed")
+        rights.require(source, Privilege.Read)
         val new = newMember(request)
         val locks = LockConditions(
             target.path to "locked-update-allowed",

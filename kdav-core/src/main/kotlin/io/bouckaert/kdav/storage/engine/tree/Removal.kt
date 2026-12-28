@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.tree
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.AllowedPaths
@@ -30,7 +31,7 @@ internal class Removal(
     fun findObstacles(path: Path, device: Long, lockTokens: Set<String>, failures: Failures) {
         val entry = fileSystem.entry(path) ?: return failures.collectOther(path) { requireOther(path, path) }
         failures.collect(entry) {
-            paths.require(entry)
+            paths.require(entry, Privilege.Unbind)
             if (entry.device != device) throw StoreException(Reason.Forbidden)
             val permissions = fileSystem.permissions
             if (permissions.isStuck(entry) || !permissions.canChange(path.parent)) {
@@ -43,7 +44,7 @@ internal class Removal(
 
     /** Fails if there is a symlink or special file at [path] that the user may not delete from its [place]. */
     private fun requireOther(path: Path, place: Path) {
-        if (paths.isLimited && fileSystem.exists(path)) paths.require(place, isDirectory = false)
+        if (paths.isLimited && fileSystem.exists(path)) paths.require(place, isDirectory = false, Privilege.Unbind)
     }
 
     /** Everything but `.zfs`: removing entries in there would destroy snapshots. */
@@ -79,7 +80,7 @@ internal class Removal(
             return isGone
         }
         failures.collect(entry) {
-            paths.require(place, entry.isDirectory)
+            paths.require(place, entry.isDirectory, Privilege.Unbind)
             // Never empty a dataset that is mounted inside this one: its mount point cannot be removed.
             if (entry.device != device) throw StoreException(Reason.Forbidden)
             locks.requirePathToken(entry, files.pathOf(entry), lockTokens)
@@ -123,8 +124,8 @@ internal class Removal(
                 throw e
             }
             if (discard(aside, path)) return
-            // This is for the rest if the parent has been moved. It would also delete what is at paths that the user may
-            // not use.
+            // This is for the rest if the parent has been moved. It would also delete what the user may not
+            // delete.
             if (paths.isLimited || !parent.delete(aside.fileName)) {
                 logger.warn("Could not delete all of {}. The rest is {}", path, aside)
             }

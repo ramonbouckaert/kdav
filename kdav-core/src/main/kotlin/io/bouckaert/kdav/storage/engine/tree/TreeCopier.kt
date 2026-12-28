@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.tree
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException.Reason
@@ -59,7 +60,7 @@ internal class TreeCopier(
         for (member in members) {
             val copy = target.resolve(member.name)
             val failure = fileSystem.failureOf {
-                paths.require(member)
+                paths.require(member, Privilege.Read)
                 copyTree(member, from / member.name, copy, to / member.name, true, progress)
             } ?: continue
             removal.discard(copy)

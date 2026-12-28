@@ -1,9 +1,9 @@
 package io.bouckaert.kdav.protocol.ordering
 
 import io.bouckaert.kdav.Privilege.Bind
-import io.bouckaert.kdav.User
 import io.bouckaert.kdav.namesRoot
 import io.bouckaert.kdav.place
+import io.bouckaert.kdav.userWithout
 import io.bouckaert.kdav.webDavTest
 import java.nio.ByteBuffer
 import java.nio.file.Files
@@ -36,7 +36,7 @@ class OrderingTest {
 
     @Test
     fun `a position needs permission to change the collection`() {
-        webDavTest(user = { User("alice", denied = setOf(Bind)) }) {
+        webDavTest(user = { userWithout("alice", setOf(Bind)) }) {
             directory.resolve("a").writeText("x")
             Files.setAttribute(directory, "user:kdav.order", ByteBuffer.wrap("DAV:custom\na".toByteArray()))
             assertEquals(204, status("PUT", "/a", body = "x"))

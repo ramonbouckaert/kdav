@@ -1,6 +1,5 @@
 package io.bouckaert.kdav.storage.engine.resource
 
-import io.bouckaert.kdav.storage.Access
 import io.bouckaert.kdav.storage.Lock
 import io.bouckaert.kdav.storage.Quota
 import io.bouckaert.kdav.storage.Resource
@@ -40,8 +39,6 @@ internal class FileDescriber(
 
     private fun describe(entry: Entry, recorded: Metadata, inherited: List<Lock>): Resource {
         val redirect = redirectOf(entry) { recorded }
-        val isAllowed = entry in paths
-        val granted = lazy { fileSystem.asUser { permissions.access(entry) } }
         return Resource(
             isCollection = entry.isDirectory,
             created = entry.created.toInstant(),
@@ -52,8 +49,9 @@ internal class FileDescriber(
             redirect = redirect,
             orderingType = if (entry.isDirectory) recorded[Schema.order]?.type else null,
             locks = locks.on(entry, inherited, recorded),
-            canChangePermissions = isAllowed && permissions.isOwn(entry),
-            access = if (isAllowed) granted else lazyOf(emptySet()),
+            canChangePermissions = permissions.isOwn(entry),
+            access = lazy { fileSystem.asUser { permissions.access(entry) } },
+            allowed = lazy { paths.privileges(entry) },
             permissions = lazy { fileSystem.asUser { permissions.of(entry) } },
             properties = lazy { recorded.readableProperties() },
             quota = lazy { if (entry.isDirectory) fileSystem.asUser { quotaOf(entry.path) } else null },
@@ -61,7 +59,6 @@ internal class FileDescriber(
             sync = lazy { if (entry.isDirectory) syncStates.of(entry.path) else null },
             hasOtherBindings = entry.isShared,
             isExecutable = if (entry.isDirectory || redirect != null) null else entry.isExecutable,
-            canChangeMembers = lazy { Access.Write in granted.value },
         )
     }
 

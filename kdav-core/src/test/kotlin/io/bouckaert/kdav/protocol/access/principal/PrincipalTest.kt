@@ -11,6 +11,7 @@ import io.bouckaert.kdav.storage.Grantee
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.SystemGroup
 import io.bouckaert.kdav.storage.SystemUser
+import io.bouckaert.kdav.userWithout
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsText
 import kotlin.io.path.createDirectories
@@ -125,7 +126,7 @@ class PrincipalTest {
 
     @Test
     fun `a user who is denied reading cannot read principals`() = webDavTest(
-        user = { User("alice", denied = setOf(Privilege.Read)) },
+        user = { userWithout("alice", setOf(Privilege.Read)) },
     ) {
         assertEquals(403, send("PROPFIND", "/.kdav-principals/users/${SystemUser.process.id}").status.value)
     }

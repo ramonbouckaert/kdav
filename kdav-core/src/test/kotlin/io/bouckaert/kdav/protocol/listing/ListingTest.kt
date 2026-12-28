@@ -1,8 +1,8 @@
 package io.bouckaert.kdav.protocol.listing
 
 import io.bouckaert.kdav.Privilege
-import io.bouckaert.kdav.User
 import io.bouckaert.kdav.WebDavTestScope
+import io.bouckaert.kdav.userWithout
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
@@ -197,7 +197,7 @@ class ListingTest {
             setOf(Privilege.Bind) to "remove",
             setOf(Privilege.Bind, Privilege.Unbind) to "",
         )
-        for ((denied, can) in expected) webDavTest(user = { User("alice", denied = denied) }) {
+        for ((denied, can) in expected) webDavTest(user = { userWithout("alice", denied) }) {
             assertContains(text("/"), " data-can=\"$can\"")
         }
         webDavTest {

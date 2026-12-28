@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.server
 
+import io.bouckaert.kdav.AccessRule
 import io.bouckaert.kdav.Account
 import io.bouckaert.kdav.LoginMethod
 import io.bouckaert.kdav.PasswordHash
@@ -96,15 +97,23 @@ internal class UserConfig(
     val linuxUser: String,
     val password: PasswordConfig,
     val authentication: Set<MethodName> = setOf(MethodName.Digest),
-    val deny: Set<PrivilegeName> = emptySet(),
-    val paths: String? = null,
+    /** Null if the user may do everything that their Linux user can. */
+    val allow: List<RuleConfig>? = null,
 ) {
     fun account(): Account {
         require(authentication.isNotEmpty()) { "\"authentication\" is empty" }
-        val denied = deny.flatMapTo(mutableSetOf()) { it.privileges }
-        val user = User(name, SystemUser.find(linuxUser), denied, paths?.let { pathPattern(it) })
+        val user = User(name, SystemUser.find(linuxUser), allow?.map { it.rule() })
         val methods = authentication.mapTo(mutableSetOf()) { it.method }
         return Account(user, PasswordHash(password.sha256, password.md5), methods)
+    }
+}
+
+/** Allows [actions] at the [paths] that this regular expression matches, or if it is null, at all of them. */
+@Serializable
+internal class RuleConfig(val actions: Set<ActionName>, val paths: String? = null) {
+    fun rule(): AccessRule {
+        require(actions.isNotEmpty()) { "\"actions\" is empty" }
+        return AccessRule(actions.flatMapTo(mutableSetOf()) { it.privileges }, paths?.let { pathPattern(it) })
     }
 
     private fun pathPattern(text: String): Regex {
@@ -113,7 +122,7 @@ internal class UserConfig(
         } catch (e: PatternSyntaxException) {
             throw IllegalArgumentException("\"paths\" is not a regular expression: ${e.description}", e)
         }
-        // If it does not match this, nor could with more after it, the user could do nothing at all.
+        // If it does not match this, nor could with more after it, it would allow nothing at all.
         val isPossible = pattern.toPattern().matcher("/").run { matches() || hitEnd() }
         require(isPossible) { "\"paths\" matches nothing, because every path starts with a slash" }
         return pattern
@@ -137,16 +146,13 @@ internal enum class MethodName(val method: LoginMethod) {
 
 /** The names that RFC 3744 section 3 gives them. */
 @Serializable
-internal enum class PrivilegeName(vararg privileges: Privilege) {
+internal enum class ActionName(vararg privileges: Privilege) {
     @SerialName("read")
     Read(Privilege.Read),
 
+    /** Not to give others access, which is not a part of this in the RFC either. */
     @SerialName("write")
-    Write(
-        Privilege.WriteContent, Privilege.WriteProperties, Privilege.Bind, Privilege.Unbind,
-        // Not part of it in the RFC. But without this, a user who may only read could give others access.
-        Privilege.WriteAcl,
-    ),
+    Write(Privilege.WriteContent, Privilege.WriteProperties, Privilege.Bind, Privilege.Unbind),
 
     @SerialName("write-content")
     WriteContent(Privilege.WriteContent),

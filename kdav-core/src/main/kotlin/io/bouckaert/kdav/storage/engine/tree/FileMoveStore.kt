@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.tree
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.MoveStore
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Resource
@@ -87,8 +88,7 @@ internal class FileMoveStore(
     /** Finds likely failures before anything is changed. */
     private fun requirePossible(rename: Rename) {
         val source = rename.source
-        paths.require(source)
-        paths.require(rename.target, source.isDirectory)
+        requireAllowed(source.path, rename.target, source.isDirectory)
         renaming.requireAvailable(rename)
         val permissions = fileSystem.permissions
         val isPermitted = !permissions.isStuck(source) && permissions.canChange(source.path.parent) &&
@@ -100,18 +100,23 @@ internal class FileMoveStore(
         }
     }
 
+    private fun requireAllowed(source: Path, target: Path, isDirectory: Boolean) {
+        paths.require(source, isDirectory, Privilege.Unbind)
+        paths.require(target, isDirectory, Privilege.Bind)
+        paths.requireNoMore(source, target, isDirectory)
+    }
+
     /**
      * Returns everything in the source that has locks of its own. Those that the client has no token for are
-     * [failures], and so is everything whose old or new path the user may not use. A symlink or special file moves too,
-     * so that is a failure of the collection that it is in.
+     * [failures], and so is everything that the user may not move from its old path to the new one. A symlink or
+     * special file moves too, so that is a failure of the collection that it is in.
      */
     private fun checkMembers(rename: Rename, lockTokens: Set<String>, failures: Failures): List<Entry> {
         val source = rename.source
         val locked = mutableListOf<Entry>()
-        fun requireAllowed(path: Path, isDirectory: Boolean) {
-            paths.require(path, isDirectory)
-            paths.require(rename.target.resolve(source.path.relativize(path)), isDirectory)
-        }
+        fun requireAllowed(path: Path, isDirectory: Boolean) =
+            requireAllowed(path, rename.target.resolve(source.path.relativize(path)), isDirectory)
+
         val checkOther = { path: Path ->
             if (paths.isLimited && fileSystem.exists(path)) {
                 failures.collectOther(path) { requireAllowed(path, isDirectory = false) }

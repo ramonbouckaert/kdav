@@ -9,6 +9,7 @@ import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.client.clientTest
 import io.bouckaert.kdav.davName
 import io.bouckaert.kdav.lockInfo
+import io.bouckaert.kdav.userWithout
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.request
@@ -101,7 +102,7 @@ class RequestTest {
      */
     @Test
     fun `8_1 8_5 and 10_6 who may not do something gets 403 whatever else is wrong`() {
-        val reader = User("reader", denied = Privilege.entries.toSet() - Privilege.Read)
+        val reader = userWithout("reader", Privilege.entries.toSet() - Privilege.Read)
         webDavTest(user = { call -> reader.takeIf { "X-Reader" in call.request.headers } }) {
             for (path in listOf("/a", "/b")) send("PUT", path, "x")
             lockToken("/a")

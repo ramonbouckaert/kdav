@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.storage.engine.lock
 
+import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.Lock
 import io.bouckaert.kdav.storage.LockRequest
 import io.bouckaert.kdav.storage.LockResult
@@ -53,7 +54,7 @@ internal class FileLockStore(
     }
 
     private fun lockExisting(entry: Entry, path: ResourcePath, request: LockRequest): LockResult {
-        paths.require(entry)
+        paths.require(entry, Privilege.WriteContent)
         requireCompatible(locks.on(entry), request.isExclusive, path)
         if (request.isInfinite && entry.isDirectory) includeMembers(entry, request)
         val lock = newLock(files.pathOf(entry), entry.isDirectory, request)
@@ -63,14 +64,14 @@ internal class FileLockStore(
 
     /**
      * Checks that nothing in [directory] rules out a lock on all of it, which would keep others from using what is at
-     * paths that the user may not use, and prepares files with other paths.
+     * paths where the user may not write, and prepares files with other paths.
      */
     private fun includeMembers(directory: Entry, request: LockRequest) {
         val shared = mutableListOf<Entry>()
         files.forEachWithin(directory) { member ->
             if (member.isShared) shared += member
             requirePossible(member) {
-                paths.require(member)
+                paths.require(member, Privilege.WriteContent)
                 requireCompatible(locks.on(member, inherited = emptyList()), request.isExclusive, files.pathOf(member))
             }
         }
@@ -91,7 +92,7 @@ internal class FileLockStore(
         position: Position?,
     ): LockResult {
         val target = files.newMember(path)
-        paths.require(target, isDirectory = false)
+        paths.require(target, isDirectory = false, Privilege.Bind)
         val parent = files.existing(target.parent)
         requireCompatible(locks.passedOnBy(parent), request.isExclusive, path)
         locks.requireToken(parent, lockTokens)
@@ -132,11 +133,13 @@ internal class FileLockStore(
     }
 
     /**
-     * Fails if the [lock] on [root] covers any path that the user may not use, and so could not lock now. They may have
-     * been able to use it when they took out the lock.
+     * Fails if the [lock] on [root] covers any path where the user may not write, and so could not lock now. They may
+     * have been able to when they took out the lock, or have created the file with it.
      */
     private fun requireAllowed(root: Entry, lock: Lock) {
-        paths.require(root)
-        if (paths.isLimited && lock.isInfinite) files.forEachWithin(root) { paths.require(it) }
+        paths.require(root, Privilege.WriteContent)
+        if (paths.isLimited && lock.isInfinite) {
+            files.forEachWithin(root) { paths.require(it, Privilege.WriteContent) }
+        }
     }
 }
