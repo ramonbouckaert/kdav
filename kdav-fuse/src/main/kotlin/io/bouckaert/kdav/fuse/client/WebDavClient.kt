@@ -16,6 +16,7 @@ import java.net.http.HttpResponse.BodySubscribers
 import java.nio.ByteBuffer
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
 
 /**
  * Asks a server for what is in the folder at [root], and changes it. If the server refuses anything, that is a
@@ -44,15 +45,35 @@ internal class WebDavClient(
     fun find(path: String): Attributes {
         var found: Attributes? = null
         propfind(path, depth = 0, PROPERTIES) { _, properties -> found = attributes(path, properties) }
-        return found ?: throw StatusException(NOT_FOUND, "PROPFIND $path")
+        return found ?: throw notFound(path)
     }
 
-    /** Calls [found] with the name of everything in the folder at [path], without ETags. */
-    fun list(path: String, found: (name: String, attributes: Attributes) -> Unit) =
+    /** Like [find], but does not wait. It is not tried again if anything goes wrong. */
+    fun startFinding(path: String): CompletableFuture<Attributes> {
+        val request = propfindRequest(path, depth = 0, PROPERTIES)
+        return http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_ANSWER)).thenApply {
+            it.check()
+            var found: Attributes? = null
+            readProperties(it.body().inputStream()) { _, properties -> found = attributes(path, properties) }
+            found ?: throw notFound(path)
+        }
+    }
+
+    private fun notFound(path: String) = StatusException(NOT_FOUND, "PROPFIND $path")
+
+    /**
+     * Calls [found] with the name of everything in the folder at [path], without ETags. Returns the attributes of the
+     * folder itself, or null if the server does not say them.
+     */
+    fun list(path: String, found: (name: String, attributes: Attributes) -> Unit): Attributes? {
+        var folder: Attributes? = null
         propfind(path, depth = 1, PROPERTIES_IN_LIST) { href, properties ->
             val name = urls.nameIn(path, href)
             if (name != null) found(name, attributes(path.trimEnd('/') + "/" + name, properties))
+            else if (urls.isAt(path, href)) folder = attributes(path, properties)
         }
+        return folder
+    }
 
     /** Null if the server does not say. */
     fun quota(): Quota? {
@@ -120,11 +141,14 @@ internal class WebDavClient(
     }
 
     /** Creates an empty file, but only if there is nothing yet. */
-    fun create(path: String): Attributes {
-        val response = send(request("PUT", path).header("If-None-Match", "*"))
-        val date = response.headers().firstValue("Date").orElse("")
-        return Attributes(modified = parseDate(date) ?: Instant.now().epochSecond, etag = response.etag)
-    }
+    fun create(path: String): Attributes = send(request("PUT", path).header("If-None-Match", "*")).attributesOfNew
+
+    /** Those of something that the server has just made, which has nothing in it. */
+    private val HttpResponse<*>.attributesOfNew: Attributes
+        get() {
+            val date = headers().firstValue("Date").orElse("")
+            return Attributes(modified = parseDate(date) ?: Instant.now().epochSecond, etag = etag)
+        }
 
     /**
      * Writes the rest of [content] at a [place] in a file that exists, if that is still the version [etag] or if that
@@ -146,8 +170,9 @@ internal class WebDavClient(
             send(request, isRepeatable = place is Place.At).etag
         }
 
-    /** Leaves nothing in a file, and returns the ETag of that. */
-    fun clear(path: String): String? = send(request("PUT", path).header("If-Match", "*"), isRepeatable = true).etag
+    /** Leaves nothing in a file. The server does not say whether that can still be executed. */
+    fun clear(path: String): Attributes =
+        send(request("PUT", path).header("If-Match", "*"), isRepeatable = true).attributesOfNew
 
     /** Leaves only the first [size] bytes of the version [etag] of a file. Returns the ETag of the new version. */
     fun shorten(path: String, size: Long, etag: String): String? = codings.use { coding ->
@@ -178,9 +203,8 @@ internal class WebDavClient(
         send(xmlRequest("PROPPATCH", path, body).header("Prefer", "return=minimal"), isRepeatable = true)
     }
 
-    fun createFolder(path: String) {
-        send(request("MKCOL", path, isFolder = true))
-    }
+    fun createFolder(path: String): Attributes =
+        send(request("MKCOL", path, isFolder = true)).attributesOfNew.copy(isFolder = true, etag = null)
 
     /** Creates a link, or answers false if the server cannot have one to this [target]. */
     fun createLink(path: String, target: String): Boolean {
@@ -202,20 +226,26 @@ internal class WebDavClient(
 
     /** Moves something. If there is a file with the ETag [replaced] at [to], this replaces it, but nothing else. */
     fun move(from: String, to: String, isFolder: Boolean, replaced: String? = null) {
-        val destination = urls.of(to, isFolder)
-        val request = request("MOVE", from, isFolder = isFolder).header("Destination", destination.toString())
+        // Without the host, because a proxy can change the one that the server sees, and then a whole URL would be on
+        // another server.
+        val destination = urls.of(to, isFolder).rawPath
+        val request = request("MOVE", from, isFolder = isFolder).header("Destination", destination)
         if (replaced == null) request.header("Overwrite", "F")
         // A proxy that does not know WebDAV must not answer this by itself (RFC 4918 section 10.4.5).
         else request.header("If", "<$destination> ([$replaced])").header("Cache-Control", "no-cache")
         send(request)
     }
 
-    private fun propfind(path: String, depth: Int, properties: String, found: (String, Properties) -> Unit) {
+    private fun propfindRequest(path: String, depth: Int, properties: String): HttpRequest.Builder {
         val body = "<propfind xmlns=\"DAV:\"><prop>$properties</prop></propfind>"
         // Before the first answer, nobody knows whether something else is a folder.
-        val request = xmlRequest("PROPFIND", path, body, isFolder = depth > 0 || path == "/")
+        return xmlRequest("PROPFIND", path, body, isFolder = depth > 0 || path == "/")
             .header("Depth", "$depth")
             .header("Prefer", "return=minimal")
+    }
+
+    private fun propfind(path: String, depth: Int, properties: String, found: (String, Properties) -> Unit) {
+        val request = propfindRequest(path, depth, properties)
         // For a folder with many files, this is by far the most that is sent. For one file, it is next to nothing.
         if (depth > 0) request.setHeader("Accept-Encoding", codings.accepted)
         val response = http.send(request, stream(), isRepeatable = true)

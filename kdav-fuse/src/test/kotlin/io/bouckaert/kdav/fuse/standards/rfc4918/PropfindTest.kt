@@ -40,7 +40,7 @@ class PropfindTest {
         client.move("/a", "/b", isFolder = true)
         client.deleteFolder("/b", modified = 0)
         assertEquals(listOf("PROPFIND /a/", "MKCOL /a/", "MOVE /a/", "DELETE /b/"), it.requests.map { "$it" })
-        assertEquals("${it.url}/b/", it.requests[2]["Destination"])
+        assertEquals("/b/", it.requests[2]["Destination"])
     }
 
     /**

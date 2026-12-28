@@ -210,6 +210,12 @@ Rules that are easy to break:
   `Accept-Encoding`, except for lists of folders.
 - What is written is sent later (`OpenFile.settle`). Whatever reads attributes or content has to settle first, and an
   error has to reach the program at its next write, flush or close.
+- Each request is a round trip, which can take longer than everything else, so none may be sent without need. The kernel
+  asks for one folder of a path after the other, and `FoldersAhead` asks for all of them when it asks for the first. Its
+  answers are used once and within a second, because this must not become a cache. Whatever makes, moves or deletes
+  something has to call `FoldersAhead.changed`.
+- A move first goes by what the kernel has been told in the last second (`KernelView.known`). That is safe only because
+  the server compares it (`If`, `Overwrite: F`). If it refuses, `RemoteFiles` asks and tries again.
 - For a folder, the kernel must get all attributes with the names. If it has to ask for each file, `ls -l` takes minutes
   in a large folder. Tests count requests for this (`TestServer.requestsOf`).
 

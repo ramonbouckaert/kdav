@@ -46,7 +46,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
     private val client = server.client(codings)
     private val blocks = Blocks(4)
     private var now = 0L
-    private val files = RemoteFiles(client, KernelView { now }, blocks)
+    private val files = RemoteFiles(client, KernelView { now }, blocks, FoldersAhead(client) { now })
     private val directory = server.directory
     private val a = directory.resolve("a")
 
@@ -461,7 +461,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         files.createLink("/link", "d")
         assertFails(Failure.IsFolder) { open("/d") }
         assertFails(Failure.TooManyLinks) { open("/link") }
-        assertFails(Failure.NotFound) { files.open("/x", isWritable = false) }
+        assertFails(Failure.Stale) { files.open("/x", isWritable = false) } // then the kernel sees that it is not there
         assertFails(Failure.Stale) { files.open("/x", isWritable = true, clears = true) }
     }
 
@@ -594,8 +594,86 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         files.delete("/d/file")
         files.deleteFolder("/d")
         a.writeText("a")
-        assertFails(Failure.NotFolder) { files.deleteFolder("/a") }
+        assertFails(Failure.NotFound) { files.deleteFolder("/a") }
         assertFailsWith<StatusException> { files.deleteFolder("/d") }
+        assertEquals("a", a.readText())
+        FakeServer.always(FakeServer.multiStatus()).use {
+            assertFails(Failure.NotFolder) { RemoteFiles(WebDavClient(it.url)).deleteFolder("/d") }
+            assertEquals(listOf("PROPFIND"), it.requests.map { request -> request.method })
+        }
+    }
+
+    // What takes only as many requests as it has to, because each is a round trip
+
+    @Test
+    fun `an emptied file is known without asking`() {
+        a.writeText("hello")
+        files.setExecutable("/a", true)
+        look("/a")
+        val requests = server.requestsOf {
+            files.close(files.open("/a", isWritable = true, clears = true))
+            assertEquals(0, files.attributes("/a").size)
+            assertTrue(files.attributes("/a").isExecutable)
+        }
+        assertEquals(listOf("PUT /a"), requests)
+        assertEquals(files.attributes("/a").etag, look("/a").etag)
+        now += Duration.ofSeconds(2).toNanos()
+        files.resize("/a", 0) // now it is not known anymore whether it can be executed
+        assertTrue(files.attributes("/a").isExecutable)
+    }
+
+    @Test
+    fun `a new folder is known without asking`() {
+        val requests = server.requestsOf {
+            files.createFolder("/d")
+            assertTrue(files.attributes("/d").isFolder)
+        }
+        assertEquals(listOf("MKCOL /d/"), requests)
+        assertEquals(look("/d").copy(modified = 0), Attributes(isFolder = true))
+        assertEquals(listOf("PROPFIND /d/", "DELETE /d/"), server.requestsOf { files.deleteFolder("/d") })
+    }
+
+    @Test
+    fun `a file is moved without asking for what the kernel knows`() {
+        assertFails(Failure.NotFound) { look("/b") }
+        a.writeText("one")
+        look("/a")
+        assertEquals(listOf("MOVE /a"), server.requestsOf { files.move("/a", "/b") })
+        // This is how most programs save a file.
+        files.close(create("/new").apply { write("two", 0) })
+        files.attributes("/b")
+        assertEquals(listOf("MOVE /new"), server.requestsOf { files.move("/new", "/b") })
+        assertEquals("two", directory.resolve("b").readText())
+        directory.resolve("d").createDirectory()
+        look("/d")
+        assertEquals(listOf("MOVE /d/"), server.requestsOf { files.move("/d", "/e") })
+    }
+
+    /** What the kernel knows can be a second old. */
+    @Test
+    fun `a move replaces only what is really there`() {
+        val b = directory.resolve("b")
+        a.writeText("a")
+        look("/b".also { b.writeText("old") })
+        b.writeText("newer")
+        assertEquals(
+            listOf("PROPFIND /a", "MOVE /a", "PROPFIND /b", "MOVE /a"),
+            server.requestsOf { files.move("/a", "/b") }.also { assertEquals("a", b.readText()) },
+        )
+        a.writeText("a")
+        look("/b")
+        b.deleteExisting()
+        files.move("/a", "/b")
+        assertEquals("a", b.readText())
+        a.writeText("a")
+        look("/b")
+        b.deleteExisting()
+        b.createDirectory().resolve("precious").writeText("b")
+        assertFails(Failure.IsFolder) { files.move("/a", "/b") }
+        assertFails(Failure.NotFound) { look("/c") }
+        directory.resolve("c").writeText("c")
+        assertFails(Failure.Exists) { files.move("/a", "/c", keepsOther = true) }
+        assertEquals("c", directory.resolve("c").readText())
     }
 
     @Test

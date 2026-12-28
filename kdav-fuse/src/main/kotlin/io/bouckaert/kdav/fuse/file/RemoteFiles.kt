@@ -12,6 +12,7 @@ internal class RemoteFiles(
     private val client: WebDavClient,
     private val kernel: KernelView = KernelView(),
     private val blocks: Blocks = Blocks(),
+    private val folders: FoldersAhead = FoldersAhead(client),
 ) : AutoCloseable {
     /** Files by their paths. */
     private val open = HashMap<String, OpenFile>()
@@ -22,7 +23,7 @@ internal class RemoteFiles(
     /** The attributes of what is at [path], for the kernel. */
     fun attributes(path: String): Attributes {
         settle(path)
-        return kernel.tell(path) { client.find(path) }
+        return kernel.tell(path) { folders.find(path) }
     }
 
     fun list(path: String): Listing {
@@ -67,6 +68,7 @@ internal class RemoteFiles(
         }
         if (isExecutable) client.setExecutable(path, true)
         kernel.changed(path, attributes.copy(isExecutable = isExecutable))
+        folders.changed(path)
         return add(path, attributes.etag, isWritable, isDirect = isAppending)
     }
 
@@ -115,40 +117,52 @@ internal class RemoteFiles(
         kernel.changed(path)
     }
 
-    fun createFolder(path: String) = try {
-        client.createFolder(path)
-    } catch (e: StatusException) {
-        throw if (e.status == NOT_ALLOWED) FileException(Failure.Exists) else e
+    fun createFolder(path: String) {
+        val attributes = try {
+            client.createFolder(path)
+        } catch (e: StatusException) {
+            throw if (e.status == NOT_ALLOWED) FileException(Failure.Exists) else e
+        }
+        kernel.changed(path, attributes)
+        folders.changed(path)
+        folders.used(path)
     }
 
     fun createLink(path: String, target: String) {
         if (!client.createLink(path, target)) throw FileException(Failure.NotPermitted)
+        gone(path) // what was known about it, which is that there was nothing
     }
 
     /** Deletes a file or a link. */
     fun delete(path: String) {
         client.delete(path)
-        kernel.gone(path)
+        gone(path)
     }
 
     /** Deletes a folder if there is nothing in it. */
     fun deleteFolder(path: String) {
         untilUnchanged {
-            val folder = client.find(path)
-            if (!folder.isFolder) throw FileException(Failure.NotFolder)
-            client.list(path) { _, _ -> throw FileException(Failure.NotEmpty) }
+            val folder = client.list(path) { _, _ -> throw FileException(Failure.NotEmpty) }
+                ?: throw FileException(Failure.NotFolder)
             client.deleteFolder(path, folder.modified)
         }
+        gone(path)
+    }
+
+    private fun gone(path: String) {
         kernel.gone(path)
+        folders.changed(path)
     }
 
     /** Moves something. This replaces a file, or an empty folder if [from] is one too, unless it [keepsOther]. */
     fun move(from: String, to: String, keepsOther: Boolean = false) {
         settleIn(from)
         settle(to)
-        val isFolder = kernel.find(from) { client.find(from) }.isFolder
-        untilUnchanged {
-            val other = findOrNull(to)
+        val isFolder = kernel.isFolder(from) ?: kernel.find(from) { client.find(from) }.isFolder
+        untilUnchanged { attempt ->
+            // The kernel has just asked for both. If that is not right anymore, or if there is anything but a file, the
+            // server refuses the first attempt.
+            val other = if (attempt == 0) kernel.known(to)?.takeIf { it.etag != null } else findOrNull(to)
             when {
                 other == null -> Unit
                 keepsOther -> throw FileException(Failure.Exists)
@@ -158,8 +172,8 @@ internal class RemoteFiles(
             }
             client.move(from, to, isFolder, replaced = other?.etag)
         }
-        kernel.gone(from)
-        kernel.gone(to)
+        gone(from)
+        gone(to)
         synchronized(open) {
             for (file in open.values.filter { it.path.isIn(from) }) {
                 open.remove(file.path)
@@ -176,10 +190,10 @@ internal class RemoteFiles(
     }
 
     /** Does [action], which looks at something and changes it only if it is still like that, until it is. */
-    private fun untilUnchanged(action: () -> Unit) {
+    private fun untilUnchanged(action: (attempt: Int) -> Unit) {
         repeat(TRIES) {
             try {
-                return action()
+                return action(it)
             } catch (e: StatusException) {
                 if (e.status != CONDITION_FAILED) throw e
             }
@@ -204,7 +218,7 @@ internal class RemoteFiles(
     }
 
     private companion object {
-        const val TRIES = 3
+        const val TRIES = 4
         const val NOT_FOUND = 404
         const val NOT_ALLOWED = 405
         const val CONDITION_FAILED = 412

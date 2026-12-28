@@ -113,7 +113,7 @@ class WebDavClientTest {
         client.write("/a", Place.At(0), bytes("ab"), null)
         client.write("/a", Place.End, bytes("ef"), null)
         assertEquals("abcdef", directory.resolve("a").readText())
-        assertEquals(client.clear("/a"), client.find("/a").etag)
+        assertEquals(client.clear("/a").etag, client.find("/a").etag)
         assertEquals("", directory.resolve("a").readText())
         directory.resolve("a").deleteExisting()
         assertRefused(412) { client.write("/a", Place.At(0), bytes("x"), null) }

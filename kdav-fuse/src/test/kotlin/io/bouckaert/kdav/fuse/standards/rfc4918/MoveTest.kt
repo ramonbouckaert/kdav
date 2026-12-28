@@ -64,12 +64,14 @@ class MoveTest {
      *
      * > Simple-ref = absolute-URI | ( path-absolute \[ "?" query \] )
      *
-     * The client sends the whole URL, which is the form that every server knows.
+     * The client sends the second form. The first one has the host, which the server compares with that of the request.
+     * If a proxy has changed that, everything would seem to go to another server. `mv` would then copy each file, and
+     * programs that save by renaming could not save anything.
      */
     @Test
-    fun `10_3 the destination is a whole URL`() {
-        val request = move()
-        assertEquals("http://${request["Host"]}/b%20c", request["Destination"])
+    fun `10_3 the destination is only a path`() {
+        assertEquals("/b%20c", move()["Destination"])
+        assertEquals("/b%20c/", move(isFolder = true)["Destination"])
     }
 
     /**
@@ -84,7 +86,7 @@ class MoveTest {
     @Test
     fun `10_4_2 the condition for a move is about the file that it replaces`() {
         val request = move(replaced = "\"e\"")
-        assertEquals("<${request["Destination"]}> ([\"e\"])", request["If"])
+        assertEquals("</b%20c> ([\"e\"])", request["If"])
     }
 
     /**

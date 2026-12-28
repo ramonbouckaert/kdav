@@ -53,7 +53,7 @@ class KdavOperationsTest {
         assertEquals("", output.toString())
         response = "HTTP/1.1 500 Internal Server Error\nContent-Length: 0\n\n"
         assertEquals(-errno.eio(), operations.rmdir("/a"))
-        assertContains(output.toString(), "/a: ${server.url}/a PROPFIND: 500")
+        assertContains(output.toString(), "/a: ${server.url}/a/ PROPFIND: 500")
         response = "HTTP/1.1 504 Gateway Timeout\nContent-Length: 0\n\n"
         assertEquals(-ETIMEDOUT, operations.rmdir("/a"))
         assertContains(output.toString(), ": 504")

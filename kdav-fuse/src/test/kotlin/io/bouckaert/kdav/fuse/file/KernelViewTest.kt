@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
+import io.bouckaert.kdav.fuse.client.StatusException
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,10 +38,53 @@ class KernelViewTest {
         assertEquals(new, view.tell("/a", find(new)))
     }
 
+    /** Before a program makes a file, it mostly looks whether there is one, and then the kernel does too. */
+    @Test
+    fun `one program asks only once for what is missing`() {
+        val missing = {
+            searches++
+            throw StatusException(404, "PROPFIND /a")
+        }
+        view.setCached("/a", "\"a\"")
+        repeat(2) { assertEquals(404, assertFailsWith<StatusException> { view.tell("/a", missing) }.status) }
+        assertEquals(1, searches)
+        assertNull(view.known("/a"))
+        view.changed("/a", old)
+        assertEquals(old, view.tell("/a", missing), "we have made it")
+        pass(Duration.ofMillis(20))
+        assertFailsWith<StatusException> { view.tell("/a", missing) }
+        pass(Duration.ofMillis(20))
+        assertEquals(new, view.tell("/a", find(new)), "somebody else has made it")
+        // It is not known whether there is anything if the server cannot say.
+        repeat(2) { assertFailsWith<StatusException> { view.tell("/b") { throw StatusException(500, "PROPFIND /b") } } }
+        assertEquals(old, view.tell("/b", find(old)))
+    }
+
+    @Test
+    fun `what the kernel relies on is known for a second`() {
+        assertNull(view.known("/a"))
+        assertNull(view.isFolder("/a"))
+        view.tell("/a", find(old))
+        pass(Duration.ofMillis(999))
+        assertEquals(old, view.known("/a"))
+        assertEquals(false, view.isFolder("/a"))
+        view.changed("/a")
+        assertNull(view.known("/a"), "its size is another now")
+        assertEquals(false, view.isFolder("/a"), "but it is still a file")
+        view.changed("/d", Attributes(isFolder = true))
+        assertEquals(true, view.isFolder("/d"))
+        pass(Duration.ofSeconds(1))
+        assertNull(view.known("/d"))
+        assertNull(view.isFolder("/d"))
+        assertNull(view.isFolder("/a"))
+    }
+
     @Test
     fun `the kernel looks again if it has the wrong size or time`() {
         assertStale { view.checkOpened("/a", find(old)) }
+        view.find("/a", find(old))
         assertStale { view.checkOpened("/a", find(old)) }
+        assertEquals(1, searches)
         view.tell("/a", find(old))
         assertEquals(old, view.checkOpened("/a", find(old)))
         pass(Duration.ofSeconds(1))

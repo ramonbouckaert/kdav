@@ -118,7 +118,11 @@ internal class OpenFile(
     fun resize(size: Long) {
         flush()
         if (size == 0L) {
-            changed(client.clear(path), from = etag)
+            val before = kernel.known(path)
+            val cleared = client.clear(path)
+            changed(cleared.etag, from = etag)
+            // Programs mostly look at what they have just opened, and this way it need not be asked for.
+            if (before != null) kernel.changed(path, cleared.copy(isExecutable = before.isExecutable))
             return kernel.setCached(path, etag)
         }
         val current = client.find(path)

@@ -3,7 +3,9 @@ package io.bouckaert.kdav.fuse.client
 import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ResourceUrlsTest {
     private val urls = ResourceUrls(URI("https://example.org/dav/my%20files/"))
@@ -26,6 +28,16 @@ class ResourceUrlsTest {
         assertNull(urls.nameIn("/a", "/dav/my%20files/a/"), "the folder itself")
         // The server can find a folder by another spelling of its name.
         assertEquals("b", urls.nameIn("/a", "/dav/my%20files/A/b"))
+    }
+
+    @Test
+    fun `a folder is in its own list`() {
+        for (href in listOf("/dav/my%20files/a/", "https://other.example/dav/my%20files/a", "/dav/my%20files/A/")) {
+            assertTrue(urls.isAt("/a", href), href)
+        }
+        assertTrue(urls.isAt("/", "/dav/my%20files/"))
+        assertFalse(urls.isAt("/a", "/dav/my%20files/a/b"))
+        assertFalse(urls.isAt("/a", "/dav/my%20files/"))
     }
 
     @Test

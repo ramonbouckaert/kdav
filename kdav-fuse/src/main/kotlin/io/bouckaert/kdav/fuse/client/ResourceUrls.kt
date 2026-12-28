@@ -28,6 +28,10 @@ internal class ResourceUrls(root: URI) {
         return name.takeUnless { it == "." || it == ".." || '/' in it || '\u0000' in it || it.isTooLong }
     }
 
+    /** Whether [href], which the server says about the folder at [path], is that folder itself. */
+    fun isAt(path: String, href: String): Boolean =
+        names(href.replace(origin, "")).size == names.size + names(path).size
+
     /**
      * Where the link at [path] leads, if the server says [href]. That can also be a whole URL. If it is one of ours,
      * it becomes a path from the link, and otherwise it stays, although nothing can follow it.

@@ -16,6 +16,9 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.listDirectoryEntries
@@ -156,6 +159,42 @@ abstract class MountTest(codings: List<Coding>) {
         val requests = server.requestsOf { assertEquals("2001", shell("ls -l | wc -l")) }
         // The kernel keeps attributes only for a second, which can be too short if the computer is busy.
         assertTrue(requests.size < 200, "${requests.size}")
+    }
+
+    /** The kernel has forgotten the folders after a second, and wants to know each of them again. */
+    @Test
+    fun `a program that uses a file again waits for the folders only once`() {
+        directory.resolve("a/b/c/d").createDirectories().resolve("file").writeText("hello")
+        assertEquals("hello", shell("cat a/b/c/d/file"))
+        Thread.sleep(1100)
+        val folders = listOf("/a", "/a/b", "/a/b/c", "/a/b/c/d").map { "PROPFIND $it" }
+        val all = CyclicBarrier(folders.size)
+        server.intercept = {
+            if (it in folders) all.await(10, TimeUnit.SECONDS)
+            null
+        }
+        val requests = server.requestsOf { assertEquals("hello", shell("cat a/b/c/d/file")) }
+        assertEquals(folders, requests.filter { it in folders }.sorted())
+    }
+
+    @Test
+    fun `programs cause no more requests than they have to`() {
+        val folders = listOf("PROPFIND /", "PROPFIND /d")
+        // Each time, the kernel has forgotten everything.
+        fun requestsOf(script: String): List<String> {
+            Thread.sleep(1100)
+            return server.requestsOf { assertEquals("", shell("cd d; $script")) }.filter { it !in folders }
+        }
+        directory.resolve("d").createDirectory().resolve("a").writeText("a")
+        assertEquals(listOf("PROPFIND /d/a", "PROPFIND /d/b", "MOVE /d/a"), requestsOf("mv a b"))
+        val copied = listOf("PROPFIND /d/c", "PUT /d/c", "PATCH /d/c")
+        assertEquals(copied, requestsOf("cp /etc/hostname c"), "a new file")
+        assertEquals(copied, requestsOf("cp /etc/hostname c"), "a file that there was")
+        assertEquals(listOf("PROPFIND /d/n", "MKCOL /d/n/"), requestsOf("mkdir n"))
+        assertEquals(listOf("PROPFIND /d/n", "PROPFIND /d/n/", "DELETE /d/n/"), requestsOf("rmdir n"))
+        directory.resolve("d/n").createDirectory()
+        val read = requestsOf("echo x > new; cat new > /dev/null").dropWhile { it != "PATCH /d/new" }
+        assertEquals(listOf("PATCH /d/new", "PROPFIND /d/new", "GET /d/new"), read)
     }
 
     @Test
