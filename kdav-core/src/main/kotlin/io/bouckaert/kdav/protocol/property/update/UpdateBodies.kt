@@ -19,7 +19,7 @@ internal fun parseProppatch(body: ByteArray): List<PropertyChange> {
     val detacher = Detacher(MAX_XML_BODY)
     val changes = root.childElements.flatMap { instruction ->
         when (instruction.qName) {
-            dav("set") -> instruction.properties().map { PropertyChange(it.qName, detacher.detachFromRequest(it)) }
+            dav("set") -> instruction.settings(detacher)
             dav("remove") -> instruction.properties().map { PropertyChange(it.qName, null) }
             else -> emptyList()
         }
@@ -33,10 +33,12 @@ internal fun parseMkcol(body: ByteArray): List<PropertyChange> {
     // Section 3 reserves other root elements for the future.
     if (root.qName != dav("mkcol")) throw DavException(HttpStatusCode.UnsupportedMediaType)
     val detacher = Detacher(MAX_XML_BODY)
-    return root.children(dav("set"))
-        .flatMap { it.properties() }
-        .map { PropertyChange(it.qName, detacher.detachFromRequest(it)) }
+    return root.children(dav("set")).flatMap { it.settings(detacher) }
 }
+
+/** What this `set` element says. */
+private fun Element.settings(detacher: Detacher): List<PropertyChange> =
+    properties().map { PropertyChange(it.qName, detacher.detachFromRequest(it)) }
 
 private fun Element.properties(): List<Element> =
     children(dav("prop")).flatMap { it.childElements }

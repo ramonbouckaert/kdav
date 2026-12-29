@@ -45,7 +45,7 @@ internal class Removal(
 
     /** Fails if there is a symlink or special file at [path] that the user may not delete from its [place]. */
     private fun requireOther(path: Path, place: Path) {
-        if (paths.isLimited && fileSystem.exists(path)) paths.require(place, isDirectory = false, Privilege.Unbind)
+        if (paths.mustCheckOther(path)) paths.require(place, isDirectory = false, Privilege.Unbind)
     }
 
     /** Everything but `.zfs`: removing entries in there would destroy snapshots. */

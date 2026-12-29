@@ -6,6 +6,8 @@ import io.bouckaert.kdav.fuse.client.Quota
 import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
+import io.bouckaert.kdav.fuse.client.isIn
+import io.bouckaert.kdav.fuse.client.pathIn
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.Executors
@@ -316,7 +318,7 @@ internal class RemoteFiles(
     private fun settle(path: String) = synchronized(open) { open[path] }?.settle()
 
     private fun settleIn(folder: String) =
-        synchronized(open) { open.values.filter { it.path.isIn(folder.trimEnd('/')) } }.forEach { it.settle() }
+        synchronized(open) { open.values.filter { it.path.isIn(folder) } }.forEach { it.settle() }
 
     /** Forgets what is too old to be used. Returns whether that has left [Blocks] to Java. */
     fun forgetOld(): Boolean {

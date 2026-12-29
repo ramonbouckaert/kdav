@@ -130,6 +130,15 @@ export class FolderPage {
         await this.page.dispatchEvent('body', 'drop', { dataTransfer });
     }
 
+    /** Drags a file or some text onto the page, and drops it. Says for each of the two whether the browser may act. */
+    drop = (what: 'file' | 'text') => this.page.evaluate((what) => {
+        const dataTransfer = new DataTransfer();
+        if (what === 'file') dataTransfer.items.add(new File(['x'], 'a'));
+        else dataTransfer.setData('text/plain', 'x');
+        return ['dragover', 'drop'].map((type) =>
+            document.body.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true })));
+    }, what);
+
     /** Drops files and folders from the disk, as the file manager would. Only Chromium lets a test do that. */
     async dropFromDisk(...paths: string[]) {
         const browser = await this.page.context().newCDPSession(this.page);

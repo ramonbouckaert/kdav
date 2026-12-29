@@ -1,21 +1,15 @@
 package io.bouckaert.kdav.fuse.file
 
-import io.bouckaert.kdav.fuse.TestServer
 import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 
 /** A program goes through folders that are next to each other, like `find` does. */
-class ListsAheadTest {
-    private val server = TestServer()
-    private val client = server.client()
-    private var now = 0L
-    private val kernel = KernelView { now }
+class ListsAheadTest : AheadTest() {
     private val lists = ListsAhead(client, kernel) { now }
 
     /** In the order in which the server says them, which is not that of the alphabet. */
@@ -24,13 +18,6 @@ class ListsAheadTest {
     init {
         for (name in 10..40) server.directory.resolve("$name").createDirectories().resolve("in $name").createFile()
         names = names(lists.list("/"))
-    }
-
-    @AfterTest
-    fun cleanUp() {
-        server.intercept = { null }
-        client.close()
-        server.close()
     }
 
     private fun names(listing: Listing) = buildList {
@@ -80,7 +67,7 @@ class ListsAheadTest {
         list(0)
         asked(3) { list(1) }
         awaitAnswers()
-        now += Duration.ofSeconds(1).toNanos()
+        pass(Duration.ofSeconds(1))
         assertEquals(listOf(2, 3, 4), asked(3) { list(2) }, "only two more, because these were too early")
     }
 
@@ -97,7 +84,7 @@ class ListsAheadTest {
         awaitAnswers()
         lists.forgetOld()
         assertEquals(listOf(3, 4, 5), asked(3) { list(1) })
-        now += Duration.ofMinutes(10).toNanos()
+        pass(Duration.ofMinutes(10))
         awaitAnswers()
         lists.forgetOld()
         assertEquals(listOf(2), asked(1) { list(2) })
@@ -114,7 +101,7 @@ class ListsAheadTest {
 
     @Test
     fun `a folder is remembered for a while, if it is not large`() {
-        now += Duration.ofMinutes(10).toNanos()
+        pass(Duration.ofMinutes(10))
         assertEquals(listOf(0), asked(1) { list(0) })
         repeat(1000) { server.directory.resolve("file $it").createFile() }
         lists.list("/")

@@ -82,9 +82,12 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
         return placeOf(parent, path.name) ?: throw StoreException(Reason.NameNotAllowed)
     }
 
+    /** Whether there is anything in [file], even if it is no resource. */
+    fun exists(file: Path): Boolean = files.exists(file)
+
     /** Fails if there is anything at [target], also if it is no resource. */
     fun requireFree(target: Path) {
-        if (!files.exists(target)) return
+        if (!exists(target)) return
         throw StoreException(if (files.entry(target) == null) Reason.NameNotAllowed else Reason.AlreadyExists)
     }
 

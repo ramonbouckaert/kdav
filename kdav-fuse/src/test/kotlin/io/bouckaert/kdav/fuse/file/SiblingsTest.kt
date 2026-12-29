@@ -1,6 +1,5 @@
 package io.bouckaert.kdav.fuse.file
 
-import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.assertFails
 import io.bouckaert.kdav.fuse.client.Attributes
 import java.time.Duration
@@ -9,7 +8,6 @@ import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 import kotlin.random.Random
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -17,24 +15,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class SiblingsTest {
-    private val server = TestServer()
-    private val client = server.client()
-    private var now = 0L
-    private val kernel = KernelView { now }
+class SiblingsTest : AheadTest() {
     private val siblings = Siblings(client, kernel) { now }
     private val directory = server.directory.resolve("d").createDirectories()
 
-    @AfterTest
-    fun cleanUp() {
-        server.intercept = { null }
-        client.close()
-        server.close()
-    }
-
-    private fun pass(milliseconds: Long) {
-        now += Duration.ofMillis(milliseconds).toNanos()
-    }
+    private fun pass(milliseconds: Long) = pass(Duration.ofMillis(milliseconds))
 
     private fun listing(count: Int, time: Long = now) = Listing(kernel.change, time).apply {
         repeat(count) { add("listed $it", Attributes(size = 7)) }

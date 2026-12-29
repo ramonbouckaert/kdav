@@ -2,6 +2,8 @@ package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.WebDavClient
+import io.bouckaert.kdav.fuse.client.folderOf
+import io.bouckaert.kdav.fuse.client.isIn
 import java.time.Duration
 
 /**
@@ -75,7 +77,7 @@ internal class FoldersAhead(
     /** We have made, moved or deleted what is at [path]. That also changes the folder that it is in. */
     @Synchronized
     fun changed(path: String) {
-        val parent = path.substringBeforeLast('/')
+        val parent = folderOf(path)
         questions.forget { it == parent || it.isIn(path) }
         used.keys.removeIf { it.isIn(path) }
     }

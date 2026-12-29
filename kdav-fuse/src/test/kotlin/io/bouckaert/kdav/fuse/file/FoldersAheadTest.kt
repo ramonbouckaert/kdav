@@ -1,6 +1,5 @@
 package io.bouckaert.kdav.fuse.file
 
-import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.assertFails
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
@@ -9,33 +8,18 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Each test does what the kernel does: it asks for one folder after the other. */
-class FoldersAheadTest {
-    private val server = TestServer()
-    private val client = server.client()
-    private var now = 0L
+class FoldersAheadTest : AheadTest() {
     private val folders = FoldersAhead(client) { now }
     private val way = listOf("/", "/a", "/a/b", "/a/b/c")
 
     init {
         server.directory.resolve("a/b/c").createDirectories()
-    }
-
-    @AfterTest
-    fun cleanUp() {
-        server.intercept = { null }
-        client.close()
-        server.close()
-    }
-
-    private fun pass(duration: Duration) {
-        now += duration.toNanos()
     }
 
     private fun walk(way: List<String> = this.way) = way.forEach { assertTrue(folders.find(it).isFolder, it) }

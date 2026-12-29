@@ -18,23 +18,7 @@ import kotlin.test.assertFalse
  * any, not even their own. Their Linux user is the owner of all of them, so only `allow` in `config.json` limits what
  * they can do.
  */
-class UploadOnlyUserTest {
-    private fun send(
-        user: String,
-        method: String,
-        path: String,
-        vararg headers: Pair<String, String>,
-        body: String = "",
-    ) = server.send(method, path, user, "secret", *headers, body = body)
-
-    private fun status(
-        user: String,
-        method: String,
-        path: String,
-        vararg headers: Pair<String, String>,
-        body: String = "",
-    ) = send(user, method, path, *headers, body = body).statusCode()
-
+class UploadOnlyUserTest : LinuxUsers(server) {
     private fun photo(extension: String = "jpg") = "$FOLDER${UUID.randomUUID()}.$extension"
 
     private fun names() = server.directory.resolve(FOLDER.trim('/')).listDirectoryEntries().map { it.name }.toSet()

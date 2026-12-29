@@ -1,21 +1,15 @@
 package io.bouckaert.kdav.fuse.file
 
-import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.client.Attributes
 import java.time.Duration
 import kotlin.io.path.createDirectory
 import kotlin.io.path.writeText
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-class FilesAheadTest {
-    private val server = TestServer()
-    private val client = server.client()
-    private var now = 0L
-    private val kernel = KernelView { now }
+class FilesAheadTest : AheadTest() {
     private val files = FilesAhead(client, kernel) { now }
     private val names = (10..30).map { "$it" }
 
@@ -25,19 +19,9 @@ class FilesAheadTest {
         files.listed("/d", listing(names.associateWith { 2L }))
     }
 
-    @AfterTest
-    fun cleanUp() {
-        client.close()
-        server.close()
-    }
-
     private fun listing(sizes: Map<String, Long>) = Listing().apply {
         add("folder", Attributes(isFolder = true))
         for ((name, size) in sizes) add(name, Attributes(size = size))
-    }
-
-    private fun pass(duration: Duration) {
-        now += duration.toNanos()
     }
 
     /** The names of the files that the server is asked for because of [action], as soon as there are [count]. */

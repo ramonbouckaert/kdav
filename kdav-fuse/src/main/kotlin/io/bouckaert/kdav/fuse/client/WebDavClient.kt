@@ -111,7 +111,7 @@ internal class WebDavClient(
         self: (Attributes) -> Unit,
     ) {
         val name = urls.nameIn(path, href)
-        if (name != null) member(name, attributes(path.trimEnd('/') + "/" + name, properties))
+        if (name != null) member(name, attributes(pathIn(path, name), properties))
         else if (urls.isAt(path, href)) self(attributes(path, properties))
     }
 

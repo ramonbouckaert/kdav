@@ -17,7 +17,7 @@ import java.nio.file.Path
 
 /** Permission bits and POSIX ACLs, for a Linux [user], or if that is null, for the one that runs this process. */
 internal class PosixPermissions(private val user: SystemUser?) : FilePermissions {
-    private val userId: Int by lazy { user?.id ?: ownerOf(Path.of("/proc/self/")) }
+    private val userId: Int by lazy { (user ?: SystemUser.process).id }
 
     override fun allows(entry: Entry, access: Access): Boolean =
         isAllowed(entry.path, PosixAcl.bits(access, entry.isDirectory))
@@ -38,10 +38,8 @@ internal class PosixPermissions(private val user: SystemUser?) : FilePermissions
     override fun isStuck(entry: Entry): Boolean {
         val directory = entry.path.parent
         val mode = Files.getAttribute(directory, "unix:mode", NOFOLLOW_LINKS) as Int
-        return mode and STICKY != 0 && !isOwn(entry) && userId != ownerOf(directory)
+        return mode and STICKY != 0 && !isOwn(entry) && userId != Files.getAttribute(directory, "unix:uid") as Int
     }
-
-    private fun ownerOf(path: Path) = Files.getAttribute(path, "unix:uid") as Int
 
     override fun of(entry: Entry): Permissions? = try {
         Permissions(entry.owner, entry.group, aclOf(entry).permissions(entry.isDirectory))

@@ -4,6 +4,9 @@ import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
+import io.bouckaert.kdav.fuse.client.folderOf
+import io.bouckaert.kdav.fuse.client.isIn
+import io.bouckaert.kdav.fuse.client.nameOf
 import java.io.IOException
 import java.text.Normalizer
 import java.time.Duration

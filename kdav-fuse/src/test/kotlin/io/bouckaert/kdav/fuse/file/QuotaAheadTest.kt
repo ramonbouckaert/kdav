@@ -1,28 +1,12 @@
 package io.bouckaert.kdav.fuse.file
 
-import io.bouckaert.kdav.fuse.TestServer
 import java.time.Duration
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
-class QuotaAheadTest {
-    private val server = TestServer()
-    private val client = server.client()
-    private var now = 0L
-    private val kernel = KernelView { now }
+class QuotaAheadTest : AheadTest() {
     private val quota = QuotaAhead(client, kernel) { now }
-
-    @AfterTest
-    fun cleanUp() {
-        client.close()
-        server.close()
-    }
-
-    private fun pass(duration: Duration) {
-        now += duration.toNanos()
-    }
 
     /** How often the server is asked because of [action]. If nobody waits for that, it can arrive later. */
     private fun assertAsked(count: Int, action: () -> Unit) =

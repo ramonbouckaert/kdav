@@ -2,6 +2,7 @@ package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.StatusException
+import io.bouckaert.kdav.fuse.client.isIn
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant

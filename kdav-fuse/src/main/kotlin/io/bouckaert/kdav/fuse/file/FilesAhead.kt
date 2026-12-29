@@ -1,6 +1,9 @@
 package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.WebDavClient
+import io.bouckaert.kdav.fuse.client.folderOf
+import io.bouckaert.kdav.fuse.client.nameOf
+import io.bouckaert.kdav.fuse.client.pathIn
 import java.time.Duration
 
 /**

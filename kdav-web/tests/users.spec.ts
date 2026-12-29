@@ -110,16 +110,7 @@ test.describe('somebody who may only read', () => {
     test('cannot drop files, but does not leave the page either', async ({ view, folder, page }) => {
         await view.open();
         const requests = view.requests();
-        const isPrevented = await page.evaluate(() => {
-            const dataTransfer = new DataTransfer();
-            dataTransfer.items.add(new File(['x'], 'a'));
-            return ['dragover', 'drop'].map((type) => {
-                const event = new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true });
-                document.body.dispatchEvent(event);
-                return event.defaultPrevented; // or the browser would open the file
-            });
-        });
-        expect(isPrevented).toEqual([true, true]);
+        expect(await view.drop('file')).toEqual([false, false]); // or the browser would open it
         await expect(page.locator('body')).not.toHaveClass(/dropping/);
         await page.waitForTimeout(300);
         expect(requests).toEqual([]);

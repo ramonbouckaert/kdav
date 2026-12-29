@@ -118,9 +118,7 @@ internal class FileMoveStore(
             requireAllowed(path, rename.target.resolve(source.path.relativize(path)), isDirectory)
 
         val checkOther = { path: Path ->
-            if (paths.isLimited && fileSystem.exists(path)) {
-                failures.collectOther(path) { requireAllowed(path, isDirectory = false) }
-            }
+            if (paths.mustCheckOther(path)) failures.collectOther(path) { requireAllowed(path, isDirectory = false) }
         }
         files.forEachWithin(source, checkOther) { member ->
             val found = locks.at(member)

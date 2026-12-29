@@ -1,10 +1,23 @@
 import { chmod } from 'node:fs/promises';
+import type { Folder } from './support/folder';
+import type { FolderPage } from './support/folder-page';
+import type { SlowServer } from './support/slow-server';
 import { expect, test } from './support/test';
 
 const file = (name: string, content = '') => ({ name, mimeType: 'text/plain', buffer: Buffer.from(content) });
 
 /** More than what fits into the buffers of a connection, so that an upload can be stopped halfway. */
 const BIG = 40 * 1024 * 1024;
+
+/** Chooses a big file and a small one, and stops the upload in the middle of the first. */
+async function stopHalfway(view: FolderPage, slowServer: SlowServer, disk: Folder) {
+    await disk.write('big', Buffer.alloc(BIG));
+    await disk.write('small');
+    await view.open();
+    slowServer.stopUploads();
+    await view.picker.setInputFiles([disk.at('big'), disk.at('small')]);
+    await expect(view.status.locator('p')).toHaveText(/%/);
+}
 
 test.describe('choosing files', () => {
     test('uploads them with their dates', async ({ view, folder, disk, page }) => {
@@ -133,11 +146,7 @@ test.describe('a file that exists already', () => {
 
 test.describe('an upload that takes long', () => {
     test('shows how far it is', async ({ slowView: view, slowServer, folder, disk }) => {
-        await disk.write('big', Buffer.alloc(BIG));
-        await disk.write('small');
-        await view.open();
-        slowServer.stopUploads();
-        await view.picker.setInputFiles([disk.at('big'), disk.at('small')]);
+        await stopHalfway(view, slowServer, disk);
         await expect(view.status.locator('p')).toHaveText(/^Uploading big: \d+ %, and 1 more$/);
         const progress = view.status.getByRole('progressbar');
         await expect(progress).toBeVisible();
@@ -151,12 +160,7 @@ test.describe('an upload that takes long', () => {
     });
 
     test('can be cancelled, and leaves nothing', async ({ slowView: view, slowServer, folder, disk }) => {
-        await disk.write('big', Buffer.alloc(BIG));
-        await disk.write('small');
-        await view.open();
-        slowServer.stopUploads();
-        await view.picker.setInputFiles([disk.at('big'), disk.at('small')]);
-        await expect(view.status.locator('p')).toHaveText(/%/);
+        await stopHalfway(view, slowServer, disk);
         await view.button('Cancel').click();
         await expect(view.status).toBeHidden();
         slowServer.resumeUploads();
@@ -242,12 +246,7 @@ test.describe('if an upload fails', () => {
     }
 
     test('without a connection, the others are not tried', async ({ slowView: view, slowServer, disk }) => {
-        await disk.write('big', Buffer.alloc(BIG));
-        await disk.write('small');
-        await view.open();
-        slowServer.stopUploads();
-        await view.picker.setInputFiles([disk.at('big'), disk.at('small')]);
-        await expect(view.status.locator('p')).toHaveText(/%/);
+        await stopHalfway(view, slowServer, disk);
         slowServer.close();
         await expect(view.failures).toHaveText([
             'big The connection to the server was lost.',

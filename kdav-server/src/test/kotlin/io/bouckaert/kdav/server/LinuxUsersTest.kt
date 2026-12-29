@@ -21,23 +21,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** Each user of kdav has the file permissions of their own Linux user, because the kernel checks them. */
-class LinuxUsersTest {
-    private fun send(
-        user: String,
-        method: String,
-        path: String,
-        vararg headers: Pair<String, String>,
-        body: String = "",
-    ) = server.send(method, path, user, "secret", *headers, body = body)
-
-    private fun status(
-        user: String,
-        method: String,
-        path: String,
-        vararg headers: Pair<String, String>,
-        body: String = "",
-    ) = send(user, method, path, *headers, body = body).statusCode()
-
+class LinuxUsersTest : LinuxUsers(server) {
     /** A directory that belongs to the user running the tests, who is root as far as the server can tell. */
     private fun directory(name: String, permissions: String): Path = server.directory.resolve(name).createDirectory()
         .also { Files.setPosixFilePermissions(it, PosixFilePermissions.fromString(permissions)) }

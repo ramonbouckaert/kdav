@@ -37,16 +37,7 @@ test('the page shows where to drop files', async ({ view, page }) => {
 test('dragging something else is left to the browser', async ({ view, page }) => {
     await view.open();
     const requests = view.requests();
-    const isPrevented = await page.evaluate(() => {
-        const dataTransfer = new DataTransfer();
-        dataTransfer.setData('text/plain', 'text');
-        return ['dragover', 'drop'].map((type) => {
-            const event = new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true });
-            document.body.dispatchEvent(event);
-            return event.defaultPrevented;
-        });
-    });
-    expect(isPrevented).toEqual([false, false]);
+    expect(await view.drop('text')).toEqual([true, true]);
     await expect(page.locator('body')).not.toHaveClass('dropping');
     expect(requests).toEqual([]);
 });

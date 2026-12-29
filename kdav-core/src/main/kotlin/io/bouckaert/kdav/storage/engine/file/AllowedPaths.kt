@@ -47,6 +47,12 @@ internal class AllowedPaths(private val files: ResourceFiles, private val rules:
         if (!privileges.all { allows(path, isDirectory, it) }) throw StoreException(Reason.NotPermitted)
     }
 
+    /**
+     * Whether it has to be checked what the user may do with something at [path] that is no resource. That can be a
+     * symlink or a special file, but also nothing, if it has just been deleted.
+     */
+    fun mustCheckOther(path: Path): Boolean = isLimited && files.exists(path)
+
     /** Fails unless the user may know all that there is to [entry] itself: its properties, and what is in a file. */
     fun requireReadable(entry: Entry) {
         require(entry, Privilege.ReadProperties)
