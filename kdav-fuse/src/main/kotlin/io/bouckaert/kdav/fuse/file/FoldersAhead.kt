@@ -23,7 +23,7 @@ internal class FoldersAhead(
     private val now: () -> Long = System::nanoTime,
 ) {
     /** What the kernel has not asked for yet, by paths. */
-    private val questions = HashMap<String, EarlyAnswer<Attributes>>()
+    private val questions = EarlyQuestions<EarlyAnswer<Attributes>> { it.isCurrent }
 
     /** When folders were used. */
     private val used = LastUsed<Long>(MAX_FOLDERS)
@@ -37,7 +37,7 @@ internal class FoldersAhead(
         know: () -> Attributes? = { null },
         ask: () -> Attributes = { client.find(path) },
     ): Attributes {
-        val question = synchronized(this) { questions.remove(path)?.takeIf { it.isCurrent } }
+        val question = synchronized(this) { questions.take(path)?.takeIf { it.isCurrent } }
         val attributes = question?.awaitOrNull() ?: know() ?: run {
             askBelow(path)
             ask()
@@ -48,14 +48,12 @@ internal class FoldersAhead(
 
     @Synchronized
     private fun askBelow(path: String) {
-        questions.values.removeIf { !it.isCurrent }
+        questions.forgetOld()
         val way = wayFrom(path)
         for (folder in way) {
             val parent = folderOf(folder)
             val isListed = (parent == "/" || folder == way.last()) && list(parent)
-            if (!isListed && folder !in questions) {
-                questions[folder] = EarlyAnswer(now) { client.startFinding(folder) }
-            }
+            if (!isListed) questions.ask(folder) { EarlyAnswer(now) { client.startFinding(folder) } }
         }
     }
 
@@ -78,7 +76,7 @@ internal class FoldersAhead(
     @Synchronized
     fun changed(path: String) {
         val parent = path.substringBeforeLast('/')
-        questions.keys.removeIf { it == parent || it.isIn(path) }
+        questions.forget { it == parent || it.isIn(path) }
         used.keys.removeIf { it.isIn(path) }
     }
 

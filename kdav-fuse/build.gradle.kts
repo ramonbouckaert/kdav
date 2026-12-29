@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.kover)
     application
 }
 
@@ -9,23 +8,16 @@ dependencies {
     implementation(libs.jfuse.api)
     runtimeOnly(libs.jfuse.linux.aarch64)
     runtimeOnly(libs.jfuse.linux.amd64)
-    testImplementation(kotlin("test"))
     testImplementation(project(":kdav-core"))
+    testImplementation(testFixtures(project(":kdav-core")))
     testRuntimeOnly(project(":kdav-server"))
     testImplementation(libs.ktor.server.netty)
 }
 
-kotlin {
-    jvmToolchain(libs.versions.java.get().toInt())
-}
-
-// libfuse is native code, which a future Java release will block without this.
-val nativeAccess = "--enable-native-access=ALL-UNNAMED"
-
 application {
     mainClass = "io.bouckaert.kdav.fuse.MainKt"
     applicationDefaultJvmArgs = listOf(
-        nativeAccess,
+        "--enable-native-access=ALL-UNNAMED", // for libfuse
         // It runs all the time and does little, so these are for as little memory as possible, and quick starts.
         "-XX:+UseSerialGC",
         "-XX:TieredStopAtLevel=1",
@@ -61,7 +53,5 @@ tasks.startScripts {
 }
 
 tasks.test {
-    useJUnitPlatform()
     maxParallelForks = 4 // every test has its own directory and its own server
-    jvmArgs(nativeAccess)
 }

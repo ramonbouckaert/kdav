@@ -1,19 +1,15 @@
 package io.bouckaert.kdav.storage.engine.operation
 
+import io.bouckaert.kdav.changedStore
 import io.bouckaert.kdav.createTestDirectory
 import io.bouckaert.kdav.dav
-import io.bouckaert.kdav.snapshotPrefix
 import io.bouckaert.kdav.storage.PutResult
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.Upload
-import io.bouckaert.kdav.storage.engine.SharedParts
-import io.bouckaert.kdav.storage.engine.StorageEngine
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
-import io.bouckaert.kdav.storage.zfs.Snapshots
-import io.bouckaert.kdav.storage.zfs.StoredNames
-import io.bouckaert.kdav.storage.zfs.ZfsFileSystem
+import io.bouckaert.kdav.testFileSystem
 import io.bouckaert.kdav.xml.davElement
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -24,7 +20,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Path
-import java.time.InstantSource
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -49,10 +44,7 @@ class ReplacedFileTest {
     private lateinit var upload: Deferred<PutResult>
     private var isHeldOff = false
 
-    private val store: ResourceStore = StorageEngine(
-        SharedParts(directory, Snapshots(snapshotPrefix(directory)), Dispatchers.IO, InstantSource.system()),
-        InterruptedFileSystem(ZfsFileSystem(user = null, StoredNames())),
-    )
+    private val store: ResourceStore = changedStore(directory, InterruptedFileSystem(testFileSystem()))
 
     @AfterTest
     fun cleanUp() {

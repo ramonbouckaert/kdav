@@ -5,6 +5,7 @@ import io.bouckaert.kdav.Authentication
 import io.bouckaert.kdav.PasswordHash
 import io.bouckaert.kdav.User
 import io.bouckaert.kdav.storage.zfs.ZfsStore
+import io.bouckaert.kdav.testRoot
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.DynamicContainer
@@ -14,7 +15,6 @@ import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.TestFactory
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.readText
 import kotlin.test.fail

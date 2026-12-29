@@ -41,13 +41,8 @@ class FoldersAheadTest {
     private fun walk(way: List<String> = this.way) = way.forEach { assertTrue(folders.find(it).isFolder, it) }
 
     /** The paths that the server is asked for because of [action], as soon as there are [count]. */
-    private fun asked(count: Int, action: () -> Unit): List<String> {
-        server.requestsOf(action)
-        // Those that nobody waits for can arrive after the action.
-        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (server.requests.size < count && System.nanoTime() < end) Thread.sleep(5)
-        return server.requests.map { it.removePrefix("PROPFIND ") }.sorted()
-    }
+    private fun asked(count: Int, action: () -> Unit): List<String> =
+        server.requestsOf(count, action).map { it.removePrefix("PROPFIND ") }.sorted()
 
     /** Some answers come after that for the first folder. */
     private fun awaitAnswers() = Thread.sleep(500)
@@ -130,7 +125,7 @@ class FoldersAheadTest {
         folders.changed("/a/b/file")
         assertEquals(1_000_000_000, folders.find("/a/b").modified.epochSecond)
         assertTrue(folders.find("/a").modified.epochSecond > 1_000_000_000, "nothing in it was made or deleted")
-        asked(4) { folders.find("/") }
+        assertEquals(listOf("/", "/a"), asked(2) { folders.find("/") })
         server.directory.resolve("a").toFile().deleteRecursively()
         folders.changed("/a")
         assertFails(Failure.NotFound) { folders.find("/a/b") }

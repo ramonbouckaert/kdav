@@ -5,6 +5,7 @@ import io.bouckaert.kdav.storage.Member
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.zfs.ZfsStore
+import io.bouckaert.kdav.testRoot
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelOutboundHandlerAdapter
 import io.netty.channel.ChannelPromise

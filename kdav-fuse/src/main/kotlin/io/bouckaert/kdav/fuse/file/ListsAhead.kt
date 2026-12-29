@@ -46,7 +46,7 @@ internal class ListsAhead(
     private val folders = LastUsed<Folder>(MAX_FOLDERS)
 
     /** What nobody has looked into yet, by paths. */
-    private val questions = HashMap<String, Question>()
+    private val questions = EarlyQuestions(MAX_QUESTIONS, Question::isCurrent)
 
     /** What is in the folder at [path], which a program wants to know. Something else may [know] it already. */
     fun list(path: String, know: () -> Listing? = { null }): Listing {
@@ -63,9 +63,9 @@ internal class ListsAhead(
 
     /** Returns the question about [path] if there is one, and asks for what comes after that. */
     private fun next(path: String): Question? {
-        val question = questions.remove(path)
+        val question = questions.take(path)
         val isUseful = question != null && question.isCurrent
-        questions.values.removeIf { !it.isCurrent }
+        questions.forgetOld()
         if (path == "/") return null
         val parent = folderOf(path)
         val folder = folders[parent]?.takeIf { it.isCurrent } ?: return question?.takeIf { isUseful }
@@ -73,7 +73,7 @@ internal class ListsAhead(
         if (question != null) folder.count = if (isUseful) minOf(2 * folder.count, MAX_QUESTIONS) else FIRST
         for (next in folder.succession.after(path.substringAfterLast('/')).take(folder.count)) {
             val other = pathIn(parent, next)
-            if (other !in questions && questions.size < MAX_QUESTIONS) questions[other] = Question(other)
+            questions.ask(other) { Question(other) }
         }
         return question?.takeIf { isUseful }
     }
@@ -81,7 +81,7 @@ internal class ListsAhead(
     /** Forgets what is too old to be used. */
     @Synchronized
     fun forgetOld() {
-        questions.values.removeIf { !it.isCurrent }
+        questions.forgetOld()
         folders.values.removeIf { !it.isCurrent }
     }
 

@@ -2,6 +2,7 @@ package io.bouckaert.kdav.server
 
 import io.bouckaert.kdav.Authentication
 import io.bouckaert.kdav.storage.zfs.ZfsStore
+import io.bouckaert.kdav.testRoot
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path

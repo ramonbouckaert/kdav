@@ -1,9 +1,9 @@
 package io.bouckaert.kdav.server
 
+import io.bouckaert.kdav.awaitUntil
 import java.net.Socket
 import java.net.URI
 import java.util.Base64
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
@@ -27,14 +27,6 @@ class CutOffUploadTest {
     @AfterTest
     fun tearDown() = server.close()
 
-    private fun await(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "Nothing happens" }
-            Thread.sleep(20)
-        }
-    }
-
     private fun isUploading() = directory.listDirectoryEntries(".kdav-upload-*").isNotEmpty()
 
     private fun Socket.send(text: String) = getOutputStream().write(text.toByteArray())
@@ -46,10 +38,10 @@ class CutOffUploadTest {
         Socket("127.0.0.1", port).use { socket ->
             socket.soTimeout = 10_000
             socket.send("$start\r\n$header\r\n\r\n")
-            await { isUploading() }
+            awaitUntil { isUploading() }
             socket.send(body)
             socket.end()
-            await { !isUploading() }
+            awaitUntil { !isUploading() }
         }
         assertEquals("old", file.readText())
     }
@@ -82,7 +74,7 @@ class CutOffUploadTest {
             it.send("$start\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
         }
         val file = directory.resolve("a")
-        await { file.exists() }
+        awaitUntil { file.exists() }
         assertEquals("hello", file.readText())
     }
 }

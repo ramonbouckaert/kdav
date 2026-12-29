@@ -6,7 +6,6 @@ import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.Version
 import io.bouckaert.kdav.fuse.client.WebDavClient
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList

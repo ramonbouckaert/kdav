@@ -35,7 +35,7 @@ internal class FilesAhead(
     private val folders = LastUsed<Folder>(MAX_FOLDERS)
 
     /** What nobody has opened yet, by paths. */
-    private val questions = HashMap<String, Question>()
+    private val questions = EarlyQuestions<Question>(MAX_QUESTIONS) { it.start.isCurrent }
 
     /** A program has got this [listing] of the [folder]. */
     @Synchronized
@@ -46,8 +46,8 @@ internal class FilesAhead(
     /** A program opens the file at [path] to read it. Returns what was asked for before that, and asks for more. */
     @Synchronized
     fun open(path: String): Start? {
-        questions.values.removeIf { !it.start.isCurrent }
-        val question = questions.remove(path)
+        questions.forgetOld()
+        val question = questions.take(path)
         val name = folderOf(path)
         val folder = folders[name]?.takeIf { it.isCurrent }
         if (folder != null) {
@@ -61,16 +61,17 @@ internal class FilesAhead(
     /** Forgets what is too old to be used. */
     @Synchronized
     fun forgetOld() {
-        questions.values.removeIf { !it.start.isCurrent }
+        questions.forgetOld()
         folders.values.removeIf { !it.isCurrent }
     }
 
     private fun askFor(path: String, size: Long) {
         // If the kernel still has the content, only the version is needed.
-        val isUseful = size in 1..Start.SIZE && path !in questions && kernel.cached(path) == null
-        if (!isUseful || questions.size >= MAX_QUESTIONS) return
-        val change = kernel.change
-        questions[path] = Question(Start(client, path, size, now), change)
+        if (size !in 1..Start.SIZE || kernel.cached(path) != null) return
+        questions.ask(path) {
+            val change = kernel.change
+            Question(Start(client, path, size, now), change)
+        }
     }
 
     private companion object {

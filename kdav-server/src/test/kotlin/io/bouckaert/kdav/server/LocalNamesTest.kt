@@ -5,6 +5,7 @@ import io.bouckaert.kdav.Authentication
 import io.bouckaert.kdav.PasswordHash
 import io.bouckaert.kdav.User
 import io.bouckaert.kdav.storage.zfs.ZfsStore
+import io.bouckaert.kdav.testRoot
 import kotlinx.coroutines.runBlocking
 import java.net.Socket
 import java.nio.file.Files

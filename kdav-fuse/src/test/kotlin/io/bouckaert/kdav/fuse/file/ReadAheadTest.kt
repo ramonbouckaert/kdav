@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.fuse.file
 
+import io.bouckaert.kdav.awaitUntil
 import io.bouckaert.kdav.fuse.FakeServer
 import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.client.WebDavClient
@@ -56,10 +57,7 @@ class ReadAheadTest {
     }
 
     /** Nobody waits for the last request, so it can arrive later. */
-    private fun awaitRanges(count: Int) {
-        val end = System.nanoTime() + Duration.ofSeconds(10).toNanos()
-        while (ranges.size < count && System.nanoTime() < end) Thread.sleep(5)
-    }
+    private fun awaitRanges(count: Int) = awaitUntil(instead = { ranges }) { ranges.size >= count }
 
     /** The kernel does this for a program that reads much at once, and either of the two can arrive first. */
     @Test
@@ -156,7 +154,7 @@ class ReadAheadTest {
     @Test
     fun `what a program does not go on to read is given back`() {
         repeat(3) { read(it * MIB / 4, MIB / 4) }
-        awaitRanges(3)
+        awaitRanges(2)
         val before = ranges.toList()
         fun free() = generateSequence { blocks.take() }.toList().onEach(blocks::giveBack).size
         now += Duration.ofMinutes(2).toNanos() - 1

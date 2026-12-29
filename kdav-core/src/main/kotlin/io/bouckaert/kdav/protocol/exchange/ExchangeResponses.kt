@@ -17,7 +17,10 @@ internal fun Exchange.contentLocation(isCollection: Boolean) {
 /** Reports a failure of [target] itself as the status of the response, and anything else in a multistatus. */
 internal suspend fun Exchange.respondFailures(target: Target, failures: List<ResourceFailure>) {
     failures.singleOrNull()?.takeIf { it.path == target.path }?.let { throw it.cause }
-    call.respondMultiStatus {
-        for (failure in failures) write { failure(urls, failure) }
-    }
+    respondFailures(failures)
+}
+
+/** Reports all [failures] in a multistatus, even if there is only one. */
+internal suspend fun Exchange.respondFailures(failures: List<ResourceFailure>) = call.respondMultiStatus {
+    for (failure in failures) write { failure(urls, failure) }
 }

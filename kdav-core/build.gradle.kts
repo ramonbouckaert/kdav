@@ -1,7 +1,7 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.kover)
     `java-library`
+    `java-test-fixtures` // for the tests of the other modules
 }
 
 /** The page for browsers, which `kdav-web` builds. */
@@ -13,14 +13,12 @@ dependencies {
     api(libs.ktor.server.core)
     implementation(project(":kdav-compression"))
     page(project(":kdav-web", configuration = "page"))
-    testImplementation(kotlin("test"))
     testImplementation(libs.ktor.server.netty)
     testImplementation(libs.ktor.server.test.host)
 }
 
 kotlin {
     explicitApi()
-    jvmToolchain(libs.versions.java.get().toInt())
 }
 
 tasks.processResources {
@@ -30,7 +28,5 @@ tasks.processResources {
 }
 
 tasks.test {
-    useJUnitPlatform()
     maxParallelForks = 6 // every test class has its own directory
-    jvmArgs("--enable-native-access=ALL-UNNAMED") // for storage.linux
 }

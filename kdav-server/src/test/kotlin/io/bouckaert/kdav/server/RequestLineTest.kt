@@ -1,31 +1,17 @@
 package io.bouckaert.kdav.server
 
-import io.bouckaert.kdav.storage.zfs.ZfsStore
-import kotlinx.coroutines.runBlocking
 import java.net.Socket
-import java.nio.file.Files
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
 /** Requests with a whole URL in the first line, which clients send to a proxy (RFC 9112 section 3.2.2). */
 class RequestLineTest {
-    private val directory = Files.createTempDirectory(testRoot, "lines-")
-    private val server = server(ZfsStore(directory), authentication = null, "127.0.0.1", port = 0).start()
-    private val port = runBlocking { server.engine.resolvedConnectors().single().port }
-
-    @AfterTest
-    fun tearDown() {
-        server.stop(gracePeriodMillis = 0, timeoutMillis = 0)
-        directory.toFile().deleteRecursively()
-    }
-
     /** Returns the response's lines. */
-    private fun send(line: String, vararg headers: String, body: String = ""): List<String> =
+    private fun ServerTestScope.send(line: String, vararg headers: String, body: String = ""): List<String> =
         Socket("127.0.0.1", port).use { socket ->
             val head = listOf("$line HTTP/1.1", "Connection: close", "Content-Length: ${body.length}") + headers
             socket.getOutputStream().write((head.joinToString("\r\n") + "\r\n\r\n" + body).toByteArray())
@@ -35,7 +21,7 @@ class RequestLineTest {
     private fun status(response: List<String>) = response.first().split(' ')[1].toInt()
 
     @Test
-    fun `the path of the URL is what counts`() {
+    fun `the path of the URL is what counts`() = serverTest {
         directory.resolve("a b").writeText("content")
         for (url in listOf("http://localhost/a%20b", "HTTP://localhost:81/a%20b?x=http://y/", "https://[::1]/a%20b")) {
             val response = send("GET $url", "Host: localhost")
@@ -47,7 +33,7 @@ class RequestLineTest {
     }
 
     @Test
-    fun `a URL without a path is the root`() {
+    fun `a URL without a path is the root`() = serverTest {
         for (url in listOf("http://localhost", "http://localhost/", "http://localhost?x")) {
             val response = send("PROPFIND $url", "Host: localhost", "Depth: 0")
             assertEquals(207, status(response), url)
@@ -56,7 +42,7 @@ class RequestLineTest {
     }
 
     @Test
-    fun `the host of the URL counts instead of the Host header`() {
+    fun `the host of the URL counts instead of the Host header`() = serverTest {
         directory.resolve("a").writeText("x")
         val copy = "COPY http://localhost/a"
         assertEquals(201, status(send(copy, "Host: other", "Destination: http://localhost/b")))

@@ -30,7 +30,7 @@ cd kdav-web && npm install && npm run dev                           # work on th
   `kdav-fuse` that `MainTest` starts. Many of the branches that are left are made by the compiler and cannot be taken.
 - Storage tests fail rather than skip without a writable ZFS dataset.
 - Dependency versions are in `gradle/libs.versions.toml`, except those of npm packages, which are in
-  `kdav-web/package.json`.
+  `kdav-web/package.json`. What all Kotlin modules have in common is in the `build.gradle.kts` of the root.
 
 ## Architecture
 
@@ -284,7 +284,8 @@ Rules that are easy to break:
 - `client/<client>/` repeats what real clients send, byte for byte over a socket (`clientTest`). Doc comments say what the
   client does and why.
 - All other tests are in the package of what they test, and most are named after the class or file there. Helpers that
-  tests in several packages share are in the root package.
+  tests in several packages share are in the root package, and those that several modules share are in
+  `kdav-core/src/testFixtures`.
 - Most tests use `webDavTest { }` (`WebDavTestScope.kt`), which serves an empty directory on the test dataset with Ktor's
   test host. Those of the store alone use `storeTest { }` (`StoreTestScope.kt`).
 - Test classes run in parallel on one dataset. Make stores with `testStore(directory)`, which sees only its own snapshots.

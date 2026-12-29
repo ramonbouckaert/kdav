@@ -2,6 +2,8 @@ package io.bouckaert.kdav.fuse
 
 import io.bouckaert.kdav.PasswordHash
 import io.bouckaert.kdav.compression.Coding
+import io.bouckaert.kdav.javaCommand
+import io.bouckaert.kdav.testRoot
 import org.junit.jupiter.api.io.TempDir
 import java.net.InetAddress
 import java.net.Socket

@@ -4,9 +4,11 @@ import io.bouckaert.kdav.Account
 import io.bouckaert.kdav.Authentication
 import io.bouckaert.kdav.PasswordHash
 import io.bouckaert.kdav.User
+import io.bouckaert.kdav.awaitUntil
 import io.bouckaert.kdav.compression.Coding
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import io.bouckaert.kdav.storage.zfs.ZfsStore
+import io.bouckaert.kdav.testRoot
 import io.bouckaert.kdav.webDav
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -27,9 +29,6 @@ import java.nio.file.Path
 import java.time.InstantSource
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertTrue
-
-/** A dataset that tests can write to. */
-internal val testRoot: Path = Path.of(System.getenv("KDAV_TEST_ROOT") ?: "/kdavtest")
 
 /** A real server for an empty [directory]. The tests change that behind its back, like other computers would. */
 internal class TestServer(
@@ -72,6 +71,13 @@ internal class TestServer(
     fun requestsOf(action: () -> Unit): List<String> {
         requests.clear()
         action()
+        return requests.toList()
+    }
+
+    /** Like [requestsOf], but also waits until there are [count]. What nobody waits for can arrive after the action. */
+    fun requestsOf(count: Int, action: () -> Unit): List<String> {
+        requestsOf(action)
+        awaitUntil(instead = { requests }) { requests.size >= count }
         return requests.toList()
     }
 

@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.fuse
 
+import io.bouckaert.kdav.javaCommand
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit

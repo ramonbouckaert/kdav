@@ -3,7 +3,6 @@ package io.bouckaert.kdav.fuse.file
 import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.client.Attributes
 import java.time.Duration
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectory
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
@@ -42,12 +41,8 @@ class FilesAheadTest {
     }
 
     /** The names of the files that the server is asked for because of [action], as soon as there are [count]. */
-    private fun asked(count: Int, action: () -> Unit): List<String> {
-        server.requestsOf(action)
-        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (server.requests.size < count && System.nanoTime() < end) Thread.sleep(5)
-        return server.requests.map { it.removePrefix("GET /d/") }.sorted()
-    }
+    private fun asked(count: Int, action: () -> Unit): List<String> =
+        server.requestsOf(count, action).map { it.removePrefix("GET /d/") }.sorted()
 
     private fun read(start: Start?): String? = start?.await()?.content?.let { Charsets.UTF_8.decode(it).toString() }
 

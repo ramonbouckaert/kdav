@@ -2,7 +2,6 @@ package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.TestServer
 import java.time.Duration
-import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,12 +25,8 @@ class QuotaAheadTest {
     }
 
     /** How often the server is asked because of [action]. If nobody waits for that, it can arrive later. */
-    private fun assertAsked(count: Int, action: () -> Unit) {
-        server.requestsOf(action)
-        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (server.requests.size < count && System.nanoTime() < end) Thread.sleep(5)
-        assertEquals(List(count) { "PROPFIND /" }, server.requests)
-    }
+    private fun assertAsked(count: Int, action: () -> Unit) =
+        assertEquals(List(count) { "PROPFIND /" }, server.requestsOf(count, action))
 
     private fun find() = assertNotNull(quota.find())
 

@@ -50,22 +50,14 @@ internal class WebDavClient(
         return PARTIAL_UPDATE in classes
     }
 
-    fun find(path: String): Attributes {
-        var found: Attributes? = null
-        propfind(path, depth = 0, properties()) { _, properties -> found = attributes(path, properties) }
-        return found ?: throw notFound(path)
-    }
+    fun find(path: String): Attributes = attributesIn(path, propfind(path, properties()))
 
     /** Like [find], but does not wait. It is not tried again if anything goes wrong. */
-    fun startFinding(path: String): CompletableFuture<Attributes> {
-        val request = propfindRequest(path, depth = 0, properties())
-        return http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_ANSWER)).thenApply {
-            it.check()
-            var found: Attributes? = null
-            readProperties(it.body().inputStream()) { _, properties -> found = attributes(path, properties) }
-            found ?: throw notFound(path)
-        }
-    }
+    fun startFinding(path: String): CompletableFuture<Attributes> =
+        startPropfind(path, properties()).thenApply { attributesIn(path, it) }
+
+    private fun attributesIn(path: String, answer: Properties?): Attributes =
+        attributes(path, answer ?: throw StatusException(Status.NOT_FOUND, "PROPFIND $path"))
 
     /**
      * The names of what to ask for. The time is there twice, because the server can be replaced by one that knows only
@@ -73,8 +65,6 @@ internal class WebDavClient(
      */
     private fun properties(withETags: Boolean = true) =
         PROPERTIES + (if (hasExactTimes) MODIFIED.element() else "") + if (withETags) "<getetag/>" else ""
-
-    private fun notFound(path: String) = StatusException(Status.NOT_FOUND, "PROPFIND $path")
 
     /**
      * Calls [found] with the name of everything in the folder at [path]. ETags are a large part of the answer, so they
@@ -102,7 +92,7 @@ internal class WebDavClient(
     ): CompletableFuture<(found: (name: String, attributes: Attributes) -> Unit) -> Unit> {
         val request = propfindRequest(path, depth = 1, properties(withETags))
         request.setHeader("Accept-Encoding", codings.accepted)
-        return http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_LIST)).thenApply { answer ->
+        return start(request, MAX_LIST).thenApply { answer ->
             { found ->
                 answer.check()
                 decoded(answer.body().inputStream(), answer.headers()).use {
@@ -126,25 +116,13 @@ internal class WebDavClient(
     }
 
     /** Null if the server does not say. */
-    fun quota(): Quota? {
-        var quota: Quota? = null
-        propfind("/", depth = 0, QUOTA) { _, properties -> quota = quotaIn(properties) }
-        return quota
-    }
+    fun quota(): Quota? = quotaIn(propfind("/", QUOTA))
 
     /** Like [quota], but does not wait. It is not tried again if anything goes wrong. */
-    fun startQuota(): CompletableFuture<Quota?> {
-        val request = propfindRequest("/", depth = 0, QUOTA)
-        return http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_ANSWER)).thenApply {
-            it.check()
-            var quota: Quota? = null
-            readProperties(it.body().inputStream()) { _, properties -> quota = quotaIn(properties) }
-            quota
-        }
-    }
+    fun startQuota(): CompletableFuture<Quota?> = startPropfind("/", QUOTA).thenApply(::quotaIn)
 
-    private fun quotaIn(properties: Properties): Quota? =
-        properties.available?.let { Quota(available = it, used = properties.used ?: 0) }
+    private fun quotaIn(answer: Properties?): Quota? =
+        answer?.available?.let { Quota(available = it, used = answer.used ?: 0) }
 
     /**
      * Reads a part of a file into the rest of [memory], from the version [etag] unless that is null. There are fewer
@@ -366,6 +344,26 @@ internal class WebDavClient(
             .header("Depth", "$depth")
             .header("Prefer", "return=minimal")
     }
+
+    /** The answer to a [request] that nobody waits for, with no more than [max] bytes. */
+    private fun start(request: HttpRequest.Builder, max: Long): CompletableFuture<HttpResponse<ByteArray>> =
+        http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), max))
+
+    /** Asks for [properties] of only what is at [path]. Null if the answer has nothing in it. */
+    private fun propfind(path: String, properties: String): Properties? {
+        var answer: Properties? = null
+        propfind(path, depth = 0, properties) { _, found -> answer = found }
+        return answer
+    }
+
+    /** Like [propfind], but does not wait. */
+    private fun startPropfind(path: String, properties: String): CompletableFuture<Properties?> =
+        start(propfindRequest(path, depth = 0, properties), MAX_ANSWER).thenApply {
+            it.check()
+            var answer: Properties? = null
+            readProperties(it.body().inputStream()) { _, found -> answer = found }
+            answer
+        }
 
     private fun propfind(path: String, depth: Int, properties: String, found: (String, Properties) -> Unit) {
         val request = propfindRequest(path, depth, properties)

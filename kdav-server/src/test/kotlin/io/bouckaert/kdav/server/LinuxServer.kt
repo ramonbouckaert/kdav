@@ -1,6 +1,8 @@
 package io.bouckaert.kdav.server
 
 import io.bouckaert.kdav.PasswordHash
+import io.bouckaert.kdav.javaCommand
+import io.bouckaert.kdav.testRoot
 import java.net.Socket
 import java.net.URI
 import java.net.http.HttpClient
@@ -15,9 +17,6 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
-
-/** Where storage tests run. It must be on ZFS. */
-internal val testRoot: Path = Path.of(System.getenv("KDAV_TEST_ROOT") ?: "/kdavtest")
 
 /**
  * The real server, run by root as far as it can tell. It is in a user namespace, where an ordinary user can act
