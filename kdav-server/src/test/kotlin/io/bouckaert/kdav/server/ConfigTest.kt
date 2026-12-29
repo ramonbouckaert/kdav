@@ -62,10 +62,10 @@ class ConfigTest {
         assertEquals(0, bob.user.systemUser!!.id)
         assertEquals(LoginMethod.entries.toSet(), bob.methods)
         val (read, write) = bob.user.allowed!!
-        assertEquals(setOf(Privilege.Read), read.privileges)
+        assertEquals(setOf(Privilege.ReadContent, Privilege.ReadProperties), read.privileges)
         val paths = listOf("/", "/a.b/", "/a.b/x\ny", "/a", "/a-b/", "/c/a.b/").filter { read.paths!!.matches(it) }
         assertEquals(listOf("/", "/a.b/", "/a.b/x\ny"), paths)
-        assertEquals(Privilege.entries.toSet() - Privilege.Read, write.privileges)
+        assertEquals(Privilege.entries.toSet() - read.privileges, write.privileges)
         assertNull(write.paths)
     }
 
@@ -80,7 +80,10 @@ class ConfigTest {
             "write-content" to Privilege.WriteContent, "write-properties" to Privilege.WriteProperties,
             "bind" to Privilege.Bind, "unbind" to Privilege.Unbind,
         )
-        val single = parts + mapOf("read" to Privilege.Read, "write-acl" to Privilege.WriteAcl)
+        val single = parts + mapOf(
+            "read-content" to Privilege.ReadContent, "list" to Privilege.ReadProperties,
+            "write-acl" to Privilege.WriteAcl,
+        )
         for ((name, privilege) in single) {
             assertEquals(listOf(setOf(privilege)), allowed("""{ "actions": ["$name"] }"""), name)
         }

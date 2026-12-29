@@ -43,6 +43,17 @@ internal class Exchange(
     suspend fun find(vararg privileges: Privilege): Resource =
         findIfThere(*privileges)?.takeIf { target.canName(it.isCollection) } ?: notFound()
 
+    /**
+     * The target, which must exist, and which the user must be allowed to open. For a collection that is to list it,
+     * and for anything else to read its content.
+     */
+    suspend fun findToOpen(): Resource {
+        val resource = store.find(target.path, urls)
+        val isCollection = resource?.isCollection ?: target.hasTrailingSlash
+        rights.require(target, resource, if (isCollection) Privilege.ReadProperties else Privilege.ReadContent)
+        return resource?.takeIf { target.canName(it.isCollection) } ?: notFound()
+    }
+
     /** What is at the target, if anything is. The user must have all of [privileges] for that. */
     suspend fun findIfThere(vararg privileges: Privilege): Resource? {
         rights.requireNotDenied(target, *privileges) // whether or not there is anything there
@@ -51,9 +62,9 @@ internal class Exchange(
 
     /** What is at the [target], which the user must be allowed to read. */
     suspend fun findReadable(target: Target = this.target): Described {
-        rights.requireNotDenied(target, Privilege.Read)
+        rights.requireNotDenied(target, Privilege.ReadProperties)
         val resource = resources.find(target.path)?.takeIf { target.canName(it.isCollection) } ?: notFound()
         if (resource.isReadable) return resource
-        throw MissingPrivilegesException(resource.href, Privilege.Read)
+        throw MissingPrivilegesException(resource.href, Privilege.ReadProperties)
     }
 }

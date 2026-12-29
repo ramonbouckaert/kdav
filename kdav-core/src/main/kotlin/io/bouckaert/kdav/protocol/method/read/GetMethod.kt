@@ -1,6 +1,5 @@
 package io.bouckaert.kdav.protocol.method.read
 
-import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.protocol.content.sendContent
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.failure.forbidden
@@ -16,7 +15,7 @@ internal class GetMethod(override val name: HttpMethod) : DavMethod {
     override val takesBody = false
 
     override suspend fun Exchange.answer() {
-        val resource = find(Privilege.Read)
+        val resource = findToOpen()
         if (resource.isCollection) {
             when (call.request.queryParameters["action"]) {
                 "davmount" -> return sendMountDocument()

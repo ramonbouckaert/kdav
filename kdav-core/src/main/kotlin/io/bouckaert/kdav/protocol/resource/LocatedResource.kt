@@ -27,7 +27,7 @@ internal class LocatedResource(
     override val isCollection: Boolean get() = resource.isCollection
     override val id: UUID? get() = resource.id
     override val redirect: Redirect? get() = resource.redirect
-    override val isReadable: Boolean get() = user.has(Privilege.Read, resource)
+    override val isReadable: Boolean get() = user.has(Privilege.ReadProperties, resource)
     override val names: Set<QName> get() = live.names + resource.properties.keys
     override val namesNotInAll: Set<QName> get() = live.namesNotInAll
     override val liveNames: Set<QName>

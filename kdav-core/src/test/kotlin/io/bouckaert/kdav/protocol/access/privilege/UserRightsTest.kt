@@ -2,7 +2,8 @@ package io.bouckaert.kdav.protocol.access.privilege
 
 import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.Privilege.Bind
-import io.bouckaert.kdav.Privilege.Read
+import io.bouckaert.kdav.Privilege.ReadContent
+import io.bouckaert.kdav.Privilege.ReadProperties
 import io.bouckaert.kdav.Privilege.Unbind
 import io.bouckaert.kdav.Privilege.WriteAcl
 import io.bouckaert.kdav.Privilege.WriteContent
@@ -24,10 +25,11 @@ class UserRightsTest {
         val update = arrayOf("Content-Type" to "application/x-sabredav-partialupdate", "X-Update-Range" to "append")
         val patch = "<propertyupdate xmlns='DAV:'><set><prop><x/></prop></set></propertyupdate>"
         val isDenied: Map<String, Pair<Set<Privilege>, suspend WebDavTestScope.() -> Int>> = mapOf(
-            "OPTIONS" to (setOf(Read) to { status("OPTIONS", "/a") }),
-            "GET" to (setOf(Read) to { status("GET", "/a") }),
-            "GET of a mount document" to (setOf(Read) to { status("GET", "/c/?action=davmount") }),
-            "PROPFIND" to (setOf(Read) to { status("PROPFIND", "/") }),
+            "OPTIONS" to (setOf(ReadProperties) to { status("OPTIONS", "/a") }),
+            "GET" to (setOf(ReadContent) to { status("GET", "/a") }),
+            "GET of a collection" to (setOf(ReadProperties) to { status("GET", "/c/") }),
+            "GET of a mount document" to (setOf(ReadProperties) to { status("GET", "/c/?action=davmount") }),
+            "PROPFIND" to (setOf(ReadProperties) to { status("PROPFIND", "/") }),
             "PUT over a file" to (setOf(WriteContent) to { status("PUT", "/a", body = "new") }),
             "PUT" to (setOf(Bind) to { status("PUT", "/new", body = "new") }),
             "PATCH" to (setOf(WriteContent) to { status("PATCH", "/a", *update, body = "new") }),
@@ -38,29 +40,32 @@ class UserRightsTest {
             "PROPPATCH" to (setOf(WriteProperties) to { status("PROPPATCH", "/a", body = patch) }),
             "LOCK of a file" to (setOf(WriteContent) to { status("LOCK", "/a", body = lockInfo()) }),
             "LOCK" to (setOf(Bind) to { status("LOCK", "/new", body = lockInfo()) }),
-            "COPY" to (setOf(Read, Bind) to { transfer("COPY", "/a", "/new").status.value }),
-            "COPY over a file" to
-                (setOf(Read, WriteContent, WriteProperties) to { transfer("COPY", "/a", "/b").status.value }),
+            "COPY" to (setOf(ReadContent, ReadProperties, Bind) to { transfer("COPY", "/a", "/new").status.value }),
+            "COPY over a file" to (setOf(ReadContent, ReadProperties, WriteContent, WriteProperties) to {
+                transfer("COPY", "/a", "/b").status.value
+            }),
             "COPY over a collection" to
-                (Privilege.entries.toSet() - WriteAcl to { transfer("COPY", "/c", "/d").status.value }),
+                (Privilege.entries.toSet() - WriteAcl - ReadContent to { transfer("COPY", "/c", "/d").status.value }),
             "MOVE" to (setOf(Bind, Unbind) to { transfer("MOVE", "/a", "/new").status.value }),
             "MOVE over a file" to (setOf(Bind, Unbind) to { transfer("MOVE", "/a", "/b").status.value }),
-            "BIND" to (setOf(Read, Bind) to { changeBinding("BIND", "/", "new", "/a").status.value }),
-            "BIND over a file" to
-                (setOf(Read, Bind, Unbind) to { changeBinding("BIND", "/", "b", "/a").status.value }),
+            "BIND" to
+                (setOf(ReadContent, ReadProperties, Bind) to { changeBinding("BIND", "/", "new", "/a").status.value }),
+            "BIND over a file" to (setOf(ReadContent, ReadProperties, Bind, Unbind) to {
+                changeBinding("BIND", "/", "b", "/a").status.value
+            }),
             "REBIND" to (setOf(Bind, Unbind) to { changeBinding("REBIND", "/", "new", "/a").status.value }),
             "UNBIND" to (setOf(Unbind) to { changeBinding("UNBIND", "/", "a").status.value }),
             "ORDERPATCH" to (setOf(WriteProperties) to { orderpatch("/", place("a", "<last/>")).status.value }),
             "PUT over a file at a position" to (setOf(WriteContent, Bind) to {
                 status("PUT", "/a", "Position" to "last", body = "new")
             }),
-            "REPORT" to (setOf(Read) to { status("REPORT", "/a", body = "<expand-property xmlns='DAV:'/>") }),
+            "REPORT" to (setOf(ReadProperties) to { status("REPORT", "/a", body = "<expand-property xmlns='DAV:'/>") }),
             "ACL" to (setOf(WriteAcl) to {
                 val owner = "<principal><property><owner/></property></principal>"
                 val privileges = "<privilege><read/></privilege><privilege><write/></privilege>"
                 status("ACL", "/a", body = "<acl xmlns='DAV:'><ace>$owner<grant>$privileges</grant></ace></acl>")
             }),
-            "any method on a reference" to (setOf(Read) to { status("DELETE", "/ref") }),
+            "any method on a reference" to (setOf(ReadProperties) to { status("DELETE", "/ref") }),
             "MKREDIRECTREF" to (setOf(Bind) to { changeRedirect("MKREDIRECTREF", "/new", "/a").status.value }),
             "UPDATEREDIRECTREF" to (setOf(WriteProperties) to {
                 changeRedirect("UPDATEREDIRECTREF", "/ref", "/b", null, toReference).status.value

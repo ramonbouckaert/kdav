@@ -144,11 +144,17 @@ internal enum class MethodName(val method: LoginMethod) {
     Basic(LoginMethod.Basic),
 }
 
-/** The names that RFC 3744 section 3 gives them. */
+/** The names that RFC 3744 section 3 gives them, and two for the parts of `read`, which has none there. */
 @Serializable
 internal enum class ActionName(vararg privileges: Privilege) {
     @SerialName("read")
-    Read(Privilege.Read),
+    Read(Privilege.ReadContent, Privilege.ReadProperties),
+
+    @SerialName("read-content")
+    ReadContent(Privilege.ReadContent),
+
+    @SerialName("list")
+    ListAndDescribe(Privilege.ReadProperties),
 
     /** Not to give others access, which is not a part of this in the RFC either. */
     @SerialName("write")

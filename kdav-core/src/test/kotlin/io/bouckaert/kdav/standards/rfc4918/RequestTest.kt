@@ -102,7 +102,8 @@ class RequestTest {
      */
     @Test
     fun `8_1 8_5 and 10_6 who may not do something gets 403 whatever else is wrong`() {
-        val reader = userWithout("reader", Privilege.entries.toSet() - Privilege.Read)
+        val reading = setOf(Privilege.ReadContent, Privilege.ReadProperties)
+        val reader = userWithout("reader", Privilege.entries.toSet() - reading)
         webDavTest(user = { call -> reader.takeIf { "X-Reader" in call.request.headers } }) {
             for (path in listOf("/a", "/b")) send("PUT", path, "x")
             lockToken("/a")

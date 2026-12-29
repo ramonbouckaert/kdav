@@ -15,7 +15,7 @@ internal suspend fun ResourceStore.find(path: ResourcePath, urls: Urls): Resourc
     if (e.reason != Reason.NotPermitted) throw e
     val found = generateSequence(path) { if (it.isRoot) null else it.parent }.drop(1).toList()
         .firstOrNull { isFound(it) } ?: throw e
-    throw MissingPrivilegesException(urls.href(found, isCollection = true), Privilege.Read)
+    throw MissingPrivilegesException(urls.href(found, isCollection = true), Privilege.ReadProperties)
 }
 
 private suspend fun ResourceStore.isFound(path: ResourcePath): Boolean = try {

@@ -126,7 +126,7 @@ class PrincipalTest {
 
     @Test
     fun `a user who is denied reading cannot read principals`() = webDavTest(
-        user = { userWithout("alice", setOf(Privilege.Read)) },
+        user = { userWithout("alice", setOf(Privilege.ReadProperties)) },
     ) {
         assertEquals(403, send("PROPFIND", "/.kdav-principals/users/${SystemUser.process.id}").status.value)
     }

@@ -47,14 +47,19 @@ internal class AllowedPaths(private val files: ResourceFiles, private val rules:
         if (!privileges.all { allows(path, isDirectory, it) }) throw StoreException(Reason.NotPermitted)
     }
 
+    /** Fails unless the user may know all that there is to [entry] itself: its properties, and what is in a file. */
+    fun requireReadable(entry: Entry) {
+        require(entry, Privilege.ReadProperties)
+        if (!entry.isDirectory) require(entry, Privilege.ReadContent)
+    }
+
     /**
      * Fails if the user could do more with something at [target] than at [source], where it is now. Another path would
      * otherwise be a way around the rules.
      */
     fun requireNoMore(source: Path, target: Path, isDirectory: Boolean) {
-        val isMore = (everything - ofCollections).any {
-            allows(target, isDirectory, it) && !allows(source, isDirectory, it)
-        }
+        val relevant = everything - ofCollections - if (isDirectory) setOf(Privilege.ReadContent) else emptySet()
+        val isMore = relevant.any { allows(target, isDirectory, it) && !allows(source, isDirectory, it) }
         if (isMore) throw StoreException(Reason.NotPermitted)
     }
 

@@ -22,7 +22,7 @@ internal object OptionsMethod : DavMethod {
     override val takesBody = false
 
     override suspend fun Exchange.answer() {
-        val resource = findIfThere(Privilege.Read)
+        val resource = findIfThere(Privilege.ReadProperties)
         call.response.header(HttpHeaders.DAV, ComplianceClasses.of(resource))
         if (resource != null) call.response.header("DASL", GRAMMARS)
         call.response.header("MS-Author-Via", "DAV") // tells Microsoft's clients to use WebDAV (MS-WDVSE section 2.2.2)

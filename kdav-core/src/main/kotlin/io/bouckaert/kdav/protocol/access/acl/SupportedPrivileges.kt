@@ -6,7 +6,7 @@ import io.bouckaert.kdav.storage.Access
 /** The privileges that there are. Each has others in it. */
 internal object SupportedPrivileges {
     private val read = SupportedPrivilege(
-        Privilege.Read.label, "Read, or list a collection", false,
+        Access.Read.privilege, "Read, or list a collection", false,
         SupportedPrivilege("read-acl", "Read who has access", true),
         SupportedPrivilege("read-current-user-privilege-set", "Read what access you have", true),
     )
@@ -40,4 +40,4 @@ internal object SupportedPrivileges {
 }
 
 /** The privilege that stands for this. */
-internal val Access.privilege: String get() = if (this == Access.Read) Privilege.Read.label else "write"
+internal val Access.privilege: String get() = if (this == Access.Read) "read" else "write"

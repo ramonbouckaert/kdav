@@ -48,7 +48,7 @@ internal class FileBindingStore(
         if (source.isDirectory) throw StoreException(Reason.IsCollection) // a directory cannot have hard links
         val target = files.newMember(to)
         // Or they could give others what they may not have themselves.
-        paths.require(source, Privilege.Read)
+        paths.requireReadable(source)
         paths.require(target, isDirectory = false, Privilege.Bind)
         paths.requireNoMore(source.path, target, isDirectory = false)
         coordinator.changeAffected({ renaming.find(source.path, target) }) { rename ->

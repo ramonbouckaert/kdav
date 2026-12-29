@@ -62,7 +62,7 @@ internal class DirectoryWatchStore(
     }
 
     private fun isReadable(directory: Entry) =
-        paths.allows(directory.path, isDirectory = true, Privilege.Read) &&
+        paths.allows(directory.path, isDirectory = true, Privilege.ReadProperties) &&
             fileSystem.permissions.allows(directory, Access.Read)
 
     private companion object {

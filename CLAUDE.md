@@ -150,6 +150,8 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
   member too if it is about a whole collection. For `Bind` and `Unbind`, what counts is the path of what is added or
   removed. `Resource.allowed` of a collection can only say that they may be possible in there, so the store has to
   check them. Whatever gives a file another path also needs `requireNoMore`, or that would be a way around the rules.
+  `ReadProperties` is to list a collection or see a file's properties, and `ReadContent` to open a file. For clients
+  both are `DAV:read`, because RFC 3744 has only that. Whatever passes on a whole file needs both (`requireReadable`).
 - The `check` and `update` callbacks run while those are held, so preconditions are evaluated right before the change.
 - On datasets with `normalization` or `casesensitivity=insensitive`, a file is found by several names. Compare paths
   only after `ResourceFiles` has given the stored spelling.

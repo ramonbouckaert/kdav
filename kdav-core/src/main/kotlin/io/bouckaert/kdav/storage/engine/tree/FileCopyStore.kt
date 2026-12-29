@@ -44,7 +44,7 @@ internal class FileCopyStore(
         // Checked again when the copy is complete. Checking now saves a pointless copy.
         check(describer.describe(source), existing?.let { describer.describe(it) })
         val isUpdate = existing != null && existing.isDirectory == source.isDirectory
-        paths.require(source, Privilege.Read)
+        paths.requireReadable(source)
         if (isUpdate) paths.require(existing, Privilege.WriteContent, Privilege.WriteProperties)
         else paths.require(target, source.isDirectory, Privilege.Bind)
         placement.requireToken(source, existing, target, to, lockTokens)

@@ -34,7 +34,8 @@ internal class UserRights(private val store: ResourceStore, private val user: Us
         fail(href, privileges.filter { user.isDenied(it) })
 
     private fun fail(href: String, missing: List<Privilege>) {
-        if (missing.isNotEmpty()) throw MissingPrivilegesException(missing.map { MissingPrivilege(href, it) })
+        if (missing.isEmpty()) return
+        throw MissingPrivilegesException(missing.map { MissingPrivilege(href, it) }.distinct())
     }
 
     override fun expect(target: Target, privilege: Privilege) {
@@ -47,6 +48,6 @@ internal class UserRights(private val store: ResourceStore, private val user: Us
             val collection = urls.href(refusal.member.path.parent, isCollection = true)
             return listOf(MissingPrivilege(collection, Privilege.Unbind))
         }
-        return needed.filter { it.privilege != Privilege.Read.label }.ifEmpty { needed }.distinct()
+        return needed.filter { it.privilege != Privilege.ReadProperties.label }.ifEmpty { needed }.distinct()
     }
 }

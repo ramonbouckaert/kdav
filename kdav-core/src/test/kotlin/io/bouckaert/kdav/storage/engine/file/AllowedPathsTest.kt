@@ -3,7 +3,8 @@ package io.bouckaert.kdav.storage.engine.file
 import io.bouckaert.kdav.AccessRule
 import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.Privilege.Bind
-import io.bouckaert.kdav.Privilege.Read
+import io.bouckaert.kdav.Privilege.ReadContent
+import io.bouckaert.kdav.Privilege.ReadProperties
 import io.bouckaert.kdav.Privilege.Unbind
 import io.bouckaert.kdav.Privilege.WriteAcl
 import io.bouckaert.kdav.Privilege.WriteContent
@@ -40,6 +41,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AllowedPathsTest {
@@ -71,15 +73,15 @@ class AllowedPathsTest {
 
     /** There are the files `/a`, `/b`, `/c/x`, `/c/z`, `/d/x` and `/d/y`, and the redirect `/ref`. */
     private val requests: Map<String, Case> = mapOf(
-        "OPTIONS" to Case(Read to "/a") { send("OPTIONS", "/a") },
-        "GET" to Case(Read to "/a") { send("GET", "/a") },
-        "HEAD" to Case(Read to "/a") { send("HEAD", "/a") },
-        "GET of a collection" to Case(Read to "/c/") { send("GET", "/c/") },
-        "GET without the slash" to Case(Read to "/c/") { send("GET", "/c") },
-        "GET of a member" to Case(Read to "/c/x") { send("GET", "/c/x") },
-        "GET of a reference" to Case(Read to "/ref") { send("GET", "/ref") },
-        "PROPFIND" to Case(Read to "/") { send("PROPFIND", "/") { headers["Depth"] = "0" } },
-        "REPORT" to Case(Read to "/a") { send("REPORT", "/a", "<expand-property xmlns='DAV:'/>") },
+        "OPTIONS" to Case(ReadProperties to "/a") { send("OPTIONS", "/a") },
+        "GET" to Case(ReadContent to "/a") { send("GET", "/a") },
+        "HEAD" to Case(ReadContent to "/a") { send("HEAD", "/a") },
+        "GET of a collection" to Case(ReadProperties to "/c/") { send("GET", "/c/") },
+        "GET without the slash" to Case(ReadProperties to "/c/") { send("GET", "/c") },
+        "GET of a member" to Case(ReadContent to "/c/x") { send("GET", "/c/x") },
+        "GET of a reference" to Case(ReadProperties to "/ref") { send("GET", "/ref") },
+        "PROPFIND" to Case(ReadProperties to "/") { send("PROPFIND", "/") { headers["Depth"] = "0" } },
+        "REPORT" to Case(ReadProperties to "/a") { send("REPORT", "/a", "<expand-property xmlns='DAV:'/>") },
         "PUT" to Case(Bind to "/new") { send("PUT", "/new", "new") },
         "PUT over a file" to Case(WriteContent to "/a") { send("PUT", "/a", "new") },
         "PATCH" to Case(WriteContent to "/a") { update("/a") },
@@ -103,19 +105,22 @@ class AllowedPathsTest {
         "LOCK of a collection" to Case(WriteContent to "/d/ /d/x /d/y") { send("LOCK", "/d/", lockInfo()) },
         "DELETE" to Case(Unbind to "/a") { send("DELETE", "/a") },
         "DELETE of a collection" to Case(Unbind to "/d/ /d/x /d/y") { send("DELETE", "/d/") },
-        "COPY" to Case(Read to "/a", Bind to "/new") { transfer("COPY", "/a", "/new") },
-        "COPY over a file" to Case(Read to "/a", WriteContent to "/b", WriteProperties to "/b") {
-            transfer("COPY", "/a", "/b")
+        "COPY" to Case(ReadProperties to "/a", ReadContent to "/a", Bind to "/new") {
+            transfer("COPY", "/a", "/new")
         },
-        "COPY of a collection" to Case(Read to "/c/ /c/x /c/z", Bind to "/new/ /new/x /new/z") {
-            transfer("COPY", "/c/", "/new/")
-        },
+        "COPY over a file" to Case(
+            ReadProperties to "/a", ReadContent to "/a", WriteContent to "/b", WriteProperties to "/b",
+        ) { transfer("COPY", "/a", "/b") },
+        "COPY of a collection" to Case(
+            ReadProperties to "/c/ /c/x /c/z", ReadContent to "/c/x /c/z", Bind to "/new/ /new/x /new/z",
+        ) { transfer("COPY", "/c/", "/new/") },
         "COPY over a collection" to Case(
-            Read to "/c/ /c/x /c/z", WriteContent to "/d/ /d/x", WriteProperties to "/d/ /d/x", Bind to "/d/z",
-            Unbind to "/d/y",
+            ReadProperties to "/c/ /c/x /c/z", ReadContent to "/c/x /c/z", WriteContent to "/d/ /d/x",
+            WriteProperties to "/d/ /d/x", Bind to "/d/z", Unbind to "/d/y",
         ) { transfer("COPY", "/c/", "/d/") },
         "COPY of a file over a collection" to Case(
-            Read to "/a", WriteContent to "/d/", WriteProperties to "/d/", Bind to "/d", Unbind to "/d/ /d/x /d/y",
+            ReadProperties to "/a", ReadContent to "/a", WriteContent to "/d/", WriteProperties to "/d/",
+            Bind to "/d", Unbind to "/d/ /d/x /d/y",
         ) { transfer("COPY", "/a", "/d") },
         "MOVE" to Case(Unbind to "/a", Bind to "/new") { transfer("MOVE", "/a", "/new") },
         "MOVE over a file" to Case(Unbind to "/a /b", Bind to "/b") { transfer("MOVE", "/a", "/b") },
@@ -125,10 +130,12 @@ class AllowedPathsTest {
         "MOVE of a file over a collection" to Case(Unbind to "/a /d/ /d/x /d/y", Bind to "/d") {
             transfer("MOVE", "/a", "/d")
         },
-        "BIND" to Case(Read to "/a", Bind to "/new") { changeBinding("BIND", "/", "new", "/a") },
-        "BIND over a collection" to Case(Read to "/a", Bind to "/d", Unbind to "/d/ /d/x /d/y") {
-            changeBinding("BIND", "/", "d", "/a")
+        "BIND" to Case(ReadProperties to "/a", ReadContent to "/a", Bind to "/new") {
+            changeBinding("BIND", "/", "new", "/a")
         },
+        "BIND over a collection" to Case(
+            ReadProperties to "/a", ReadContent to "/a", Bind to "/d", Unbind to "/d/ /d/x /d/y",
+        ) { changeBinding("BIND", "/", "d", "/a") },
         "REBIND" to Case(Unbind to "/c/ /c/x /c/z", Bind to "/new/ /new/x /new/z") {
             changeBinding("REBIND", "/", "new", "/c/")
         },
@@ -193,8 +200,9 @@ class AllowedPathsTest {
 
     @Test
     fun `nothing gets to a path where the user may do more with it`() {
-        val gained = listOf(Read, WriteContent, WriteProperties, WriteAcl)
+        val gained = listOf(ReadContent, ReadProperties, WriteContent, WriteProperties, WriteAcl)
         for (lost in listOf("/a", "/c/", "/c/x")) for (privilege in gained) {
+            if (lost == "/c/" && privilege == ReadContent) continue // a collection has none
             val rules = listOf(
                 AccessRule(Privilege.entries.toSet() - privilege),
                 AccessRule(setOf(privilege), Regex("(?!${Regex.escape(lost)}$).*")),
@@ -216,7 +224,8 @@ class AllowedPathsTest {
 
     @Test
     fun `something can get to a path where the user may do less with it`() {
-        val rules = listOf(AccessRule(setOf(Bind, Unbind)), AccessRule(setOf(Read), Regex("(?!/new).*")))
+        val reading = AccessRule(setOf(ReadContent, ReadProperties), Regex("(?!/new).*"))
+        val rules = listOf(AccessRule(setOf(Bind, Unbind)), reading)
         for (method in listOf("MOVE", "BIND")) webDavTest(user = { User("a", allowed = rules) }) {
             files("a")
             val response =
@@ -229,8 +238,8 @@ class AllowedPathsTest {
     @Test
     fun `each rule adds something`() {
         val rules = listOf(
-            AccessRule(setOf(Read), Regex("/|/c/")),
-            AccessRule(setOf(Read, Bind), Regex("/c/.*x")),
+            AccessRule(setOf(ReadProperties), Regex("/|/c/")),
+            AccessRule(setOf(ReadContent, Bind), Regex("/c/.*x")),
             AccessRule(setOf(Unbind), Regex("/c/.*y")),
         )
         webDavTest(user = { User("a", allowed = rules) }) {
@@ -248,11 +257,56 @@ class AllowedPathsTest {
 
     @Test
     fun `a page offers only what can be possible in its folder`() {
-        val rules = listOf(AccessRule(setOf(Read)), AccessRule(setOf(Bind), Regex("/c/|/c/.*x")))
+        val rules = listOf(AccessRule(setOf(ReadProperties)), AccessRule(setOf(Bind), Regex("/c/|/c/.*x")))
         webDavTest(user = { User("a", allowed = rules) }) {
             files("c/d/a", "e/a")
             for (path in listOf("/c/", "/c/d/")) assertContains(text(path), " data-can=\"add\"")
             assertContains(text("/e/"), " data-can=\"\"")
+        }
+    }
+
+    @Test
+    fun `whoever may only list sees everything but content`() {
+        webDavTest(user = { User("a", allowed = listOf(AccessRule(setOf(ReadProperties)))) }) {
+            files("a", "c/x")
+            val members = propfind("/", "infinity")
+            assertEquals(listOf("/", "/a", "/c/", "/c/x"), members.hrefs.sorted())
+            for (path in members.hrefs) assertNull(members.status(path), path)
+            assertContains(send("PROPFIND", "/c/x").bodyAsText(), "<D:getcontentlength>3</D:getcontentlength>")
+            assertContains(text("/?action=rows"), "<a href=\"a\">a</a><td>1<td>")
+            assertEquals(listOf("/c/x"), found("<eq><prop><getcontentlength/></prop><literal>3</literal></eq>"))
+            for (path in listOf("/a", "/c/x", "/missing")) {
+                for (method in listOf("GET", "HEAD")) assertEquals(403, status(method, path), "$method $path")
+            }
+            assertEquals(403, status("GET", "/a", "Range" to "bytes=0-0"))
+            assertEquals(listOf("/a" to "read"), neededPrivileges(send("GET", "/a")))
+        }
+    }
+
+    @Test
+    fun `whoever may only read content has to know where it is`() {
+        webDavTest(user = { User("a", allowed = listOf(AccessRule(setOf(ReadContent)))) }) {
+            files("a", "c/x")
+            assertEquals("c/x", text("/c/x"))
+            for (path in listOf("/", "/c/")) {
+                for (method in listOf("GET", "PROPFIND", "REPORT", "SEARCH")) {
+                    assertEquals(403, status(method, path), "$method $path")
+                }
+            }
+            assertEquals(403, status("PROPFIND", "/a"))
+        }
+    }
+
+    @Test
+    fun `an empty collection can get to where files can be read`() {
+        val rules = listOf(
+            AccessRule(Privilege.entries.toSet() - ReadContent), AccessRule(setOf(ReadContent), Regex("/new/.*")),
+        )
+        webDavTest(user = { User("a", allowed = rules) }) {
+            files("c/x")
+            directory.resolve("d").createDirectory()
+            assertTrue(transfer("MOVE", "/c/", "/new/").isRefused())
+            assertEquals(201, transfer("MOVE", "/d/", "/new/").status.value)
         }
     }
 
@@ -268,19 +322,20 @@ class AllowedPathsTest {
     @Test
     fun `privileges are reported as they are at the path`() {
         val rules = listOf(
-            AccessRule(setOf(Read)),
+            AccessRule(setOf(ReadProperties)),
+            AccessRule(setOf(ReadContent), Regex("/[abc]")),
             AccessRule(setOf(WriteContent, WriteProperties, Bind, Unbind), Regex("/|/a")),
             AccessRule(setOf(WriteAcl), Regex("/b")),
         )
         webDavTest(user = { User("a", allowed = rules) }) {
-            files("a", "b", "c")
+            files("a", "b", "c", "d")
             val body = "<propfind xmlns='DAV:'><prop><current-user-privilege-set/></prop></propfind>"
             suspend fun privileges(path: String) = Regex("<D:privilege><D:([a-z-]*)/>")
                 .findAll(send("PROPFIND", path, body) { headers["Depth"] = "0" }.bodyAsText())
                 .map { it.groupValues[1] }.toList()
             val expected = mapOf(
                 "/" to listOf("read", "write"), "/a" to listOf("read", "write"), "/b" to listOf("read", "write-acl"),
-                "/c" to listOf("read"),
+                "/c" to listOf("read"), "/d" to emptyList(), // only a part of it
             )
             assertEquals(expected, expected.mapValues { privileges(it.key) })
         }
@@ -471,5 +526,11 @@ class AllowedPathsTest {
         val adding = store.actingAs(User("a", allowed = listOf(AccessRule(setOf(Bind)))))
         val refusal = assertFailsWith<StoreException> { adding.bind(file, path("new")) { _, _ -> } }
         assertEquals(Reason.NotPermitted, refusal.reason)
+        val listing = store.actingAs(User("a", allowed = listOf(AccessRule(setOf(ReadProperties, Bind)))))
+        for (request in listOf<suspend () -> Any?>(
+            { listing.open(file) },
+            { listing.bind(file, path("new")) { _, _ -> } },
+            { listing.copy(file, path("new"), recurse = true) { _, _ -> } },
+        )) assertEquals(Reason.NotPermitted, assertFailsWith<StoreException> { request() }.reason)
     }
 }

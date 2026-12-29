@@ -74,7 +74,7 @@ internal class Listing(
     fun sortedRows(members: List<Member>): List<String> =
         members.map { row(it) }.sortedWith(order.comparator).map { it.toHtml(::sizeText, ::timeText) }
 
-    private fun row(member: Member) = Row(member, isReadable = user.has(Privilege.Read, member.resource))
+    private fun row(member: Member) = Row(member, isReadable = user.has(Privilege.ReadProperties, member.resource))
 
     /** Links to collections repeat the order. The script does that itself, because it can change that. */
     private val linkQuery: String get() = if (isSorted) order.query else ""

@@ -144,19 +144,21 @@ into the folder `photos` and add JPEG files to it, but cannot open, change or de
 
 ```json
 "allow": [
-  { "actions": ["read"], "paths": "/|/photos/" },
+  { "actions": ["list"], "paths": "/|/photos/.*" },
   { "actions": ["bind"], "paths": "/photos/[^/]*\\.jpg" }
 ]
 ```
 
 | Action | Meaning |
 |---|---|
-| `read` | Open a file, or list a folder |
+| `list` | List a folder, and see the size, date and other properties of a file, but not what is in it |
+| `read-content` | Open a file |
+| `read` | Both of these. Copying needs both too |
 | `bind` | Add a file or folder that is not there yet, with its content |
 | `unbind` | Delete it, or move it away |
 | `write-content` | Change the content of a file that is there already, and lock it |
 | `write-properties` | Change its properties, such as its date |
-| `write` | The last four together |
+| `write` | `bind`, `unbind`, `write-content` and `write-properties` together |
 | `write-acl` | Change who has access. This is not a part of `write` |
 
 - The path starts at `root`, like `/photos/2026/a.jpg`. That of a folder ends with a slash, and `/` is the `root`
@@ -164,9 +166,9 @@ into the folder `photos` and add JPEG files to it, but cannot open, change or de
 - The expression has to match all of the path, so `/photos/` alone does not include what is in there. It has the
   [syntax of Java](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/regex/Pattern.html), and in
   JSON, each backslash has to be there twice.
-- To look in a folder, users need `read` for its path. Without that for `/`, they cannot start at the top, but have to
-  know the URL of something that they may read. In a folder that they may look in, they see the names of all files, but
-  nothing else about those that they may not read.
+- To look in a folder, users need `list` for its path. Without that for `/`, they cannot start at the top, but have to
+  know the URL of something that they may use. In a folder that they may look in, they see the names of all files, but
+  nothing else about those whose own path is not allowed.
 - To add, rename or delete a file, what counts is its own path, and not that of the folder that it is in. Renaming needs
   `unbind` for the old path and `bind` for the new one. If a user may delete a folder, but not everything in it, the
   rest stays.

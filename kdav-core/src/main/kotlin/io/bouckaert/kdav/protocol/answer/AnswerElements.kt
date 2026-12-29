@@ -50,5 +50,5 @@ internal fun XmlWriter.propertiesOrUnreadable(request: PropertyRequest, resource
 /** Says that the user may not read [resource]. */
 internal fun XmlWriter.unreadable(resource: Described) {
     status(HttpStatusCode.Forbidden)
-    element(dav("error")) { needPrivileges(MissingPrivilege(resource.href, Privilege.Read)) }
+    element(dav("error")) { needPrivileges(MissingPrivilege(resource.href, Privilege.ReadProperties)) }
 }

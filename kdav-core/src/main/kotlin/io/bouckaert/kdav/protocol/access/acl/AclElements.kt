@@ -30,7 +30,9 @@ internal fun XmlWriter.supportedPrivilege(privilege: SupportedPrivilege) {
 internal fun XmlWriter.currentPrivileges(user: User?, resource: Resource) {
     val canWrite = resource.allowed
         .containsAll(listOf(Privilege.WriteContent, Privilege.WriteProperties, Privilege.Bind, Privilege.Unbind))
-    if (user.has(Privilege.Read, resource)) privilege(Access.Read.privilege)
+    val canRead = user.has(Privilege.ReadProperties, resource) &&
+        (resource.isCollection || user.has(Privilege.ReadContent, resource))
+    if (canRead) privilege(Access.Read.privilege)
     if (canWrite && Access.Write in resource.access) privilege(Access.Write.privilege)
     if (user.has(Privilege.WriteAcl, resource)) privilege(Privilege.WriteAcl.label)
 }

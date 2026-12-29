@@ -64,7 +64,7 @@ internal suspend fun Exchange.respondRepresentation(
     status: HttpStatusCode,
     expected: Resource? = null,
 ): Boolean {
-    if (!call.preferences.wantsRepresentation || user.isDenied(Privilege.Read)) return false
+    if (!call.preferences.wantsRepresentation || user.isDenied(Privilege.ReadContent)) return false
     // Many clients read nothing until they have sent everything. Sending them a large file before then would
     // leave both sides waiting, so a long upload that has been refused gets only the status.
     if (call.request.receiveChannel().discard(MAX_DISCARDED_BODY + 1) > MAX_DISCARDED_BODY) return false

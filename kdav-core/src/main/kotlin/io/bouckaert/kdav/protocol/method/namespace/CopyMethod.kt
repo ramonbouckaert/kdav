@@ -15,7 +15,8 @@ internal object CopyMethod : DavMethod {
     override val takesBody = false
 
     override suspend fun Exchange.answer() {
-        val resource = find(Privilege.Read)
+        val resource = find(Privilege.ReadProperties)
+        if (!resource.isCollection) rights.require(target, resource, Privilege.ReadContent)
         val recurse = call.isInfinite ?: if (resource.isCollection) badRequest() else true
         transfer(resource) { destination, check ->
             val parent = store.find(destination.path.parent, urls)

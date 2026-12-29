@@ -15,7 +15,8 @@ import io.ktor.server.response.respond
  */
 internal suspend fun Exchange.redirect(found: FoundRedirect, below: Int) {
     val isTarget = found.path == target.path
-    rights.require(Target(found.path, hasTrailingSlash = !isTarget || target.hasTrailingSlash), Privilege.Read)
+    val reached = Target(found.path, hasTrailingSlash = !isTarget || target.hasTrailingSlash)
+    rights.require(reached, Privilege.ReadProperties)
     val reference = urls.server + urls.href(found.path, isCollection = false)
     val location = found.redirect.location(reference, endOfPath(call.request.uri, below))
     call.response.header(HttpHeaders.Location, location)
