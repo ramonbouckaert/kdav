@@ -447,6 +447,15 @@ internal class WebDavClient(
 
     private val HttpResponse<*>.etag: String? get() = headers().firstValue("ETag").orElse(null)?.takeIfStrong()
 
+    /**
+     * This computer is going to sleep. Whoever waits for the server gets an error at once, and so does everybody else
+     * until [resume], mostly a [PausedException].
+     */
+    fun pause() = http.pause()
+
+    /** This computer is awake again. */
+    fun resume() = http.resume()
+
     override fun close() = http.close()
 
     private companion object {

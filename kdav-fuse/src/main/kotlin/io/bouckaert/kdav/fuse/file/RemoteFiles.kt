@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
+import io.bouckaert.kdav.fuse.client.PausedException
 import io.bouckaert.kdav.fuse.client.Quota
 import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
@@ -155,10 +156,12 @@ internal class RemoteFiles(
         try {
             file.flush()
         } finally {
-            synchronized(open) {
+            val isLast = synchronized(open) {
                 file.handles -= handle
-                if (file.handles.isEmpty()) open.remove(file.path, file)
+                file.handles.isEmpty().also { if (it) open.remove(file.path, file) }
             }
+            // Nobody would wait for that anymore, so it could come after what another program writes.
+            if (isLast) file.forgetUnsent()
         }
     }
 
@@ -320,8 +323,12 @@ internal class RemoteFiles(
         timer.scheduleWithFixedDelay(Housekeeping(this)::run, PERIOD, PERIOD, TimeUnit.SECONDS)
     }
 
-    /** Sends everything that has been written. */
-    fun settle() = settleIn("/")
+    /** Sends everything that has been written, unless this computer is going to sleep. */
+    fun settle() = try {
+        settleIn("/")
+    } catch (_: PausedException) {
+        // There is nothing that could be sent now.
+    }
 
     override fun close() {
         settle()

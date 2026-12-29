@@ -200,6 +200,8 @@ those, or anything that happens for each request. The packages know only those b
   open, and `Handle` is one of these programs.
 - `mount` is FUSE. `KdavOperations` translates between the kernel and `RemoteFiles`, and `Native` has what jFUSE lacks,
   by reflection and offsets into the structures of libfuse. Check these after every update of jFUSE.
+- `sleep` knows none of these. `SleepWatch` hears from logind when the computer goes to sleep, through libsystemd and
+  the foreign function API, and `Main` has it call `pause` and `resume` of `WebDavClient`.
 
 Rules that are easy to break:
 
@@ -207,6 +209,15 @@ Rules that are easy to break:
   or a `BodyPublisher`, runs on the one thread that serves all connections, and must not block.
 - A request is repeated only if the connection was lost, never after an answer, and only if it can do no harm the second
   time: not if it appends, creates, moves or deletes. The server may have done it already.
+- Linux cannot freeze a program that waits for an answer of ours, and then the computer does not go to sleep. So between
+  `pause` and `resume` nothing may wait, whatever it is for: `Http` ends all requests and refuses others. That is a
+  `PausedException` if the request was not sent or can be sent again, and otherwise the same error as for a lost
+  connection. `OpenFile` keeps what it could not send because of that, and everything that depends on it has to fail
+  until it is sent. If the last program closes the file before that, it is told that this is lost, so it must not be
+  sent later. After `resume`, there is no network for a few seconds, so whatever cannot connect tries again.
+- `SleepWatch` holds up the computer until `pause` is done, so that must be quick. It believes only what logind says
+  when it asks, because a signal can be old, or from anybody. All this is not enough if `kdav-fuse` is frozen before
+  the programs, or together with them, so it has to be a system service (README).
 - A write says which version it knows (`If-Match`). If there is another, it is done nevertheless, as on a disk, but then
   the kernel must not keep what it has of the file. What depends on the rest of the file, like making it shorter, or
   replaces another one is not done then.
@@ -299,4 +310,5 @@ Rules that are easy to break:
 - `TestServer` in `kdav-fuse` is a real server. Its `directory`, changed behind its back, plays the other computers, and
   `beforeNext` does that just when a request arrives. `FakeServer` gives answers that kdav never would. `MountTest` goes
   through the kernel. Tests must not map files of a mount into their own memory: if anything goes wrong, Java crashes.
+- `SleepTest` runs `kdav-fuse` with a `FakeLogind` on a D-Bus of its own, so the computer of the tests never sleeps.
 - `LinuxServer` in `kdav-server` starts the real server in a user namespace, to test acting as several Linux users.

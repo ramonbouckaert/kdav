@@ -6,9 +6,13 @@ import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import io.bouckaert.kdav.fuse.file.RemoteFiles
 import io.bouckaert.kdav.fuse.mount.Mount
+import io.bouckaert.kdav.fuse.sleep.Logind
+import io.bouckaert.kdav.fuse.sleep.SleepWatch
+import io.bouckaert.kdav.fuse.sleep.SystemdLibrary
 import org.cryptomator.jfuse.api.FuseMountFailedException
 import java.io.IOException
 import java.nio.file.Path
+import java.security.Security
 import kotlin.io.path.useLines
 import kotlin.system.exitProcess
 
@@ -28,6 +32,8 @@ fun main(vararg arguments: String) {
 private class Failed(override val message: String) : Exception()
 
 private fun run(options: Options) {
+    // Without a network, there are no names. Java would remember that for 10 seconds, and we wait for the network.
+    Security.setProperty("networkaddress.cache.negative.ttl", "0")
     val url = options.url
     val login = options.user?.let {
         Login(it, readPassword(it, options.passwordFile), isSecure = url.scheme == "https")
@@ -43,6 +49,7 @@ private fun run(options: Options) {
         throw Failed("Cannot mount at ${options.folder}") // libfuse has already said why
     }
     files.keepSmall()
+    SystemdLibrary.load()?.let { SleepWatch({ Logind(it) }, client::pause, client::resume).start() }
     // SIGTERM and Ctrl+C start this. It unmounts, which ends the wait below, and then that is closed again in vain.
     Runtime.getRuntime().addShutdownHook(Thread(mount::close))
     mount.awaitEnd()

@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.fuse.client.Attributes
+import io.bouckaert.kdav.fuse.client.PausedException
 import io.bouckaert.kdav.fuse.client.Place
 import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
@@ -71,7 +72,7 @@ internal class OpenFile(
         if (started != null && (at != next(started) || started.remaining() < content.remaining())) settle()
         val block = unsent ?: start(at, content.remaining())
         block.put(content)
-        if (!block.hasRemaining()) settle()
+        if (!block.hasRemaining()) settleLate()
         report()
     }
 
@@ -85,28 +86,50 @@ internal class OpenFile(
         val block = (if (size <= Blocks.SIZE) blocks.take() else null) ?: ByteBuffer.allocate(maxOf(size, SMALL_BLOCK))
         unsent = block
         place = at
-        timer.schedule(::settle, DELAY, TimeUnit.MILLISECONDS)
+        settleSoon()
         return block
     }
 
-    /** Sends what has been written. If that fails, the next program that writes to the file or closes it is told. */
+    private fun settleSoon() {
+        timer.schedule(::settleLate, DELAY, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Sends what has been written. If that fails, the next program that writes to the file or closes it is told. While
+     * this computer is going to sleep, nothing is lost, but this fails because it is still here.
+     */
     @Synchronized
     fun settle() = sendUnsent()
+
+    /** Like [settle], if no program needs that now. */
+    @Synchronized
+    private fun settleLate() = try {
+        settle()
+    } catch (_: PausedException) {
+        settleSoon()
+    }
 
     /** Like [settle]. If the server can do both at once, the file is then from the time [modified]. */
     private fun sendUnsent(modified: Instant? = null) {
         val block = unsent ?: return
-        unsent = null
         try {
-            send(block.flip(), modified)
+            send(block.duplicate().flip(), modified)
+        } catch (e: PausedException) {
+            throw e
         } catch (e: Throwable) { // also if there is no memory, because the timer would tell nobody
             failure = e
-        } finally {
-            if (block.isDirect) blocks.giveBack(block)
         }
+        forgetUnsent()
     }
 
-    /** Sends what has been written, and fails if anything is lost. */
+    /** No program has the file open anymore. If anything is still here, the last one was told that it is lost. */
+    @Synchronized
+    fun forgetUnsent() {
+        unsent?.let { if (it.isDirect) blocks.giveBack(it) }
+        unsent = null
+    }
+
+    /** Sends what has been written, and fails if anything is lost, or still here. */
     @Synchronized
     fun flush() {
         settle()

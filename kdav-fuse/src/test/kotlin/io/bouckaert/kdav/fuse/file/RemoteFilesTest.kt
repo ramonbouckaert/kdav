@@ -1,10 +1,12 @@
 package io.bouckaert.kdav.fuse.file
 
+import io.bouckaert.kdav.awaitUntil
 import io.bouckaert.kdav.compression.Coding
 import io.bouckaert.kdav.fuse.FakeServer
 import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.assertFails
 import io.bouckaert.kdav.fuse.client.Attributes
+import io.bouckaert.kdav.fuse.client.PausedException
 import io.bouckaert.kdav.fuse.client.Place
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
@@ -236,6 +238,80 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         create("/a").write("hello", 0)
         files.close()
         assertEquals("hello", a.readText())
+    }
+
+    // Writing while this computer goes to sleep
+
+    @Test
+    fun `what was written is sent after sleeping`() {
+        val file = create("/a")
+        file.write("hello", 0)
+        client.pause()
+        val requests = server.requestsOf {
+            file.write(" world", 5)
+            // Whoever needs what is on the server must not get what was there before.
+            assertFailsWith<PausedException> { files.attributes("/a") }
+            assertFailsWith<PausedException> { file.read(0, 10) }
+            assertFailsWith<PausedException> { file.file.resize(3) }
+            assertFailsWith<PausedException> { files.setModified("/a", Instant.EPOCH) }
+            Thread.sleep(1500) // until it would have been sent
+        }
+        assertEquals(emptyList(), requests)
+        client.resume()
+        awaitUntil { a.readText() == "hello world" }
+        file.write("!", 11)
+        files.close(file)
+        assertEquals("hello world!", a.readText())
+    }
+
+    @Test
+    fun `only so much can be written before sleeping`() {
+        val content = Random(1).nextBytes(Blocks.SIZE)
+        val file = create("/a")
+        client.pause()
+        file.write(ByteBuffer.wrap(content), Place.At(0))
+        assertFails(Failure.InputOutput) { file.write("more", content.size.toLong()) }
+        client.resume()
+        files.close(file)
+        assertContentEquals(content, a.readBytes())
+    }
+
+    /** It hears that this is lost, so it may do the same again, and other programs can write something else. */
+    @Test
+    fun `nothing comes later from a file that a program has closed before sleeping`() {
+        val file = create("/a")
+        file.write("lost", 0)
+        client.pause()
+        assertFails(Failure.InputOutput) { files.close(file) }
+        files.settle()
+        client.resume()
+        val other = open("/a", isWritable = true)
+        other.write("new", 0)
+        files.close(other)
+        Thread.sleep(1500)
+        assertEquals("new", a.readText())
+        assertNotNull(List(4) { blocks.take() }.last(), "All blocks must have been given back")
+    }
+
+    /** Nobody knows whether the server has done it, because its answer is lost. */
+    @Test
+    fun `what is being sent when the computer goes to sleep is sent again if that does no harm`() {
+        a.writeText("0123456789")
+        val file = open("/a", isWritable = true)
+        file.write("ab", 2)
+        server.beforeNext("PATCH /a") { client.pause() }
+        assertFailsWith<PausedException> { file.file.settle() }
+        client.resume()
+        file.file.flush()
+        assertEquals("01ab456789", a.readText())
+
+        file.append("end")
+        server.beforeNext("PATCH /a") { client.pause() }
+        val e = assertFailsWith<IOException> { file.file.flush() }
+        assertFalse(e is PausedException, "The program has to know that this may be lost")
+        client.resume()
+        files.close(file)
+        awaitUntil { a.readText() == "01ab456789end" }
     }
 
     // Reading

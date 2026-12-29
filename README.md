@@ -262,20 +262,29 @@ kdav-fuse/build/install/kdav-fuse/bin/kdav-fuse --user alice https://files.examp
 
 It asks for the password, or reads it from the first line of a file with `--password-file <file>`. That should be a
 file that only you can read. The folder is there until you stop `kdav-fuse`, for example with Ctrl+C, or run
-`fusermount3 -u ~/files`. To have it always, make a systemd service in `~/.config/systemd/user/kdav-fuse.service`, and
-start it with `systemctl --user enable --now kdav-fuse`:
+`fusermount3 -u ~/files`. To have it always, make a systemd service in `/etc/systemd/system/kdav-fuse.service`, and
+start it with `sudo systemctl enable --now kdav-fuse`:
 
 ```ini
+[Unit]
+Wants=network-online.target
+After=network-online.target
+
 [Service]
-ExecStart=/opt/kdav-fuse/bin/kdav-fuse --user alice --password-file %h/.config/kdav-password \
-    https://files.example.org %h/files
+User=alice
+ExecStart=/opt/kdav-fuse/bin/kdav-fuse --user alice --password-file /home/alice/.config/kdav-password \
+    https://files.example.org /home/alice/files
 SuccessExitStatus=143
 Restart=on-failure
 RestartSec=10
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target
 ```
+
+It runs as you, but should not be a service of yours (`systemctl --user`). When a computer goes to sleep, systemd first
+freezes all programs of users. If that includes `kdav-fuse`, a program that is just waiting for a file cannot be frozen
+anymore, and the computer stays on and tries again and again.
 
 With `-o`, it passes options on to libfuse, such as `-o ro` to change nothing, or `-o allow_other` for other users of
 the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mount.fuse3` has all of them.
@@ -296,6 +305,11 @@ the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mou
   program gets the error “Stale file handle”, unless the file has only become longer.
 - If the connection is lost, programs wait for up to a minute, and then get an error. If something that a program has
   written is lost, it is told when it closes the file, or before.
+- When the computer goes to sleep, programs that wait for the server get an error at once, because the computer could
+  not sleep otherwise. So music stops, and a file that is being copied has to be copied again. What programs have
+  written to files that they still have open is sent when the computer is awake. Then programs wait for up to 30 seconds
+  until there is a network. For this, `kdav-fuse` needs systemd and its library `libsystemd.so.0`, which nearly every
+  Linux has. If it works, `systemd-inhibit --list` shows `kdav-fuse`.
 - All files belong to you, with the permissions that your umask gives to new files. What you may really do is up to the
   server. You can make a file executable, but not change its owner, or the date of a folder. Other permissions stay as
   they are, without an error, because programs like rsync would not work with one. So `chmod 600` does not hide a file
@@ -337,8 +351,8 @@ you need a range of numbers in `/etc/subuid` and `/etc/subgid`:
 sudo apt install litmus uidmap
 ```
 
-The tests of `kdav-fuse` mount a real server, on the same dataset, and need the package `fuse3`. `RealServerTest` starts
-both programs like people do, and looks at what they send each other.
+The tests of `kdav-fuse` mount a real server, on the same dataset, and need the packages `fuse3` and `dbus-daemon`.
+`RealServerTest` starts both programs like people do, and looks at what they send each other.
 
 The tests of `kdav-web` use the page in Chromium and Firefox, with a real server on the same dataset. The first run
 downloads both browsers. If they need packages that are not installed, run `npx playwright install-deps` in `kdav-web`.

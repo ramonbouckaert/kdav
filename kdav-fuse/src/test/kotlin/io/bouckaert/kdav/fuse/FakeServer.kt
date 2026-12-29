@@ -14,8 +14,11 @@ import kotlin.concurrent.thread
  * Answers what no good server would. [answer] gets each request and writes the response. After that, the connection is
  * closed if it returns false.
  */
-internal class FakeServer(private val answer: (request: Request, response: OutputStream) -> Boolean) : AutoCloseable {
-    private val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+internal class FakeServer(
+    port: Int = 0,
+    private val answer: (request: Request, response: OutputStream) -> Boolean,
+) : AutoCloseable {
+    private val socket = ServerSocket(port, 50, InetAddress.getLoopbackAddress())
     private val connections = CopyOnWriteArrayList<Socket>()
 
     val requests = CopyOnWriteArrayList<Request>()
