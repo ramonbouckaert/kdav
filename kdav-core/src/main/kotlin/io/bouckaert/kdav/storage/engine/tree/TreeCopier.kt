@@ -2,6 +2,7 @@ package io.bouckaert.kdav.storage.engine.tree
 
 import io.bouckaert.kdav.storage.ResourceFailure
 import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.AllowedPaths
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
@@ -73,6 +74,7 @@ internal class TreeCopier(
         val copy = if (source.isShared) progress.copies[source.file] else null
         if (copy != null) return fileSystem.link(target, copy)
         coordinator.hold(source) {
+            if (files.existing(source.path).isDirectory) throw StoreException(Reason.NotFound) // it has just become one
             fileSystem.openToRead(source.path).use { input ->
                 fileSystem.create(target).use { fileSystem.clone(input, it) }
             }

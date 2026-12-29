@@ -34,11 +34,11 @@ private val unixTime = Regex("""(\d{1,14})(?:\.(\d+))?""")
 /** As seconds, this is in the year 5138, and as milliseconds in 1973. PhotoSync can be set to send either. */
 private const val FIRST_IN_MILLISECONDS = 100_000_000_000
 
-/** Clients that do not know the time send the start of 1970, or on Windows of 1601. Time zones can make it later. */
-private val earliest = Instant.EPOCH + Duration.ofDays(1)
-
 /** Java makes 1970 out of everything before this, and 2262 out of everything after it. */
 private val storable = Instant.EPOCH..Instant.ofEpochSecond(0, Long.MAX_VALUE)
+
+/** Clients that do not know the time send the start of 1970, or on Windows of 1601. Time zones can make it later. */
+private val Instant.isKnown: Boolean get() = this > Instant.EPOCH + Duration.ofDays(1) && this in storable
 
 /**
  * When a file was last changed, in the way of [OC_MTIME]. Null if it is invalid or the client does not know. Seconds
@@ -53,12 +53,12 @@ internal fun parseUnixTime(text: String): GivenTime? {
         fraction.isEmpty() -> GivenTime(Instant.ofEpochSecond(number), ChronoUnit.SECONDS)
         else -> GivenTime(Instant.ofEpochSecond(number, nanoseconds), ChronoUnit.NANOS)
     }
-    return given.takeIf { it.time > earliest }
+    return given.takeIf { it.time.isKnown }
 }
 
 /** The same, in the way of HTTP. */
 internal fun parseFileDate(text: String): GivenTime? =
-    parseHttpDate(text.trim())?.takeIf { it > earliest }?.let { GivenTime(it, ChronoUnit.SECONDS) }
+    parseHttpDate(text.trim())?.takeIf { it.isKnown }?.let { GivenTime(it, ChronoUnit.SECONDS) }
 
 /** The same, in the way of RFC 3339. Clients that use this know the time, so it can also be the start of 1970. */
 internal fun parseExactTime(text: String): GivenTime? = try {

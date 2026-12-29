@@ -105,8 +105,8 @@ private fun ApplicationCall.negotiateCoding(path: ResourcePath, resource: Resour
     negotiateCoding(resource.contentTypeAt(path), resource.length, resource.etag)
 
 /**
- * Says exactly when this [resource] was modified. This is wherever there is `Last-Modified`, and in the answer to
- * MKCOL. A client that shows exact times would otherwise have to ask for the new one after each change.
+ * Says exactly when this [resource] was modified. This is wherever there is `Last-Modified`, and in the answers to
+ * MKCOL and PROPPATCH. A client that shows exact times would otherwise have to ask for the new one after each change.
  */
 internal fun ApplicationCall.exactlyModified(resource: Resource) =
     response.header(KDAV_MTIME, resource.modified.toString())

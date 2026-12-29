@@ -126,6 +126,19 @@ class FileCopyStoreTest {
     }
 
     @Test
+    fun `a file that has just become a collection is not there`() = storeTest {
+        put("x")
+        val failure = assertFailsWith<StoreException> {
+            store.copy(file, path("b"), true) { _, _ ->
+                directory.resolve("a").deleteExisting()
+                directory.resolve("a").createDirectory()
+            }
+        }
+        assertEquals(Reason.NotFound, failure.reason)
+        assertEquals(listOf("a"), directory.listDirectoryEntries().map { it.name })
+    }
+
+    @Test
     fun `a collection can be changed where nothing can be added`() = storeTest {
         directory.resolve("s").createDirectory().resolve("new").writeText("new")
         val target = directory.resolve("p").createDirectory().resolve("c").createDirectory()

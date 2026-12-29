@@ -338,6 +338,31 @@ class ModificationTimeTest {
         assertEquals("${modified("c")}", folder)
     }
 
+    /** `kdav-fuse` takes an answer without it for that of an older server, and from then on uses only seconds. */
+    @Test
+    fun `the answer to PROPPATCH of a link has the exact time too`() = webDavTest {
+        val target = "<mkredirectref xmlns='DAV:'><reftarget><href>a</href></reftarget></mkredirectref>"
+        assertEquals(201, send("MKREDIRECTREF", "/link", target).status.value)
+        val property = "<k:modified xmlns:k='${exactTime.namespaceURI}'>2023-11-14T22:13:20.123456789Z</k:modified>"
+        val change = "<propertyupdate xmlns='DAV:'><set><prop>$property</prop></set></propertyupdate>"
+        val answer = send("PROPPATCH", "/link", change) {
+            headers["Prefer"] = "return=minimal"
+            headers["Apply-To-Redirect-Ref"] = "T"
+        }
+        assertEquals(204, answer.status.value)
+        assertEquals("2023-11-14T22:13:20.123456789Z", answer.headers["X-KDAV-Mtime"])
+        assertEquals("${modified("link")}", answer.headers["X-KDAV-Mtime"])
+        assertNull(answer.headers["ETag"])
+    }
+
+    @Test
+    fun `a time that a file cannot have is ignored in an upload`() = webDavTest {
+        for (header in listOf("X-OC-Mtime" to "10000000000", "Date" to "Sat, 12 Apr 2262 00:00:00 GMT")) {
+            assertNull(upload(header).headers["X-OC-Mtime"])
+            assertTrue(modified() < Instant.parse("2262-01-01T00:00:00Z"), header.first)
+        }
+    }
+
     @Test
     fun `PROPPATCH refuses a time that makes no sense, and changes nothing`() = webDavTest {
         upload("X-OC-Mtime" to "1700000000")

@@ -140,6 +140,13 @@ abstract class MountTest(codings: List<Coding>) {
         assertEquals(made, listOf("c", "d").map { folder.modified(it) })
     }
 
+    @Test
+    fun `times stay exact after that of a link is set`() {
+        val time = Instant.ofEpochSecond(1_000_000_000, 123_456_789)
+        shell("ln -s a link; touch -h -d @1000000000.5 link; touch a; touch -d @1000000000.123456789 a")
+        for (root in listOf(folder, directory)) assertEquals(time, root.modified("a"), "$root")
+    }
+
     private fun Path.modified(name: String) = resolve(name).getLastModifiedTime().toInstant()
 
     @Test

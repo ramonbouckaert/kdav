@@ -169,6 +169,20 @@ test.describe('an upload that takes long', () => {
         await expect(view.names()).toHaveText(['small']);
     });
 
+    test('can be cancelled before the server answers, and the next one still works', async ({ view, folder }) => {
+        await view.open();
+        const release = await view.hold('HEAD');
+        const requests = view.requests('HEAD');
+        await view.picker.setInputFiles(file('a'));
+        await expect.poll(() => requests.length).toBe(1);
+        await view.button('Cancel').click();
+        await view.picker.setInputFiles(file('b'));
+        release();
+        await expect(view.names()).toHaveText(['b']);
+        await expect(view.status).toBeHidden();
+        expect(await folder.content()).toEqual(['b']);
+    });
+
     test('is one with what is added to it', async ({ view, folder }) => {
         await view.open();
         const release = await view.hold('PUT');

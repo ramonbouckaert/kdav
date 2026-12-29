@@ -3,6 +3,7 @@ package io.bouckaert.kdav.protocol.method.write
 import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.protocol.condition.checkPreconditions
 import io.bouckaert.kdav.protocol.condition.lockTokens
+import io.bouckaert.kdav.protocol.content.exactlyModified
 import io.bouckaert.kdav.protocol.content.validators
 import io.bouckaert.kdav.protocol.exchange.Exchange
 import io.bouckaert.kdav.protocol.exchange.contentLocation
@@ -48,7 +49,7 @@ internal class ProppatchMethod(private val rules: PropertyRules) : DavMethod {
         if (result.refusals.isEmpty() && call.preferences.isMinimal) {
             call.preferencesApplied(MINIMAL)
             // The time of a file is part of its version, so the client would have to ask for the new one.
-            result.changed?.takeIf { it.hasContent }?.let { call.validators(it, coding = null) }
+            result.changed?.let { if (it.hasContent) call.validators(it, coding = null) else call.exactlyModified(it) }
             return call.respond(HttpStatusCode.NoContent)
         }
         contentLocation(resource.isCollection)

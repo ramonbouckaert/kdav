@@ -12,9 +12,14 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** Makes, finds and removes ZFS snapshots. The names of those that this makes start with [prefix]. */
-internal class Snapshots(prefix: String = SnapshotNames.PREFIX) : SnapshotStore {
+internal class Snapshots(
+    prefix: String = SnapshotNames.PREFIX,
+    private val now: () -> Instant = Instant::now,
+) : SnapshotStore {
     private val names = SnapshotNames(prefix)
     private val trials = Trials(::problemWith)
 
@@ -47,7 +52,14 @@ internal class Snapshots(prefix: String = SnapshotNames.PREFIX) : SnapshotStore 
     }
 
     override fun create(dataset: Dataset): Snapshot =
-        Snapshot(dataset, names.at(Instant.now())).also { zfs("snapshot", it.fullName) }
+        Snapshot(dataset, names.at(nextTime())).also { zfs("snapshot", it.fullName) }
+
+    /**
+     * The present time, or a little later if that is taken. Requests that waited for the same list of snapshots go on
+     * at the same time, and then their snapshots would get the same name.
+     */
+    private fun nextTime(): Instant =
+        lastTime.updateAndGet { maxOf(now().truncatedTo(ChronoUnit.MICROS), it.plus(1, ChronoUnit.MICROS)) }
 
     /** What ZFS calls it. */
     private val Snapshot.fullName: String get() = "${dataset.name}@${name.label}"
@@ -125,6 +137,9 @@ internal class Snapshots(prefix: String = SnapshotNames.PREFIX) : SnapshotStore 
         /** How long a client can go without a sync before it has to start from the beginning. */
         val LIFETIME: Duration = Duration.ofDays(7)
         const val ATTEMPTS = 10
+
+        /** That of the last snapshot, in whichever store. Names have only microseconds. */
+        val lastTime = AtomicReference(Instant.EPOCH)
 
         val logger = LoggerFactory.getLogger(Snapshots::class.java)!!
     }

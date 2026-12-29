@@ -274,7 +274,7 @@ internal class WebDavClient(
 
     /**
      * Sets when a file was modified, if it is still the version [etag] or if that is null. The server knows the time
-     * itself for folders and links, and refuses this. Returns the new version, or nothing if the server is old.
+     * itself for folders, and refuses this. Returns the new version, or nothing if the server is old.
      */
     fun setModified(path: String, time: Instant, etag: String? = null): Version {
         if (hasExactTimes) {

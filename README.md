@@ -72,7 +72,8 @@ to `OPTIONS`:
   `2026-12-28T09:30:00.123456789Z`. Clients have to ask for it by name. They can set it with `PROPPATCH`, but only for
   files, and from 1970 to 2262.
 - The header `X-KDAV-Mtime` is the same as this property. Clients can send it with `PUT`, `POST` and `PATCH`. The
-  server sends it wherever it sends `Last-Modified`, and in the answer to `MKCOL`.
+  server sends it wherever it sends `Last-Modified`, and in the answers to `MKCOL` and to `PROPPATCH` with
+  `Prefer: return=minimal`.
 - The header `X-KDAV-If-Unmodified-Since` is the same as `If-Unmodified-Since`, but with such a time. `kdav-fuse` sends
   it to delete a folder only if nobody has put anything in it since it looked. If a request has both, this one counts.
   Older servers can have the rest of this and still ignore the header, so clients should always send both.

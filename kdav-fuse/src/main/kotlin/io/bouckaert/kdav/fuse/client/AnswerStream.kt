@@ -24,7 +24,7 @@ internal class AnswerStream(private val patience: Duration) : InputStream(), Bod
     private lateinit var subscription: Flow.Subscription
     private var current = Arrival(emptyList())
     private var index = 0
-        private var isClosed = false
+    private var isClosed = false
 
     override fun getBody(): CompletableFuture<InputStream> = CompletableFuture.completedFuture(this)
 

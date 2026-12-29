@@ -114,6 +114,17 @@ class SnapshotsTest {
         assertNull(snapshots.find(dataset, "20200101T000000.000000Z"))
     }
 
+    /** Requests that waited for the same thing can ask at the same time. */
+    @Test
+    fun `snapshots that are made at the same time have different names`() {
+        val now = Instant.now()
+        val stores = List(2) { Snapshots(snapshotPrefix(directory)) { now } }
+        val dataset = assertNotNull(stores.first().datasetOf(directory))
+        val made = (stores + stores).map { it.create(dataset).name }
+        assertEquals(made.map { it.label }, snapshotsFor(directory))
+        assertEquals(4, made.distinctBy { it.made }.size)
+    }
+
     @Test
     fun `what is in a snapshot has no snapshots`() {
         val snapshots = Snapshots(snapshotPrefix(directory))
