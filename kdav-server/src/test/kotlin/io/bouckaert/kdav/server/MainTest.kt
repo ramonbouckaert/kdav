@@ -84,13 +84,13 @@ class MainTest {
         assertEquals(0, code, output)
         assertContains(output, "\"SHA-256\": \"${hash.sha256}\"")
         assertContains(output, "\"MD5\": \"${hash.md5}\"")
-        assertRefuses("The password is empty", kdav("password", "alice"), "\n")
+        for (input in listOf("\n", "")) assertRefuses("The password is empty", kdav("password", "alice"), input)
         // Java can also have no console at all, instead of one that is not a terminal.
         val command = kdav("password", "alice")
         assertEquals(code to output, run(command.take(1) + "-Djdk.console=java.base" + command.drop(1), "secret\n"))
     }
 
-    /** Runs the command for a password in a terminal, and types [answers] when it asks. */
+    /** Runs the command for a password in a terminal, and types [answers] when it asks, each with a line break. */
     private fun type(vararg answers: String): Pair<Int, String> {
         val command = kdav("password", "alice").joinToString(" ") { "'$it'" }
         val process = ProcessBuilder("script", "--quiet", "--return", "--command", command, "/dev/null").start()
@@ -121,6 +121,13 @@ class MainTest {
         val (failure, explanation) = type("secret", "other")
         assertEquals(1, failure)
         assertContains(explanation, "The passwords are different")
+        // Ctrl+D ends the input.
+        for (answers in listOf(listOf("\u0004"), listOf("secret", "\u0004"))) {
+            val (status, message) = type(*answers.toTypedArray())
+            assertEquals(1, status)
+            assertContains(message, "The password is empty")
+            assertFalse("\tat " in message, message)
+        }
     }
 
     @Test

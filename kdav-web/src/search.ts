@@ -71,7 +71,9 @@ function say(message: string, ...others: Node[]) {
 const wordsIn = (some: string) =>
     some.split(/\s+/).map((it) => it.replace(/[\u0000-\u001f\ufffe\uffff]/g, ''));
 
-const escape = (some: string) => some.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+/** XML needs the last one only in `]]>`. */
+const escape = (some: string) =>
+    some.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 const condition = (word: string) => '<like caseless="yes">'
     + `<prop>${NAME}</prop><literal>%${escape(word.replace(/[\\%_]/g, '\\$&'))}%</literal></like>`;

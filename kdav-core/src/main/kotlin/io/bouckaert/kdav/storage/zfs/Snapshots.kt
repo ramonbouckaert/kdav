@@ -41,8 +41,7 @@ internal class Snapshots(prefix: String = SnapshotNames.PREFIX) : SnapshotStore 
 
     /** Only the list is right: once looked at, the directory of a destroyed snapshot stays, and is empty. */
     override fun exists(snapshot: Snapshot): Boolean = try {
-        Files.newDirectoryStream(snapshot.dataset.snapshots) { it.fileName.toString() == snapshot.name.label }
-            .use { it.any() }
+        ZfsListing.all(snapshot.dataset.snapshots).any { it.fileName.toString() == snapshot.name.label }
     } catch (_: FileSystemException) {
         false
     }
@@ -60,9 +59,8 @@ internal class Snapshots(prefix: String = SnapshotNames.PREFIX) : SnapshotStore 
 
     /** All that kdav made. */
     private fun all(dataset: Dataset): List<Snapshot> =
-        Files.newDirectoryStream(dataset.snapshots, names.pattern).use { found ->
-            found.mapNotNull { path -> names.parse(path.fileName.toString())?.let { Snapshot(dataset, it) } }
-        }
+        ZfsListing.all(dataset.snapshots)
+            .mapNotNull { path -> names.parse(path.fileName.toString())?.let { Snapshot(dataset, it) } }
 
     override fun destroyExpired(directory: Path) {
         val all = Mount.all()

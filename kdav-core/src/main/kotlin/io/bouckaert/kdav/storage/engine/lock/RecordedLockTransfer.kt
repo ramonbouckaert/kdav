@@ -76,7 +76,7 @@ internal class RecordedLockTransfer(
         val recorded = if (entry.isShared) metadata.of(entry) else Metadata(emptyMap())
         val remaining = records.countingFor(entry, recorded).filter { it.root != files.pathOf(entry) }
         if (records.of(entry, recorded).size == remaining.size) return unlink()
-        forget(entry.path, remaining)
+        forget(entry.path) { remaining }
         try {
             unlink()
         } catch (e: IOException) {
@@ -86,14 +86,15 @@ internal class RecordedLockTransfer(
     }
 
     override fun forget(paths: List<Path>) {
-        for (path in paths) tree.entry(path)?.let { forget(path, records.countingFor(it)) }
+        for (path in paths) forget(path) { tree.entry(path)?.let { records.countingFor(it) } }
     }
 
-    private fun forget(path: Path, remaining: List<Lock>) {
+    /** Leaves only the locks that [remaining] returns, or changes nothing if that is null. */
+    private inline fun forget(path: Path, remaining: () -> List<Lock>?) {
         try {
-            records.write(path, remaining)
+            remaining()?.let { records.write(path, it) }
         } catch (_: FileSystemException) {
-            // The user may not change the file. The other locks do not count where they are now.
+            // The user may not change the file, or cannot reach it. The other locks do not count where they are now.
         }
     }
 }

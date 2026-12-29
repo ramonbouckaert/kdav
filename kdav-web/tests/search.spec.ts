@@ -72,7 +72,7 @@ test.describe('searching', () => {
     });
 
     test('takes every character as it is', async ({ view, folder }) => {
-        const names = ['100%', 'a_b', 'back\\slash', '<b>&amp;', 'ünï 日本 🎉', "it's \"x\"", 'a#b?c'];
+        const names = ['100%', 'a_b', 'back\\slash', '<b>&amp;', ']]>', 'ünï 日本 🎉', "it's \"x\"", 'a#b?c'];
         for (const name of names) await folder.write(`folder/${name}`, name);
         await folder.write('folder/1000');
         await folder.write('folder/aXb');

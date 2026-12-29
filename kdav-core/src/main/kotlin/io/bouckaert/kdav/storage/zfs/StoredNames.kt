@@ -32,7 +32,7 @@ internal class StoredNames {
     /** Runs as the server, because a user can have permission to use a directory but not to list it. */
     private fun list(directory: Path): Set<String> = try {
         ThreadUser.run(SystemUser.process) {
-            Files.newDirectoryStream(directory).use { found -> found.mapTo(HashSet()) { it.fileName.toString() } }
+            ZfsListing.all(directory).mapTo(HashSet()) { it.fileName.toString() }
         }
     } catch (_: AccessDeniedException) {
         emptySet()

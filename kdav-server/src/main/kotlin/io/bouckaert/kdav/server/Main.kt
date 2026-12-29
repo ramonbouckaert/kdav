@@ -16,6 +16,7 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.runBlocking
+import java.io.Console
 import java.net.BindException
 import java.nio.file.Path
 import kotlin.system.exitProcess
@@ -114,17 +115,19 @@ private val fullUrls = createApplicationPlugin("FullUrls") {
     }
 }
 
+/** Null if there is no answer, for example because somebody has pressed Ctrl+D. */
+private fun Console.readPasswordTwice(user: String): String? {
+    val password = readPassword("Password for %s: ", user) ?: return null
+    val again = readPassword("Again: ") ?: return null
+    if (!password.contentEquals(again)) throw ConfigException("The passwords are different")
+    return String(password)
+}
+
 /** Asks for a password and prints what `config.json` needs to check it. */
 private fun printPassword(user: String) {
     val console = System.console()?.takeIf { it.isTerminal }
-    val password = if (console == null) {
-        readln()
-    } else {
-        val first = String(console.readPassword("Password for %s: ", user))
-        if (first != String(console.readPassword("Again: "))) throw ConfigException("The passwords are different")
-        first
-    }
-    if (password.isEmpty()) throw ConfigException("The password is empty")
+    val password = if (console == null) readlnOrNull() else console.readPasswordTwice(user)
+    if (password.isNullOrEmpty()) throw ConfigException("The password is empty")
     val hash = PasswordHash.of(user, password)
     println("\"password\": {\n  \"SHA-256\": \"${hash.sha256}\",\n  \"MD5\": \"${hash.md5}\"\n}")
 }

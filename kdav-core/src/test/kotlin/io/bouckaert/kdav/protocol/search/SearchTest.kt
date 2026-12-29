@@ -35,6 +35,7 @@ import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Instant
 import kotlin.io.path.createDirectory
+import kotlin.math.sign
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -214,6 +215,32 @@ class SearchTest {
         }
         val expected = listOf("/none", "/structure", "/true", "/nine", "/ten", "/real", "/date", "/text")
         assertEquals(expected, sorted("<order><prop><x:x/></prop></order>"))
+    }
+
+    /**
+     * Each of these types is compared only with itself. Times are in the order that they would have on
+     * [any one day](https://www.w3.org/TR/xmlschema-2/#time), so there it is the next one in UTC that counts as later.
+     */
+    @Test
+    fun `dates and times have one order, however they are mixed`() = webDavTest {
+        val values = listOf(
+            "date" to "2026-01-01", "date" to "2026-01-02Z",
+            "dateTime" to "2026-01-01T01:00:00+05:00", "dateTime" to "2026-01-01T00:00:00Z",
+            "dateTime" to "2026-01-01T23:00:00-05:00", "dateTime" to "2026-01-02T05:00:00",
+            "time" to "01:00:00+05:00", "time" to "05:00:00+05:00", "time" to "00:30:00", "time" to "05:30:00Z",
+            "time" to "01:00:00-05:00", "time" to "22:00:00-05:00", "time" to "23:00:00-05:00",
+        )
+        val scalars = values.map { (type, value) -> assertNotNull(scalar(type, value), value) }
+        for ((i, one) in scalars.withIndex()) for ((j, other) in scalars.withIndex()) {
+            assertEquals(i.compareTo(j), one.compareTo(other).sign, "${values[i]} ${values[j]}")
+        }
+        val paths = values.indices.map { "/%02d".format(it) }
+        for (i in values.indices.shuffled(Random(1))) {
+            val (type, value) = values[i]
+            send("PUT", paths[i], "x")
+            setProperty(paths[i], "<x:x xsi:type='xs:$type'>$value</x:x>")
+        }
+        assertEquals(paths, sorted("<order><prop><x:x/></prop></order>"))
     }
 
     @Test

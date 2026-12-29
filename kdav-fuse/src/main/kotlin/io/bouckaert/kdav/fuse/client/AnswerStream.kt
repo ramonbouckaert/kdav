@@ -24,12 +24,15 @@ internal class AnswerStream(private val patience: Duration) : InputStream(), Bod
     private lateinit var subscription: Flow.Subscription
     private var current = Arrival(emptyList())
     private var index = 0
+        private var isClosed = false
 
     override fun getBody(): CompletableFuture<InputStream> = CompletableFuture.completedFuture(this)
 
+    /** Java gives away the body before it calls this, so that can already be closed. */
+    @Synchronized
     override fun onSubscribe(subscription: Flow.Subscription) {
         this.subscription = subscription
-        subscription.request(1)
+        if (isClosed) subscription.cancel() else subscription.request(1)
     }
 
     override fun onNext(buffers: List<ByteBuffer>) {
@@ -73,7 +76,9 @@ internal class AnswerStream(private val patience: Duration) : InputStream(), Bod
     }
 
     /** Does not wait for the rest. The connection cannot be used again if there is any. */
+    @Synchronized
     override fun close() {
-        if (!current.isEnd) subscription.cancel()
+        isClosed = true
+        if (!current.isEnd && ::subscription.isInitialized) subscription.cancel()
     }
 }

@@ -81,8 +81,10 @@ private fun readPassword(user: String, file: Path?): String {
             throw Failed("Cannot read the password: ${e.message}")
         }
     }
-    val console = System.console()?.takeIf { it.isTerminal } ?: return readln()
-    return String(console.readPassword("Password for %s: ", user) ?: throw Failed("There is no password"))
+    val console = System.console()?.takeIf { it.isTerminal }
+    val password =
+        if (console == null) readlnOrNull() else console.readPassword("Password for %s: ", user)?.concatToString()
+    return password ?: throw Failed("There is no password")
 }
 
 private fun fail(message: String, status: Int = 1): Nothing {

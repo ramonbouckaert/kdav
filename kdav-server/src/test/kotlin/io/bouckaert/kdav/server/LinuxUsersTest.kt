@@ -162,6 +162,23 @@ class LinuxUsersTest {
         assertEquals(listOf(".kdav-replaced-2"), left)
     }
 
+    /** What is recorded about such a lock can only be changed as the user, but it does not count in another place. */
+    @Test
+    fun `a folder can be moved with a lock on something that its owner cannot reach anymore`() {
+        for (path in listOf("/from", "/from/c")) {
+            assertEquals(201, status("alice", "MKCOL", path))
+            server.chmod("777", path.drop(1))
+        }
+        assertEquals(201, status("bob", "PUT", "/from/c/a", body = "bob"))
+        val token = send("bob", "LOCK", "/from/c/a", body = lockInfo).headers().firstValue("Lock-Token").get()
+        server.chmod("700", "from/c")
+        assertEquals(207, status("bob", "MOVE", "/from/", "Destination" to "/to/"))
+        val condition = "If" to "($token) (Not <DAV:no-lock>)" // the folder itself has no lock
+        assertEquals(201, status("bob", "MOVE", "/from/", "Destination" to "/to/", condition))
+        assertEquals(404, status("bob", "PROPFIND", "/from/"))
+        assertEquals("bob", send("alice", "GET", "/to/c/a").body())
+    }
+
     @Test
     fun `nothing is deleted for a move that is not allowed`() {
         assertEquals(201, status("alice", "MKCOL", "/from"))

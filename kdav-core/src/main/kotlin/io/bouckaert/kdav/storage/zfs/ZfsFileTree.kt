@@ -52,8 +52,7 @@ internal class ZfsFileTree(private val names: StoredNames) : FileTree {
 
     override fun exists(path: Path): Boolean = Files.exists(path, NOFOLLOW_LINKS)
 
-    override fun list(directory: Path): List<Path> =
-        read(directory).use { listing -> generateSequence { listing.next() }.toList() }
+    override fun list(directory: Path): List<Path> = ZfsListing.all(directory)
 
     override fun read(directory: Path): OpenListing = ZfsListing(directory)
 
@@ -90,19 +89,6 @@ internal class ZfsFileTree(private val names: StoredNames) : FileTree {
 
     override fun deleteIfExists(path: Path) {
         Files.deleteIfExists(path)
-    }
-
-    private class ZfsListing(directory: Path) : OpenListing {
-        private val stream = Files.newDirectoryStream(directory)
-        private val paths = stream.iterator()
-
-        override fun next(): Path? = try {
-            if (paths.hasNext()) paths.next() else null
-        } catch (e: DirectoryIteratorException) {
-            throw e.cause!! // the IOException that it is about
-        }
-
-        override fun close() = stream.close()
     }
 
     /** The directory that was at [path] when it was opened. After that, Linux knows it by a file descriptor. */

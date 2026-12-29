@@ -63,13 +63,7 @@ internal class WebDavTree(
             try {
                 exchange.answer(method, excess = count - exchange.target.path.segments.size)
             } catch (e: StoreException) {
-                val missing = if (e.reason == Reason.NotPermitted) exchange.rights.missing(e) else emptyList()
-                if (missing.isNotEmpty()) throw MissingPrivilegesException(missing)
-                // Something has only just taken the name. The client has to hear what works there now.
-                if (e.reason.status == HttpStatusCode.MethodNotAllowed) {
-                    exchange.methodNotAllowed(store.find(exchange.target.path))
-                }
-                throw DavException(e.reason.status, e.condition, e.href(exchange.urls))
+                exchange.refuse(e)
             } catch (e: ConditionFailedException) {
                 val hasOtherBody = e.condition != null || call.request.httpMethod in readMethods
                 if (hasOtherBody || !exchange.respondRepresentation(exchange.target, e.status)) throw e
@@ -95,6 +89,22 @@ internal class WebDavTree(
         val finder = PrincipalFinder(store, principals, urls, user, Protocol.propertiesOfPrincipals)
         val resources = RequestResources(store, finder, urls, user, Protocol.propertiesOfResources)
         return Exchange(call, target, urls, user, store, UserRights(store, user, urls), resources, principals)
+    }
+
+    /** Says why the store has failed. */
+    private suspend fun Exchange.refuse(e: StoreException): Nothing {
+        val missing = if (e.reason == Reason.NotPermitted) rights.missing(e) else emptyList()
+        if (missing.isNotEmpty()) throw MissingPrivilegesException(missing)
+        if (e.reason.status == HttpStatusCode.MethodNotAllowed) {
+            // Something has only just taken the name. The client has to hear what works there now.
+            val resource = try {
+                store.find(target.path)
+            } catch (other: StoreException) {
+                refuse(other)
+            }
+            methodNotAllowed(resource)
+        }
+        throw DavException(e.reason.status, e.condition, e.href(urls))
     }
 
     /** Answers a request for the target, or for a path that goes on after it with an [excess] of segments. */

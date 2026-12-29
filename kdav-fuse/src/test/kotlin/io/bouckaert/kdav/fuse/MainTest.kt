@@ -119,6 +119,7 @@ class MainTest {
         val process = startInTerminal("\u0004") // Ctrl+D
         assertContains(process.inputReader().readText(), "There is no password")
         assertEquals(1, process.waitFor())
+        assertEnds(1, "There is no password", "--user", "alice", "${server.url}", "$folder")
     }
 
     @Test

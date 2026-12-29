@@ -57,7 +57,7 @@ internal fun scalar(type: String, text: String, isCaseless: Boolean = false): Sc
         }
         "decimal" -> if (decimalSyntax.matches(value)) Scalar.Decimal(BigDecimal(value)) else null
         in realDatatypes -> real(type, value)?.let { Scalar.Real(it) }
-        in momentDatatypes -> moment(type, value)?.let { Scalar.Moment(it) }
+        in momentDatatypes -> moment(type, value)?.let { Scalar.Moment(type, it) }
         else -> integer(type, value)?.let { Scalar.Decimal(it) }
     }
 }
@@ -76,10 +76,18 @@ private fun real(type: String, text: String): Double? = when {
     else -> (if (type == "float") text.toFloat().toDouble() else text.toDouble()) + 0.0 // makes -0 the same as 0
 }
 
-/** Where there is no time zone, it is UTC. */
+/**
+ * Where there is no time zone, it is UTC. Times get a date, because XML Schema puts them in the order that they would
+ * have on any one day (part 2 section 3.2.8). Without one, Java has no consistent order for different time zones.
+ */
 private fun moment(type: String, text: String): XMLGregorianCalendar? = try {
     calendars.newXMLGregorianCalendar(text).takeIf { it.xmlSchemaType.localPart == type }?.apply {
         if (timezone == DatatypeConstants.FIELD_UNDEFINED) timezone = 0
+        if (type == "time") {
+            year = 2000
+            month = 1
+            day = 1
+        }
     }
 } catch (_: IllegalArgumentException) {
     null
