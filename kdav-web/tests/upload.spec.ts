@@ -112,6 +112,28 @@ test.describe('a file that exists already', () => {
         });
     }
 
+    test('needs an answer of its own if it is added later', async ({ view, folder }) => {
+        const names = ['a', 'b', 'c', 'd'];
+        for (const name of names) await folder.write(name, 'old');
+        await view.open();
+        const release = await view.hold('PUT');
+        const requests = view.requests('PUT');
+        await view.picker.setInputFiles([file('a', 'new'), file('b', 'new')]);
+        await view.dialog.getByLabel('Do the same for all others').check();
+        await view.answer('Replace');
+        await expect.poll(() => requests.length).toBe(1);
+        for (const name of ['c', 'd']) await view.picker.setInputFiles(file(name, 'new'));
+        release();
+        await expect(view.dialog).toContainText('“c”');
+        await expect(view.dialog.getByRole('button')).toHaveText(['Replace', 'Skip', 'Cancel']);
+        await expect(view.dialog.getByRole('checkbox')).toHaveCount(0); // nothing else was added together with it
+        await view.answer('Skip');
+        await expect(view.dialog).toContainText('“d”');
+        await view.answer('Replace');
+        await expect(view.status).toBeHidden();
+        expect(await Promise.all(names.map(folder.read))).toEqual(['new', 'new', 'old', 'new']);
+    });
+
     test('stops everything after it if somebody cancels', async ({ view, folder }) => {
         await folder.write('b', 'old');
         await view.open();

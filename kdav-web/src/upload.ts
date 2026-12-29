@@ -4,6 +4,12 @@ import { refresh } from './list';
 import { endProgress, isInProgress, report, showProgress, startProgress } from './status';
 import { createFolder, hasStatus, isFile, pathOf, put } from './webdav';
 
+/** Files and folders that somebody has chosen or dropped together. */
+interface Batch {
+    /** What to do with every file in it that exists already, once somebody has decided that. */
+    answerForAll?: string;
+}
+
 interface Item {
     /** The path from this folder. */
     names: string[];
@@ -11,24 +17,22 @@ interface Item {
     source: File | FileSystemEntry;
     /** Whether the folder that it goes to has just been created, so that nothing can be there yet. */
     isNew?: boolean;
+    batch: Batch;
 }
 
 const queue: Item[] = [];
 /** Ends the present upload. What is chosen after that belongs to the next one, even if this one is not done yet. */
 let cancelling = new AbortController();
-/** What to do with every file that exists already, once somebody has decided that. */
-let answerForAll = '';
 
 function cancelUploads() {
     queue.length = 0;
     cancelling.abort();
     cancelling = new AbortController();
-    answerForAll = '';
 }
 
 export const uploadFiles = (files: Iterable<File>) => upload([...files].map(fileItem));
 
-const fileItem = (file: File): Item => ({ names: [file.name], source: file });
+const fileItem = (file: File) => ({ names: [file.name], source: file });
 
 /** Must be called while the files are being dropped, because the browser forgets them afterwards. */
 export function uploadDropped({ items }: DataTransfer): Promise<void> {
@@ -38,17 +42,17 @@ export function uploadDropped({ items }: DataTransfer): Promise<void> {
     }));
 }
 
-async function upload(items: Item[]) {
-    queue.push(...items);
+async function upload(items: Omit<Item, 'batch'>[]) {
+    const batch = {};
+    queue.push(...items.map((it) => ({ ...it, batch })));
     if (isInProgress() || queue.length === 0) return;
-    answerForAll = '';
     startProgress(cancelUploads);
     for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
-        const { names, source, isNew = false } = item;
+        const { names, source } = item;
         const { signal } = cancelling;
         try {
-            if (isFolder(source)) await uploadFolder(names, source, isNew, signal);
-            else await uploadFile(names, source, isNew, signal);
+            if (isFolder(source)) await uploadFolder(item, source, signal);
+            else await uploadFile(item, signal);
         } catch (failure) {
             report(names.join('/'), failure);
             if (hasStatus(failure, 0, 401, 507)) queue.length = 0; // the others would fail too
@@ -62,12 +66,14 @@ const isFolder = (source: File | FileSystemEntry): source is FileSystemDirectory
     !(source instanceof File) && source.isDirectory;
 
 /** Creates the folder, and puts what is in it at the front of the queue. */
-async function uploadFolder(names: string[], folder: FileSystemDirectoryEntry, isNew: boolean, signal: AbortSignal) {
+async function uploadFolder({ names, isNew, batch }: Item, folder: FileSystemDirectoryEntry, signal: AbortSignal) {
     showProgress(`Creating ${names.join('/')}`);
     const isCreated = await createFolder(`${pathOf(names)}/`);
     const entries = await entriesOf(folder);
     if (signal.aborted) return;
-    queue.unshift(...entries.map((it) => ({ names: [...names, it.name], source: it, isNew: isNew || isCreated })));
+    queue.unshift(...entries.map((it) => (
+        { names: [...names, it.name], source: it, isNew: isNew || isCreated, batch }
+    )));
 }
 
 async function entriesOf(folder: FileSystemDirectoryEntry): Promise<FileSystemEntry[]> {
@@ -80,7 +86,7 @@ async function entriesOf(folder: FileSystemDirectoryEntry): Promise<FileSystemEn
     }
 }
 
-async function uploadFile(names: string[], source: File | FileSystemEntry, isNew: boolean, signal: AbortSignal) {
+async function uploadFile({ names, source, isNew, batch }: Item, signal: AbortSignal) {
     const name = names.join('/');
     const path = pathOf(names);
     showProgress(`Uploading ${name}`);
@@ -92,7 +98,7 @@ async function uploadFile(names: string[], source: File | FileSystemEntry, isNew
     // Asked first, because browsers send the whole file before they look at what the server says.
     const headers: Record<string, string> = { 'X-OC-Mtime': `${file.lastModified / 1000}` };
     if (isNew || !await isFile(path)) headers['If-None-Match'] = '*';
-    else if (!await mayReplace(name)) return;
+    else if (!await mayReplace(name, batch)) return;
     if (signal.aborted) return;
     await put(path, file, headers, signal, (sent, total) => {
         const others = queue.length > 0 ? `, and ${queue.length} more` : '';
@@ -102,16 +108,17 @@ async function uploadFile(names: string[], source: File | FileSystemEntry, isNew
 
 const fileOf = (entry: FileSystemFileEntry) => new Promise<File>((resolve, reject) => entry.file(resolve, reject));
 
-async function mayReplace(name: string): Promise<boolean> {
-    if (answerForAll !== '') return answerForAll === 'Replace';
-    const others = queue.length > 0;
+async function mayReplace(name: string, batch: Batch): Promise<boolean> {
+    if (batch.answerForAll !== undefined) return batch.answerForAll === 'Replace';
+    // What was added later is not one of the others, because nobody could have meant that.
+    const hasOthers = queue.some((it) => it.batch === batch);
     const forAll = element('input', { type: 'checkbox' });
     const answer = await ask(
         `There is already a file called “${name}”. Replace it?`,
-        others ? ['Replace', 'Skip'] : ['Replace'],
-        ...others ? [element('label', {}, forAll, 'Do the same for all others')] : [],
+        queue.length > 0 ? ['Replace', 'Skip'] : ['Replace'],
+        ...hasOthers ? [element('label', {}, forAll, 'Do the same for all others')] : [],
     );
     if (answer === '') cancelUploads();
-    else if (forAll.checked) answerForAll = answer;
+    else if (forAll.checked) batch.answerForAll = answer;
     return answer === 'Replace';
 }

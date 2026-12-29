@@ -102,6 +102,20 @@ test.describe('dropped folders', () => {
         expect(await folder.content()).toEqual(['empty', 'full', 'other']);
     });
 
+    test('need only one answer for all files in them', async ({ view, folder, disk }) => {
+        const names = ['d/a', 'd/b/c', 'e'];
+        for (const name of names) {
+            await folder.write(name, 'old');
+            await disk.write(name, 'new');
+        }
+        await view.open();
+        await view.dropFromDisk(disk.at('d'), disk.at('e'));
+        await view.dialog.getByLabel('Do the same for all others').check();
+        await view.answer('Replace');
+        await expect(view.status).toBeHidden();
+        expect(await Promise.all(names.map(folder.read))).toEqual(names.map(() => 'new'));
+    });
+
     test('are added to those that nobody can look into', async ({ view, folder, disk }) => {
         await folder.create('a');
         await chmod(folder.at('a'), 0o333);
