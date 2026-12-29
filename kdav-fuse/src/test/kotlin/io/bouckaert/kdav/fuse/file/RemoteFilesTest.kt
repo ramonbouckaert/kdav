@@ -293,7 +293,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertNotNull(List(4) { blocks.take() }.last(), "All blocks must have been given back")
     }
 
-    /** Nobody knows whether the server has done it, because its answer is lost. */
+    /** Nobody knows whether the server has done it, because its answer is lost. It may not even have got all of it. */
     @Test
     fun `what is being sent when the computer goes to sleep is sent again if that does no harm`() {
         a.writeText("0123456789")
@@ -307,11 +307,13 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
 
         file.append("end")
         server.beforeNext("PATCH /a") { client.pause() }
-        val e = assertFailsWith<IOException> { file.file.flush() }
-        assertFalse(e is PausedException, "The program has to know that this may be lost")
-        client.resume()
-        files.close(file)
-        awaitUntil { a.readText() == "01ab456789end" }
+        val requests = server.requestsOf {
+            val e = assertFailsWith<IOException> { file.file.flush() }
+            assertFalse(e is PausedException, "The program has to know that this may be lost")
+            client.resume()
+            files.close(file)
+        }
+        assertEquals(listOf("PATCH /a"), requests, "It could be there twice")
     }
 
     // Reading
