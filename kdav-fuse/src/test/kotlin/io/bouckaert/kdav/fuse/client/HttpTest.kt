@@ -25,7 +25,10 @@ class HttpTest {
     private val file =
         "HTTP/1.1 206 Partial Content\nContent-Range: bytes 0-4/5\nContent-Length: 5\nETag: \"a\"\n\nhello"
 
-    private fun FakeServer.client() = WebDavClient(url, patience = patience)
+    private fun FakeServer.client() = WebDavClient(url)
+
+    /** For servers that are slow. On a busy computer, any other can be too slow for this as well. */
+    private fun FakeServer.impatientClient() = WebDavClient(url, patience = patience)
 
     /** Closes the connection instead of an answer until the request [number], and then answers this [response]. */
     private fun answersOnlyThe(number: Int, response: String): FakeServer {
@@ -57,7 +60,7 @@ class HttpTest {
                 Thread.sleep(2000)
                 false
             }.use {
-                val client = it.client()
+                val client = it.impatientClient()
                 val e = assertFailsWith<IOException> {
                     if ("207" in start) client.find("/a") else client.readText("/a")
                 }
@@ -79,7 +82,7 @@ class HttpTest {
             }
             output.write("</multistatus>".toByteArray())
             false
-        }.use { assertEquals(emptyList(), buildList { it.client().list("/") { name, _ -> add(name) } }) }
+        }.use { assertEquals(emptyList(), buildList { it.impatientClient().list("/") { name, _ -> add(name) } }) }
     }
 
     @Test
