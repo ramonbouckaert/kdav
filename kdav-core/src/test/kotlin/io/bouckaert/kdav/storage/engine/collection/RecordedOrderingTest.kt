@@ -121,7 +121,7 @@ class RecordedOrderingTest {
         create("b", "a")
         Files.createSymbolicLink(directory.resolve("link"), directory.resolve("a"))
         val before = attribute()
-        assertEquals(Reason.Forbidden, assertFailsWith<StoreException> { put("link", Position.First) }.reason)
+        assertEquals(Reason.NameNotAllowed, assertFailsWith<StoreException> { put("link", Position.First) }.reason)
         assertEquals(before, attribute())
         assertTrue(directory.listDirectoryEntries(".kdav-*").isEmpty())
     }

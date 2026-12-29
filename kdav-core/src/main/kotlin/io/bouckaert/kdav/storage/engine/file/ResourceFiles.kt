@@ -82,6 +82,12 @@ internal class ResourceFiles(val root: Path, private val files: FileSystem) {
         return placeOf(parent, path.name) ?: throw StoreException(Reason.NameNotAllowed)
     }
 
+    /** Fails if there is anything at [target], also if it is no resource. */
+    fun requireFree(target: Path) {
+        if (!files.exists(target)) return
+        throw StoreException(if (files.entry(target) == null) Reason.NameNotAllowed else Reason.AlreadyExists)
+    }
+
     /** Where to put a copy of [source], or [source] itself if this [isMove]. */
     fun destination(source: Entry, path: ResourcePath, isMove: Boolean = false): Path {
         val from = pathOf(source)

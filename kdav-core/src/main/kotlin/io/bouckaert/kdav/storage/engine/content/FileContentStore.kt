@@ -23,6 +23,8 @@ import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.filesystem.undoing
+import io.bouckaert.kdav.storage.metadata.Metadata
 import io.bouckaert.kdav.storage.metadata.MetadataStore
 import io.bouckaert.kdav.storage.metadata.ReservedNames
 import io.bouckaert.kdav.storage.metadata.Schema
@@ -30,6 +32,7 @@ import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 
 /** Collects what a client sends in a temporary file, and makes a resource of it when it is complete. */
 internal class FileContentStore(
@@ -83,13 +86,16 @@ internal class FileContentStore(
             ordering.requirePlace(directory.path.resolve(ReservedNames.temporary()), position, lockTokens)
             directory
         }
-        return receive(directory.path, isElsewhere = false, upload) { file ->
+        val own = HiddenChange { fileSystem.entry(directory.path)?.modified }
+        val create = { file: UploadFile -> coordinator.change(directory) { own.during { file.create() } } }
+        return receive(directory.path, isElsewhere = false, upload, create) { file ->
             val received = Received(upload, file, lockTokens, position)
             names.firstNotNullOf { name ->
                 val target = files.placeOf(directory, (collection / name).name)
                 val isPossible = target != null && !fileSystem.exists(target)
                 // If this is not allowed, it does not go on with other names, because there is no end to them.
-                val result = if (isPossible) create(received, target) { check(describer.describe(it)) } else null
+                val result =
+                    if (isPossible) create(received, target) { check(describer.describe(own.undoneIn(it))) } else null
                 result?.let { Member(name, it.resource) }
             }
         }
@@ -104,11 +110,12 @@ internal class FileContentStore(
         directory: Path,
         isElsewhere: Boolean,
         upload: Upload,
+        create: (UploadFile) -> FileChannel = UploadFile::create,
         commit: (UploadFile) -> T,
     ): T = session.receive {
         hidden.within(directory).use { place ->
             val file = UploadFile(place.path, isElsewhere, fileSystem)
-            file.create().use { content ->
+            create(file).use { content ->
                 val buffered = Channels.newOutputStream(content).buffered(WRITE_SIZE)
                 upload.write(Channels.newChannel(buffered))
                 buffered.flush()
@@ -136,12 +143,11 @@ internal class FileContentStore(
     private fun create(received: Received, target: Path, check: (parent: Entry) -> Unit): PutResult? {
         paths.require(target, isDirectory = false, Privilege.Bind)
         requireStart(received.upload)
-        val parent = files.existing(target.parent)
         val file = received.file.path
-        coordinator.change(parent) {
+        coordinator.change(files.pathOf(target.parent)) { parent ->
             check(parent)
             locks.requireToken(parent, received.lockTokens)
-            record(received, file)
+            record(received, file, Metadata(emptyMap()))
             received.upload.modified?.let { updates.setModified(file, it) }
             val isCreated = ordering.placing(parent, target, files.existing(file), received.position, isDone = { it }) {
                 link(target, file)
@@ -155,7 +161,8 @@ internal class FileContentStore(
         fileSystem.link(target, file) // unlike a rename, this fails if the target exists
         true
     } catch (e: FileAlreadyExistsException) {
-        if (fileSystem.entry(target) == null) throw StoreException(Reason.Forbidden, e) // a symlink or special file
+        // Perhaps it is a symlink or special file.
+        if (fileSystem.entry(target) == null) throw StoreException(Reason.NameNotAllowed, e)
         false
     }
 
@@ -171,29 +178,36 @@ internal class FileContentStore(
             if (current == null || !current.isSameFile(existing)) {
                 null
             } else {
-                check(describer.describe(current))
+                val recorded = metadata.readAnyway(current.path)
+                check(describer.describe(current, recorded))
                 locks.requireToken(current, received.lockTokens)
                 parent?.let { locks.requireToken(it, received.lockTokens) }
-                ordering.updating(current, received.position) { overwrite(received, current) }
+                ordering.updating(current, received.position) { overwrite(received, current, recorded) }
                 PutResult(false, describer.describe(files.existing(current.path)))
             }
         }
     }
 
-    private fun overwrite(received: Received, current: Entry) {
-        metadata.write(current.path, Schema.redirect, null)
-        record(received, current.path)
-        received.file.openToRead().use { updates.replaceContent(it, current, received.upload.offset) }
+    /** Replaces the content of [current]. If that fails, what is [recorded] about it is put back. */
+    private fun overwrite(received: Received, current: Entry, recorded: Metadata) {
+        try {
+            metadata.write(current.path, Schema.redirect, null)
+            record(received, current.path, recorded)
+            received.file.openToRead().use { updates.replaceContent(it, current, received.upload.offset) }
+        } catch (e: Exception) {
+            for (field in replacedFields) e.undoing { metadata.restore(current.path, field, recorded) }
+            throw e
+        }
         // The client's time counts, even if it makes the file older.
         received.upload.modified?.let { changeIfOwner { updates.setModified(current.path, it) } }
     }
 
-    /** Records what the client said about the content with [file]. */
-    private fun record(received: Received, file: Path) {
+    /** Records what the client said about the content with [file], where this is what is [recorded] so far. */
+    private fun record(received: Received, file: Path, recorded: Metadata) {
         received.upload.contentType?.let { metadata.write(file, Schema.contentType, it) }
         if (received.upload.modified != null) metadata.write(file, Schema.version, newVersion())
         if (received.upload.properties.isNotEmpty()) {
-            metadata.writeProperties(file, metadata.readAnyway(file).properties() + received.upload.properties)
+            metadata.writeProperties(file, recorded.properties() + received.upload.properties)
         }
     }
 
@@ -218,7 +232,31 @@ internal class FileContentStore(
             if (isElsewhere) fileSystem.asServer(block) else fileSystem.asUser(block)
     }
 
+    /**
+     * The change that an upload makes to a collection before there is a new member: its hidden file is in there.
+     * Clients do not know of that file, so their conditions must not fail because of it. [modified] says when the
+     * collection was modified.
+     */
+    private class HiddenChange(private val modified: () -> FileTime?) {
+        private var before: FileTime? = null
+        private var after: FileTime? = null
+
+        /** Runs [change], which is this one. Others have to be held off, so that they are not taken for it. */
+        fun <T> during(change: () -> T): T {
+            before = modified()
+            return change().also { after = modified() }
+        }
+
+        /** What the [collection] would be without this. If somebody else has changed it since, that counts. */
+        fun undoneIn(collection: Entry): Entry =
+            before?.takeIf { collection.modified == after }?.let { collection.modifiedAt(it) } ?: collection
+    }
+
     private companion object {
+        /** What an upload can change besides the content. */
+        val replacedFields =
+            listOf(Schema.redirect, Schema.contentType, Schema.version, Schema.properties, Schema.language)
+
         /** Near a quota, ZFS makes every write wait for the disk, so many small ones would take minutes. */
         const val WRITE_SIZE = 256 * 1024
 

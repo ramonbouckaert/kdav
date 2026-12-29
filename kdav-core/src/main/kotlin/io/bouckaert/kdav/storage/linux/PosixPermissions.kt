@@ -8,6 +8,7 @@ import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.SystemUser
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FilePermissions
+import io.bouckaert.kdav.storage.filesystem.undoing
 import java.io.IOException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
@@ -70,7 +71,7 @@ internal class PosixPermissions(private val user: SystemUser?) : FilePermissions
         try {
             if (NativeCalls.replaceAttribute(entry.path, ACL, content)) return
         } catch (e: IOException) {
-            if (entry.isDirectory) NativeCalls.replaceAttribute(entry.path, DEFAULT_ACL, previous)
+            if (entry.isDirectory) e.undoing { NativeCalls.replaceAttribute(entry.path, DEFAULT_ACL, previous) }
             throw e
         }
         // The dataset does not have acltype=posix.

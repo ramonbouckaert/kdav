@@ -38,10 +38,10 @@ internal enum class Failure(val number: Int) {
         }
 
         private fun of(status: Int): Failure = when (status) {
-            401, 403, 405 -> AccessDenied
+            Status.UNAUTHORIZED, 403, Status.NOT_ALLOWED -> AccessDenied
             Status.NOT_FOUND, Status.CONFLICT -> NotFound
             408, 504 -> TimedOut
-            412 -> Stale
+            Status.CONDITION_FAILED -> Stale
             414 -> NameTooLong
             423 -> Busy
             502 -> OtherFileSystem // on the server, so that it can only be copied there

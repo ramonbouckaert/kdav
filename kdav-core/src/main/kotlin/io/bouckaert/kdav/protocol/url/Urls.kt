@@ -39,6 +39,7 @@ internal class Urls(private val scheme: String, private val host: String, privat
         val isSimpleRef = uri.rawPath?.startsWith('/') == true && uri.rawFragment == null &&
             (uri.scheme == null) == (authority == null) && reference.all { it in '!'..'~' }
         if (!isSimpleRef) badRequest()
+        if (uri.scheme != null && uri.scheme.lowercase() !in schemes) return null
         if (authority != null && !isSameServer(authority, host)) return null
 
         val segments = segments(uri.rawPath)
@@ -55,6 +56,9 @@ internal class Urls(private val scheme: String, private val host: String, privat
     }
 
     private companion object {
+        /** Clients can use either, because a proxy may handle HTTPS. */
+        val schemes = setOf("http", "https")
+
         fun segments(path: String): List<String> =
             path.split('/').filter { it.isNotEmpty() }.map { it.decodeURLPartOrNull() ?: badRequest() }
 

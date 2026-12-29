@@ -41,41 +41,34 @@ internal class ProppatchMethod(private val rules: PropertyRules) : DavMethod {
         val resource = find(Privilege.WriteProperties)
         val changes = parseProppatch(call.receiveXml())
         call.checkPreconditions(resource)
-        var changed: Resource? = null
-        val refusals = rules.refusals(changes, resource).ifEmpty {
-            // A client that knows only seconds must not take away the rest if the time is still the same.
-            val time = changes.fileTime?.takeIf { resource.canChangeFile && !it.isTimeOf(resource.modified) }
-            make(changes, time?.time) { changed = it }
-        }
-        if (refusals.isEmpty() && call.preferences.isMinimal) {
+        val refusals = rules.refusals(changes, resource)
+        // A client that knows only seconds must not take away the rest if the time is still the same.
+        val time = changes.fileTime?.takeIf { resource.canChangeFile && !it.isTimeOf(resource.modified) }
+        val result = if (refusals.isEmpty()) make(changes, time?.time) else Result(refusals = refusals)
+        if (result.refusals.isEmpty() && call.preferences.isMinimal) {
             call.preferencesApplied(MINIMAL)
             // The time of a file is part of its version, so the client would have to ask for the new one.
-            changed?.takeIf { it.hasContent }?.let { call.validators(it, coding = null) }
+            result.changed?.takeIf { it.hasContent }?.let { call.validators(it, coding = null) }
             return call.respond(HttpStatusCode.NoContent)
         }
         contentLocation(resource.isCollection)
         call.respondMultiStatus {
-            write { response(urls.href(target.path, resource.isCollection)) { outcome(changes, refusals) } }
+            write { response(urls.href(target.path, resource.isCollection)) { outcome(changes, result.refusals) } }
         }
     }
 
-    /**
-     * Makes all of [changes] or none of them, returning why if they could not be stored. They give a file the
-     * modification time [modified]. [done] gets the resource as it is then.
-     */
-    private suspend fun Exchange.make(
-        changes: List<PropertyChange>,
-        modified: Instant?,
-        done: (Resource) -> Unit,
-    ): Map<QName, Refusal> = try {
+    /** Makes all of [changes] or none of them. They give a file the modification time [modified]. */
+    private suspend fun Exchange.make(changes: List<PropertyChange>, modified: Instant?): Result = try {
         val changed = store.updateProperties(target.path, call.lockTokens, modified, changes.isExecutable) { current ->
             call.checkPreconditions(current)
             current.properties.after(changes)
         }
-        done(changed)
-        emptyMap()
+        Result(changed)
     } catch (e: StoreException) {
         if (e.reason in setOf(Reason.NotFound, Reason.NotPermitted, Reason.Locked)) throw e
-        changes.refusedFor(e)
+        Result(refusals = changes.refusedFor(e))
     }
+
+    /** The resource as it is after it was [changed], or why it was not. */
+    private class Result(val changed: Resource? = null, val refusals: Map<QName, Refusal> = emptyMap())
 }

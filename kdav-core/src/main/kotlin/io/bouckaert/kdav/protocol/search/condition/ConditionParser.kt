@@ -122,7 +122,9 @@ private class ConditionParser {
         private fun compare(value: PropertyValue): Int? {
             val type = value.datatype
             if (type != null) {
-                val wanted = byType.getOrPut(type) { scalar(type, literal, isCaseless) }
+                // With `getOrPut`, null would count as missing, and the literal be looked at again for every resource.
+                if (type !in byType) byType[type] = scalar(type, literal, isCaseless)
+                val wanted = byType[type]
                 val actual = if (wanted == null) null else value.scalar(type, isCaseless)
                 if (wanted != null && actual != null) return actual.compareTo(wanted)
             }

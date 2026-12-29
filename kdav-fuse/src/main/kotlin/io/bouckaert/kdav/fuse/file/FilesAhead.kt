@@ -51,7 +51,7 @@ internal class FilesAhead(
         val name = folderOf(path)
         val folder = folders[name]?.takeIf { it.isCurrent }
         if (folder != null) {
-            for (next in folder.succession.after(path.substringAfterLast('/')).take(MAX_QUESTIONS)) {
+            for (next in folder.succession.after(nameOf(path)).take(MAX_QUESTIONS)) {
                 askFor(pathIn(name, next), folder.sizes.getValue(next))
             }
         }

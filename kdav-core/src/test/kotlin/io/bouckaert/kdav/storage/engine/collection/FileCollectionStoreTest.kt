@@ -40,11 +40,14 @@ class FileCollectionStoreTest {
     }
 
     @Test
-    fun `a collection with properties does not replace what another program made`() = storeTest {
+    fun `a collection does not replace what another program made`() = storeTest {
         Files.createSymbolicLink(directory.resolve("link"), directory)
-        for (name in listOf("link", "a")) {
-            if (name == "a") Files.createDirectory(directory.resolve(name))
-            assertFailsWith<StoreException> { store.createCollection(path(name), textProperty("p", "1")) }
+        Files.createDirectory(directory.resolve("a"))
+        for ((name, reason) in listOf("link" to Reason.NameNotAllowed, "a" to Reason.AlreadyExists)) {
+            for (properties in listOf(textProperty("p", "1"), emptyMap())) {
+                val failure = assertFailsWith<StoreException> { store.createCollection(path(name), properties) }
+                assertEquals(reason, failure.reason, name)
+            }
         }
         assertEquals(emptyMap(), store.find(file)!!.properties)
     }

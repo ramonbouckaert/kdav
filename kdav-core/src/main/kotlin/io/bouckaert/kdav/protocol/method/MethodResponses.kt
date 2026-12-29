@@ -14,8 +14,8 @@ import io.ktor.server.response.respond
 internal fun Exchange.allow(methods: List<HttpMethod>) =
     call.response.header(HttpHeaders.Allow, methods.joinToString { it.value })
 
-/** Refuses the request because its method does not work on [resource]. */
-internal fun Exchange.methodNotAllowed(resource: Resource): Nothing {
+/** Refuses the request because its method does not work on [resource], or if that is null, where there is nothing. */
+internal fun Exchange.methodNotAllowed(resource: Resource?): Nothing {
     allow(SupportedMethods.of(resource))
     throw DavException(HttpStatusCode.MethodNotAllowed)
 }

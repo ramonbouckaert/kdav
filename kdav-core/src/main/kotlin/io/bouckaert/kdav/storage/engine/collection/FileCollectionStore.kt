@@ -53,6 +53,7 @@ internal class FileCollectionStore(
             locks.requireToken(parent, lockTokens)
             val isPlain = properties.isEmpty() && orderingType == null && position == null
             if (isPlain && !ordering.isOrdered(parent)) {
+                files.requireFree(target)
                 fileSystem.createDirectory(target)
             } else {
                 creator.createDirectory(target, parent, position) {

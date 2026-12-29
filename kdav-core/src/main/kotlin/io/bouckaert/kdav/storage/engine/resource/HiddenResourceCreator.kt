@@ -1,8 +1,6 @@
 package io.bouckaert.kdav.storage.engine.resource
 
 import io.bouckaert.kdav.storage.Position
-import io.bouckaert.kdav.storage.StoreException
-import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.engine.file.ResourceFiles
 import io.bouckaert.kdav.storage.engine.part.HiddenPlaces
 import io.bouckaert.kdav.storage.engine.part.MemberOrdering
@@ -19,9 +17,7 @@ internal class HiddenResourceCreator(
     private val hidden: HiddenPlaces,
 ) : ResourceCreator {
     override fun createFile(target: Path, parent: Entry, position: Position?, prepare: (Path) -> Unit) {
-        if (tree.exists(target)) {
-            throw StoreException(if (tree.entry(target) == null) Reason.NameNotAllowed else Reason.AlreadyExists)
-        }
+        files.requireFree(target)
         hidden.nextTo(target).use { file ->
             tree.createFile(file.path)
             prepare(file.path)
@@ -30,8 +26,7 @@ internal class HiddenResourceCreator(
     }
 
     override fun createDirectory(target: Path, parent: Entry, position: Position?, prepare: (Path) -> Unit) {
-        // A rename would replace an empty directory.
-        if (tree.exists(target)) throw StoreException(Reason.AlreadyExists)
+        files.requireFree(target) // a rename would replace an empty directory
         hidden.nextTo(target).use { directory ->
             tree.createDirectory(directory.path)
             prepare(directory.path)

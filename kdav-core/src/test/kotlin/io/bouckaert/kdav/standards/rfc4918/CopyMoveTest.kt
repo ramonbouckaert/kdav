@@ -341,7 +341,9 @@ class CopyMoveTest {
     fun `9_8_5 and 9_9_4 a destination outside the server is a bad gateway`() = webDavTest("/dav") {
         send("PUT", "/dav/a", "x")
         for (method in methods) {
-            for (elsewhere in listOf("http://example.com/dav/b", "http://localhost:81/dav/b", "/other/b", "/")) {
+            for (elsewhere in listOf(
+                "http://example.com/dav/b", "http://localhost:81/dav/b", "ftp://localhost/dav/b", "/other/b", "/",
+            )) {
                 assertEquals(502, transfer(method, "/dav/a", elsewhere).status.value, "$method $elsewhere")
             }
         }

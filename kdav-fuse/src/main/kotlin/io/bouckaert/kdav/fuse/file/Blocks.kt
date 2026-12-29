@@ -23,7 +23,8 @@ internal class Blocks(
             unneeded = minOf(unneeded, free.size)
             return it
         }
-        return if (unused-- > 0) allocate(SIZE) else null.also { unused = 0 }
+        // It counts only once it is there, because there may be no memory for it.
+        return if (unused > 0) allocate(SIZE).also { unused-- } else null
     }
 
     /** Nothing can use the [block] after this. */

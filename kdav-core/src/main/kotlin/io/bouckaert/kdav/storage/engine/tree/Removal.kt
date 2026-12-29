@@ -11,6 +11,7 @@ import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.filesystem.SNAPSHOT_DIRECTORY
+import io.bouckaert.kdav.storage.filesystem.undoing
 import io.bouckaert.kdav.storage.metadata.ReservedNames
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -120,7 +121,7 @@ internal class Removal(
             try {
                 replace()
             } catch (e: IOException) {
-                parent.rename(aside.fileName, path.fileName)
+                e.undoing { parent.rename(aside.fileName, path.fileName) }
                 throw e
             }
             if (discard(aside, path)) return

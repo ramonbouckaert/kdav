@@ -117,11 +117,23 @@ internal class RemoteFiles(
             if (isExclusive) throw FileException(Failure.Exists)
             return open(path, isWritable, isAppending, clears)
         }
-        if (isExecutable) client.setExecutable(path, true)
-        val created = attributes.copy(isExecutable = isExecutable)
-        kernel.changed(path, created)
+        // Now there is a file, also if the rest fails.
+        kernel.changed(path)
         changed(path)
+        val created = attributes.copy(isExecutable = isExecutable && makeExecutable(path))
+        kernel.changed(path, created)
         return add(path, created, kernel.change, isWritable, isDirect = isAppending)
+    }
+
+    /**
+     * Makes the new file at [path] executable, or returns false if the server refuses that. The program can use the
+     * file nevertheless, and sees what it has got. If it got an error, there would be a file that it does not know of.
+     */
+    private fun makeExecutable(path: String): Boolean = try {
+        client.setExecutable(path, true)
+        true
+    } catch (_: StatusException) {
+        false
     }
 
     private fun add(

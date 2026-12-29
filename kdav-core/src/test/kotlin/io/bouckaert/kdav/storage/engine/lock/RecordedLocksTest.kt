@@ -5,11 +5,14 @@ import io.bouckaert.kdav.changedStore
 import io.bouckaert.kdav.storage.LockedException
 import io.bouckaert.kdav.storage.MemberException
 import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.filesystem.ExtendedAttributes
 import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.linux.describe
 import io.bouckaert.kdav.storeTest
 import io.bouckaert.kdav.testFileSystem
 import java.nio.ByteBuffer
 import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
@@ -144,5 +147,36 @@ class RecordedLocksTest {
         assertFailsWith<StoreException> { broken.unbind(file, setOf(token)) }
         assertEquals(listOf(token), tokens())
         assertEquals(listOf(token), tokens(path("b")))
+    }
+
+    /** Why the path could not be removed is what the client can do something about. */
+    @Test
+    fun `the first failure counts if the lock cannot be put back either`() = storeTest {
+        put("x")
+        Files.createLink(directory.resolve("b"), directory.resolve("a"))
+        val token = lock().token
+        val real = testFileSystem()
+        var isFull = false
+        val broken = changedStore(directory, object : FileSystem by real {
+            override fun delete(path: Path) {
+                isFull = true
+                throw AccessDeniedException("$path")
+            }
+
+            override val attributes = object : ExtendedAttributes by real.attributes {
+                override fun replace(path: Path, name: String, value: ByteArray?) {
+                    if (isFull) throw FileSystemException("a", null, describe(DISK_FULL))
+                    real.attributes.replace(path, name, value)
+                }
+            }
+        })
+        val failure = assertFailsWith<StoreException> { broken.unbind(file, setOf(token)) }
+        assertEquals(StoreException.Reason.NotPermitted, failure.reason)
+        assertEquals(1, failure.cause!!.suppressed.size)
+    }
+
+    private companion object {
+        /** The number that Linux has for this error. */
+        const val DISK_FULL = 28
     }
 }

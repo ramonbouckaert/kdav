@@ -313,7 +313,7 @@ the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mou
 - All files belong to you, with the permissions that your umask gives to new files. What you may really do is up to the
   server. You can make a file executable, but not change its owner, or the date of a folder. Other permissions stay as
   they are, without an error, because programs like rsync would not work with one. So `chmod 600` does not hide a file
-  from anyone.
+  from anyone. If the server lets you create a file but not make it executable, a new program is a file like any other.
 - Dates of files are exact. Older versions of kdav have only seconds. After you update the server, start `kdav-fuse`
   again so that it finds out. Files that got their date from a client before that have something random after the
   seconds, until a program sets it again.

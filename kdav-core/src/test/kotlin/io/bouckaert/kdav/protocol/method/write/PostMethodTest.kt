@@ -8,9 +8,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Instant
 import java.util.UUID
+import kotlin.io.path.createDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
+import kotlin.io.path.setLastModifiedTime
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -64,6 +68,22 @@ class PostMethodTest {
         assertEquals("x", text("/a"))
         assertEquals(404, status("POST", "/unmapped/", body = "y"))
         assertContains(send("OPTIONS", "/").headers["Allow"]!!.split(", "), "POST")
+    }
+
+    @Test
+    fun `POST can have a condition on the time of the collection`() = webDavTest {
+        val folder = directory.resolve("c").createDirectory()
+        val time = Instant.parse("2026-12-29T10:00:00.123456789Z")
+        for ((name, same, earlier) in listOf(
+            Triple("If-Unmodified-Since", "Tue, 29 Dec 2026 10:00:00 GMT", "Tue, 29 Dec 2026 09:59:59 GMT"),
+            Triple("X-KDAV-If-Unmodified-Since", "$time", "${time.minusNanos(1)}"),
+        )) {
+            folder.setLastModifiedTime(FileTime.from(time))
+            assertEquals(412, status("POST", "/c/", name to earlier, body = "x"), name)
+            assertEquals(201, status("POST", "/c/", name to same, body = "x"), name)
+            assertEquals(412, status("POST", "/c/", name to same, body = "x"), "$name: there is a new member")
+        }
+        assertEquals(2, folder.listDirectoryEntries().size)
     }
 
     @Test

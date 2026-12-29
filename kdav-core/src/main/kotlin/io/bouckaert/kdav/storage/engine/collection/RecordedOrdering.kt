@@ -8,6 +8,7 @@ import io.bouckaert.kdav.storage.engine.part.MemberOrdering
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileTree
+import io.bouckaert.kdav.storage.filesystem.undoing
 import io.bouckaert.kdav.storage.metadata.Metadata
 import io.bouckaert.kdav.storage.metadata.MetadataStore
 import io.bouckaert.kdav.storage.metadata.Schema
@@ -80,12 +81,14 @@ internal class RecordedOrdering(
         val previous = metadata.of(parent)
         val order = newOrder(parent, previous, target, member, position, renamed) ?: return add()
         metadata.write(parent.path, Schema.order, order.toRecord())
-        var isAdded = false
-        try {
-            return add().also { isAdded = isDone(it) }
-        } finally {
-            if (!isAdded) metadata.restore(parent.path, Schema.order, previous)
+        val result = try {
+            add()
+        } catch (e: Exception) {
+            e.undoing { metadata.restore(parent.path, Schema.order, previous) }
+            throw e
         }
+        if (!isDone(result)) metadata.restore(parent.path, Schema.order, previous)
+        return result
     }
 
     override fun <T> updating(existing: Entry, position: Position?, isDone: (T) -> Boolean, update: () -> T): T {

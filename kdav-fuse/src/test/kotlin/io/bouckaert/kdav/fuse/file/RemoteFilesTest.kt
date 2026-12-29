@@ -585,6 +585,30 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         files.close(script)
     }
 
+    /** A disk would never give an error and create the file nevertheless. */
+    @Test
+    fun `a new program can be used even if the server does not let it be executable`() {
+        files.createFolder("/d")
+        server.intercept = { if (it.startsWith("PROPPATCH")) 403 else null }
+        val script = files.create("/d/b", isExecutable = true, isExclusive = true, isWritable = true)
+        assertFalse(files.attributes("/d/b").isExecutable)
+        script.write("hello", 0)
+        files.close(script)
+        assertEquals("hello", directory.resolve("d/b").readText())
+        assertFails(Failure.AccessDenied) { files.setExecutable("/d/b", true) }
+    }
+
+    @Test
+    fun `a new program is there even if the connection is lost before it is executable`() {
+        files.createFolder("/d")
+        server.beforeNext("PROPPATCH") { client.pause() }
+        assertFailsWith<PausedException> {
+            files.create("/d/b", isExecutable = true, isExclusive = true, isWritable = true)
+        }
+        client.resume()
+        assertTrue(files.attributes("/d/b").isFile)
+    }
+
     // Other changes
 
     @Test

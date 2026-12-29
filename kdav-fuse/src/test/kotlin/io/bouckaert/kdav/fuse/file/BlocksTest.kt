@@ -1,7 +1,9 @@
 package io.bouckaert.kdav.fuse.file
 
+import java.nio.ByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -19,6 +21,16 @@ class BlocksTest {
         blocks.giveBack(first)
         assertSame(first, blocks.take())
         assertEquals(Blocks.SIZE, first.remaining())
+        assertNull(blocks.take())
+    }
+
+    @Test
+    fun `one that there was no memory for is not lost`() {
+        var hasMemory = false
+        val blocks = Blocks(1) { if (hasMemory) ByteBuffer.allocate(it) else throw OutOfMemoryError() }
+        repeat(2) { assertFailsWith<OutOfMemoryError> { blocks.take() } }
+        hasMemory = true
+        assertNotNull(blocks.take())
         assertNull(blocks.take())
     }
 

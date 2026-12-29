@@ -8,8 +8,11 @@ import io.bouckaert.kdav.found
 import io.bouckaert.kdav.hrefs
 import io.bouckaert.kdav.parseXml
 import io.bouckaert.kdav.pretendUsersTest
+import io.bouckaert.kdav.protocol.property.Described
+import io.bouckaert.kdav.protocol.property.value.PropertyValue
 import io.bouckaert.kdav.protocol.property.value.scalar
 import io.bouckaert.kdav.protocol.search.condition.Pattern
+import io.bouckaert.kdav.protocol.search.condition.condition
 import io.bouckaert.kdav.qName
 import io.bouckaert.kdav.requestSearch
 import io.bouckaert.kdav.scope
@@ -26,6 +29,7 @@ import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.testStore
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.statement.bodyAsText
+import java.lang.reflect.Proxy
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
@@ -265,6 +269,18 @@ class SearchTest {
         }
         assertTrue(time.inWholeSeconds < 10, "took $time")
         assertEquals(422, requestSearch(searchBody(compareTyped("gt", "xs:integer", digits.take(2000), length))).status.value)
+    }
+
+    /** The spaces make that slow enough to see it. Without them it is still most of the work for a file. */
+    @Test
+    fun `a literal that is no value of a type is looked at only once`() {
+        val literal = " ".repeat(1_000_000) + "tomorrow"
+        val where = "<where xmlns='DAV:' xmlns:x='urn:x'>${compare("gt", literal)}</where>"
+        val condition = parseXml(where.toByteArray()).condition()
+        val date = PropertyValue("2026-12-25", datatype = "date")
+        val file = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Described::class.java)) { _, _, _ -> date }
+        val time = measureTime { repeat(5_000) { assertEquals(true, condition.test(file as Described)) } }
+        assertTrue(time.inWholeSeconds < 5, "took $time")
     }
 
     @Test

@@ -47,7 +47,8 @@ class WebDavTestScope(val client: HttpClient, val directory: Path) {
         checkAnswer(response.status.value) { response.headers.getAll(it).orEmpty() }
         // RFC 4918 section 12.1: it can only be a condition that has failed if there is one.
         if (response.status == HttpStatusCode.PreconditionFailed) {
-            assertTrue(response.request.headers.names().any { it == "Overwrite" || it == "If" || it.startsWith("If-") })
+            val conditions = response.request.headers.names().map { it.removePrefix("X-KDAV-") }
+            assertTrue(conditions.any { it == "Overwrite" || it == "If" || it.startsWith("If-") })
         }
         return response
     }

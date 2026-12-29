@@ -7,6 +7,7 @@ import io.bouckaert.kdav.storage.engine.part.LockTransfer
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileTree
+import io.bouckaert.kdav.storage.filesystem.undoing
 import io.bouckaert.kdav.storage.metadata.Metadata
 import io.bouckaert.kdav.storage.metadata.MetadataStore
 import io.bouckaert.kdav.storage.metadata.Schema
@@ -79,7 +80,7 @@ internal class RecordedLockTransfer(
         try {
             unlink()
         } catch (e: IOException) {
-            metadata.restore(entry.path, Schema.locks, recorded)
+            e.undoing { metadata.restore(entry.path, Schema.locks, recorded) }
             throw e
         }
     }

@@ -71,7 +71,7 @@ internal class ListsAhead(
         val folder = folders[parent]?.takeIf { it.isCurrent } ?: return question?.takeIf { isUseful }
         // Nobody knows yet whether these are used if there was no question.
         if (question != null) folder.count = if (isUseful) minOf(2 * folder.count, MAX_QUESTIONS) else FIRST
-        for (next in folder.succession.after(path.substringAfterLast('/')).take(folder.count)) {
+        for (next in folder.succession.after(nameOf(path)).take(folder.count)) {
             val other = pathIn(parent, next)
             questions.ask(other) { Question(other) }
         }

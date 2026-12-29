@@ -42,10 +42,9 @@ internal object RebindMethod : DavMethod {
         val overwrite = call.overwrite
         val position = position(target)
         val result = withBindingConditions(urls, "rebind-source-exists", locks) {
-            val result = store.move(source.path, new.path, call.lockTokens, position) { _, replaced ->
+            store.move(source.path, new.path, call.lockTokens, position) { _, replaced ->
                 checkOverwrite(collection, replaced, overwrite)
-            }
-            result.also { result.failures.firstOrNull()?.let { throw MemberException(it) } }
+            }.also { moved -> moved.failures.firstOrNull()?.let { throw MemberException(it) } }
         }
         respondBinding(new, result.created, result.resource?.isCollection == true)
     }

@@ -30,9 +30,13 @@ class UrlsTest {
             assertFailsWith<DavException>(reference) { urls.resolve(reference) }
             assertNull(urls.resolveIfValid(reference), reference)
         }
-        for (reference in listOf("/dav/a", "http://localhost/dav/a")) {
+        for (reference in listOf("/dav/a", "http://localhost/dav/a", "HTTPS://localhost/dav/a")) {
             assertEquals(listOf("a"), urls.resolve(reference)?.path?.segments, reference)
         }
-        for (elsewhere in listOf("/other/a", "http://example.com/dav/a")) assertNull(urls.resolve(elsewhere), elsewhere)
+        for (elsewhere in listOf(
+            "/other/a", "http://example.com/dav/a", "ftp://localhost/dav/a", "file://localhost/dav/a",
+        )) {
+            assertNull(urls.resolve(elsewhere), elsewhere)
+        }
     }
 }

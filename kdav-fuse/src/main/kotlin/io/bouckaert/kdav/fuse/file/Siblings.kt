@@ -148,7 +148,7 @@ internal class Siblings(
     fun find(path: String, withETag: Boolean = false): Attributes? {
         if (path == "/") return null
         val folder = folderOf(path)
-        val name = path.substringAfterLast('/')
+        val name = nameOf(path)
         val members = synchronized(this) { membersFor(folder, withETag) } ?: return null
         val attributes = members.attributes ?: return null
         synchronized(this) { if (members.isComplete) counted(folder, attributes.size) }

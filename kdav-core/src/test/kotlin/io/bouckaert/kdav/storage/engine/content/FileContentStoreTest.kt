@@ -5,14 +5,20 @@ import io.bouckaert.kdav.changedStore
 import io.bouckaert.kdav.storage.Offset
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Quota
+import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.Upload
+import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.linux.describe
 import io.bouckaert.kdav.storeTest
 import io.bouckaert.kdav.testFileSystem
 import io.bouckaert.kdav.textProperty
+import io.bouckaert.kdav.xml.CONTENT_LANGUAGE
+import io.bouckaert.kdav.xml.davElement
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -20,18 +26,24 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.ReadableByteChannel
 import java.nio.channels.WritableByteChannel
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.FileTime
+import java.time.Instant
 import kotlin.io.path.createDirectory
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
+import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class FileContentStoreTest {
@@ -308,5 +320,72 @@ class FileContentStoreTest {
         assertEquals("b", member.name)
         assertEquals("other" to "new", directory.resolve("a").readText() to directory.resolve("b").readText())
         assertEquals(listOf("b", "a"), store.members(collection).map { it.name })
+    }
+
+    /** The hidden file of an upload is in the collection, and makes that newer. */
+    @Test
+    fun `the check of a new member gets the collection as it is without the upload`() = storeTest {
+        val folder = directory.toRealPath().resolve("c").createDirectory()
+        var isInTheWay = false
+        var changed: Instant? = null
+        val real = testFileSystem()
+        val store = changedStore(directory, object : FileSystem by real {
+            // After the upload, this is first asked for to hold off other changes.
+            override fun entry(path: Path): Entry? = real.entry(path).also {
+                if (isInTheWay && path == folder) {
+                    isInTheWay = false
+                    Thread.sleep(20) // the clock of the kernel is not exact
+                    folder.resolve("other").writeText("x")
+                    changed = folder.getLastModifiedTime().toInstant()
+                }
+            }
+        })
+        suspend fun seen(upload: Upload): Instant? {
+            folder.setLastModifiedTime(FileTime.from(Instant.EPOCH))
+            var seen: Instant? = null
+            store.addMember(path("c"), sequenceOf("a", "b"), upload) { seen = it.modified }
+            return seen
+        }
+        assertEquals(Instant.EPOCH, seen(Upload {}))
+        // If somebody else adds something at the same time, that counts.
+        assertEquals(assertNotNull(seen(Upload { isInTheWay = true })), changed)
+    }
+
+    private val recorded = listOf("mime_type", "xdg.language", "kdav.properties", "kdav.version", "kdav.redirect")
+
+    @Test
+    fun `an upload that fails leaves what is recorded about the file as it was`() = storeTest {
+        suspend fun assertUnchanged(store: ResourceStore) {
+            val before = recorded.map { attribute(it) } to this.store.find(file)!!.etag
+            val upload = Upload(
+                "image/png",
+                mapOf(CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, "mi")) + textProperty("p", "new"),
+                modified = Instant.EPOCH,
+            ) { it.write(ByteBuffer.wrap("new".toByteArray())) }
+            assertFailsWith<Exception> { store.put(file, upload) {} }
+            assertEquals(before, recorded.map { attribute(it) } to this.store.find(file)!!.etag)
+        }
+
+        val real = testFileSystem()
+        val full = changedStore(directory, object : FileSystem by real {
+            override fun clone(source: FileChannel, sink: FileChannel, start: Long): Long =
+                throw FileSystemException("a", null, describe(DISK_FULL))
+        })
+        val old = Upload("text/plain", textProperty("p", "old")) { it.write(ByteBuffer.wrap("old".toByteArray())) }
+        store.put(file, old) {}
+        assertUnchanged(full)
+        Files.setAttribute(directory.resolve("a"), "user:kdav.properties", ByteBuffer.wrap("junk".toByteArray()))
+        assertUnchanged(store)
+        assertEquals("old", directory.resolve("a").readText())
+        // An upload makes a file of a redirect reference, but not if it fails.
+        store.delete(file) {}
+        store.createRedirect(file, Redirect("http://example.com/", isPermanent = false))
+        assertUnchanged(full)
+        assertEquals("http://example.com/", store.find(file)!!.redirect?.target)
+    }
+
+    private companion object {
+        /** The number that Linux has for this error. */
+        const val DISK_FULL = 28
     }
 }

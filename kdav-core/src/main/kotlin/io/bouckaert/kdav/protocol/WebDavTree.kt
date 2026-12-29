@@ -18,6 +18,7 @@ import io.bouckaert.kdav.protocol.http.host
 import io.bouckaert.kdav.protocol.http.readMethods
 import io.bouckaert.kdav.protocol.method.DavMethod
 import io.bouckaert.kdav.protocol.method.answerWith
+import io.bouckaert.kdav.protocol.method.methodNotAllowed
 import io.bouckaert.kdav.protocol.redirect.appliesToReferences
 import io.bouckaert.kdav.protocol.redirect.redirect
 import io.bouckaert.kdav.protocol.resource.RequestResources
@@ -64,6 +65,10 @@ internal class WebDavTree(
             } catch (e: StoreException) {
                 val missing = if (e.reason == Reason.NotPermitted) exchange.rights.missing(e) else emptyList()
                 if (missing.isNotEmpty()) throw MissingPrivilegesException(missing)
+                // Something has only just taken the name. The client has to hear what works there now.
+                if (e.reason.status == HttpStatusCode.MethodNotAllowed) {
+                    exchange.methodNotAllowed(store.find(exchange.target.path))
+                }
                 throw DavException(e.reason.status, e.condition, e.href(exchange.urls))
             } catch (e: ConditionFailedException) {
                 val hasOtherBody = e.condition != null || call.request.httpMethod in readMethods

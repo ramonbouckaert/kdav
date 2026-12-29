@@ -1,6 +1,7 @@
 package io.bouckaert.kdav.storage.engine.file
 
 import io.bouckaert.kdav.createTestDirectory
+import io.bouckaert.kdav.lockInfo
 import io.bouckaert.kdav.storage.Redirect
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
@@ -29,7 +30,10 @@ class ResourceFilesTest {
             assertEquals(HttpStatusCode.NotFound, send("GET", "/file").status)
             assertEquals(HttpStatusCode.NotFound, send("GET", "/dir/secret").status)
             assertEquals(HttpStatusCode.Conflict, send("PUT", "/dir/new", "x").status)
-            assertEquals(HttpStatusCode.Forbidden, send("PUT", "/file", "x").status)
+            for (method in listOf("PUT", "MKCOL", "LOCK")) {
+                val body = if (method == "LOCK") lockInfo() else if (method == "PUT") "x" else null
+                assertEquals(HttpStatusCode.Forbidden, send(method, "/file", body).status, method)
+            }
             assertEquals(setOf("bind-source-exists"), conditions(changeBinding("BIND", "/", "b", "/file")))
             send("PUT", "/a", "x")
             for (method in listOf("BIND", "REBIND")) {

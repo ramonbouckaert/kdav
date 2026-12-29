@@ -14,7 +14,7 @@ internal class Entry(
     /** When anything about this last changed, including attributes and permissions. No program can set it. */
     val changed: FileTime,
     val created: FileTime,
-    links: Int,
+    private val links: Int,
     val mode: Int,
     val owner: Int,
     val group: Int,
@@ -31,6 +31,10 @@ internal class Entry(
     val file: Pair<Long, Long> get() = device to inode
 
     fun isSameFile(other: Entry) = file == other.file
+
+    /** The same, but as if it had been [modified] at that time. */
+    fun modifiedAt(modified: FileTime) =
+        Entry(path, isDirectory, device, inode, size, modified, changed, created, links, mode, owner, group)
 
     companion object {
         /** The permissions of the owner, the group and everybody else to execute a file, in one. */
