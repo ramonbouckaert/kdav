@@ -13,6 +13,7 @@ import io.bouckaert.kdav.storage.engine.part.FileUpdates
 import io.bouckaert.kdav.storage.engine.part.ResourceDescriber
 import io.bouckaert.kdav.storage.engine.part.ResourceLocks
 import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.filesystem.undoing
 import io.bouckaert.kdav.storage.metadata.MetadataStore
 import io.bouckaert.kdav.storage.metadata.Schema
 import java.time.Instant
@@ -54,10 +55,10 @@ internal class FilePropertyStore(
                 metadata.writeProperties(current.path, updated)
             } catch (e: Exception) {
                 if (time != null) {
-                    metadata.restore(current.path, Schema.version, recorded)
-                    fileSystem.setModified(current.path, current.modified)
+                    e.undoing { metadata.restore(current.path, Schema.version, recorded) }
+                    e.undoing { fileSystem.setModified(current.path, current.modified) }
                 }
-                if (isExecutable != null) fileSystem.permissions.restoreExecutable(current)
+                if (isExecutable != null) e.undoing { fileSystem.permissions.restoreExecutable(current) }
                 throw e
             }
             describer.describe(files.existing(current.path))

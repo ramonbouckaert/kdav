@@ -46,6 +46,14 @@ class GzipDecoderTest {
         }
     }
 
+    /** Whoever does not know what a flag means cannot know where the content starts either. */
+    @Test
+    fun `flags without a meaning are refused`() {
+        for (flag in listOf(0x20, 0x40, 0x80)) {
+            assertFailsWith<CorruptContentException>("$flag") { decode(file(flag), piece = 100) }
+        }
+    }
+
     @Test
     fun `the checksum and the size have to be right`() {
         for (index in listOf(0, 1, 2, 10, 11, encoded.size - 8, encoded.size - 4)) {

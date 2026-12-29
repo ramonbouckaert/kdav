@@ -6,8 +6,11 @@ import io.bouckaert.kdav.protocol.resource.contentLanguage
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.filesystem.Entry
+import io.bouckaert.kdav.storage.filesystem.ExtendedAttributes
 import io.bouckaert.kdav.storage.filesystem.FilePermissions
 import io.bouckaert.kdav.storage.filesystem.FileSystem
+import io.bouckaert.kdav.storage.linux.describe
+import io.bouckaert.kdav.storage.metadata.Schema
 import io.bouckaert.kdav.storeTest
 import io.bouckaert.kdav.testFileSystem
 import io.bouckaert.kdav.textProperty
@@ -21,7 +24,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
 import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -103,6 +108,32 @@ class FilePropertyStoreTest {
         assertEquals("1", after.properties.values.single().textContent)
     }
 
+    /** On a full disk, attributes can neither be written nor put back, but the rest can. */
+    @Test
+    fun `whatever can be undone is undone`() = storeTest {
+        put("x")
+        val real = testFileSystem()
+        var isFull = false
+        val changed = changedStore(directory, object : FileSystem by real {
+            override val attributes = object : ExtendedAttributes by real.attributes {
+                override fun replace(path: Path, name: String, value: ByteArray?) {
+                    if (name == Schema.properties.name) isFull = true
+                    if (isFull) throw FileSystemException("a", null, describe(DISK_FULL))
+                    real.attributes.replace(path, name, value)
+                }
+            }
+        })
+        val before = store.find(file)!!
+        val error = assertFailsWith<StoreException> {
+            changed.updateProperties(file, modified = Instant.EPOCH, isExecutable = true) { textProperty("p", "1") }
+        }
+        assertEquals(StoreException.Reason.DiskFull, error.reason)
+        assertEquals(1, error.cause!!.suppressed.size)
+        val after = store.find(file)!!
+        assertEquals(before.modified to before.isExecutable, after.modified to after.isExecutable)
+        assertEquals(emptyMap(), after.properties)
+    }
+
     private fun language(value: String) = mapOf(CONTENT_LANGUAGE to davElement(CONTENT_LANGUAGE, value))
 
     @Test
@@ -151,5 +182,10 @@ class FilePropertyStoreTest {
         assertEquals(emptyMap(), store.members(ResourcePath(emptyList())).single().resource.properties)
         assertFailsWith<IllegalStateException> { store.updateProperties(file) { textProperty("p", "1") } }
         assertEquals("junk", String(Files.getAttribute(path, "user:kdav.properties") as ByteArray))
+    }
+
+    private companion object {
+        /** The number that Linux has for this error. */
+        const val DISK_FULL = 28
     }
 }

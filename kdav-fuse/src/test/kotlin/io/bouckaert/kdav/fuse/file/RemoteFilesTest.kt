@@ -722,9 +722,12 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertFails(Failure.NotFound) { files.createFolder("/x/y") }
         val file = directory.resolve("d/file").apply { writeText("precious") }
         assertFails(Failure.NotEmpty) { files.deleteFolder("/d") }
+        // As with `rm -r`, all of this is in one second.
         file.deleteExisting()
-        Files.setLastModifiedTime(directory.resolve("d"), FileTime.fromMillis(1_000_000_000_000))
-        server.beforeNext("DELETE") { file.writeText("precious") }
+        server.beforeNext("DELETE") {
+            Thread.sleep(20) // longer than a tick of the clock that ZFS uses
+            file.writeText("precious")
+        }
         assertFails(Failure.NotEmpty) { files.deleteFolder("/d") }
         assertEquals("precious", file.readText())
         files.delete("/d/file")
@@ -1079,8 +1082,12 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertFails(Failure.NotPermitted) { files.createLink("/link", "/etc") }
         files.createLink("/link", "../x")
         assertEquals("../x", look("/link").target)
+        // The kernel looks before it asks for a new one, but somebody else can have made it since.
+        assertFails(Failure.Exists) { files.createLink("/link", "../y") }
+        assertEquals("../x", look("/link").target)
         files.delete("/link")
         assertFails(Failure.NotFound) { look("/link") }
+        assertFails(Failure.NotFound) { files.createLink("/missing/link", "x") }
     }
 
     @Test

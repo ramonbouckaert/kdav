@@ -137,6 +137,8 @@ one another are the interfaces in `storage.engine.part`. Rules inside the engine
   instead (`Removal.deleteAtOnce`), and deleted only as the user.
 - A new thread starts with the identity of the thread that starts it. Whatever starts one that stays must do so as the
   process, like `Inotify`.
+- If a change has several parts and one fails, each of the others has to be undone in an `undoing { }` of its own. On a
+  full disk, undoing one can fail too, and that must not keep the rest from being undone.
 - Changes go through `coordinator.change(entries) { }`. It holds `changes` for reading and the mutexes, striped by
   inode, of all entries. Take all of them in one call: nesting can deadlock. Changes to WebDAV locks go through
   `changeLocks`, which holds `changes` for writing.
@@ -259,6 +261,9 @@ Rules that are easy to break:
   PROPPATCH, and then it asks.
 - Dates are exact if the server said at the start that it knows them (`hasExactTimes`), and otherwise whole seconds.
   They must never be a mixture: programs would think that somebody has changed the file.
+- WebDAV can only delete a folder with all that is in it, so `RemoteFiles.deleteFolder` looks first, and the server
+  compares when the folder was modified. That has to be the exact time (`X-KDAV-If-Unmodified-Since`), because whole
+  seconds do not show what somebody has put there right after the last change.
 - A move first goes by what the kernel has been told in the last second (`KernelView.known`). That is safe only because
   the server compares it (`If`, `Overwrite: F`). If it refuses, `RemoteFiles` asks and tries again. If the file is not
   newer than the one that it replaces, the server gives it a new date (RFC 4918 section 8.8), so the old one is set

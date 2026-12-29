@@ -91,6 +91,8 @@ internal class GzipDecoder : Decoder {
     private fun startFile() {
         if (field.getShort(0) != MAGIC || field.get(2) != DEFLATE) throw CorruptContentException("This is not gzip")
         flags = field.get(3).toInt()
+        // There could be more before the content that nobody here knows about (RFC 1952 section 2.3.1.2).
+        if (flags and RESERVED_FLAGS != 0) throw CorruptContentException("This is a newer kind of gzip")
         inflater.reset()
         checksum.reset()
     }
@@ -111,5 +113,7 @@ internal class GzipDecoder : Decoder {
 
         /** The only method that there is. */
         const val DEFLATE: Byte = 8
+
+        const val RESERVED_FLAGS = 0xe0
     }
 }

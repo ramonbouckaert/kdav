@@ -5,6 +5,7 @@ import io.bouckaert.kdav.storage.StoreException.Reason
 import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.ExtendedAttributes
 import io.bouckaert.kdav.storage.filesystem.Identity
+import io.bouckaert.kdav.storage.filesystem.undoing
 import io.bouckaert.kdav.xml.CONTENT_LANGUAGE
 import org.w3c.dom.Element
 import java.io.IOException
@@ -62,7 +63,7 @@ internal class AttributeMetadataStore(
         try {
             write(path, Schema.language, language)
         } catch (e: IOException) {
-            restore(path, Schema.properties, previous)
+            e.undoing { restore(path, Schema.properties, previous) }
             throw e
         }
     }
@@ -80,11 +81,7 @@ internal class AttributeMetadataStore(
             replaceAll(target, readAll(source, Schema::isCopied))
             change()
         } catch (e: IOException) {
-            try {
-                replaceAll(target, previous)
-            } catch (again: IOException) {
-                e.addSuppressed(again)
-            }
+            e.undoing { replaceAll(target, previous) }
             throw e
         }
     }

@@ -1,7 +1,7 @@
 package io.bouckaert.kdav.fuse.file
 
+import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
-import java.io.IOException
 import java.net.http.HttpTimeoutException
 
 /** Why something cannot be done, with the [number] that Linux has for it. */
@@ -39,7 +39,7 @@ internal enum class Failure(val number: Int) {
 
         private fun of(status: Int): Failure = when (status) {
             401, 403, 405 -> AccessDenied
-            404, 409 -> NotFound // 409 is for a parent that does not exist
+            Status.NOT_FOUND, Status.CONFLICT -> NotFound
             408, 504 -> TimedOut
             412 -> Stale
             414 -> NameTooLong

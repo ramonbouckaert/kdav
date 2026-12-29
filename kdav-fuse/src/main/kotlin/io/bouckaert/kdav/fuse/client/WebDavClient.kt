@@ -337,9 +337,14 @@ internal class WebDavClient(
         send(request("DELETE", path).header("Depth", "0"))
     }
 
-    /** Deletes a folder with all that is in it, unless that has changed since the time [modified]. */
+    /**
+     * Deletes a folder with all that is in it, unless that has changed since the time [modified]. Older servers do not
+     * notice a change in the same second. Newer ones have a header for the exact time, and then ignore the other one.
+     */
     fun deleteFolder(path: String, modified: Instant) {
-        send(request("DELETE", path, isFolder = true).header("If-Unmodified-Since", formatDate(modified)))
+        val request = request("DELETE", path, isFolder = true).header("If-Unmodified-Since", formatDate(modified))
+        if (hasExactTimes) request.header(EXACTLY_UNMODIFIED, "$modified")
+        send(request)
     }
 
     /** Moves something. If there is a file with the ETag [replaced] at [to], this replaces it, but nothing else. */
@@ -464,6 +469,9 @@ internal class WebDavClient(
 
         /** The header that is the same as [MODIFIED]. */
         const val EXACT_TIME = "X-KDAV-Mtime"
+
+        /** The same as `If-Unmodified-Since`, but with an exact time. */
+        const val EXACTLY_UNMODIFIED = "X-KDAV-If-Unmodified-Since"
 
         val PROPERTIES = "<resourcetype/><getcontentlength/><getlastmodified/><reftarget/>" + EXECUTABLE.element()
         const val QUOTA = "<quota-available-bytes/><quota-used-bytes/>"

@@ -245,10 +245,11 @@ class WebDavClientTest {
         client.setModified("/a", time)
         client.find("/a")
         client.list("/") { _, _ -> }
-        val methods = listOf("OPTIONS", "PUT", "PATCH", "PROPPATCH", "PROPFIND", "PROPFIND")
+        client.deleteFolder("/d", time)
+        val methods = listOf("OPTIONS", "PUT", "PATCH", "PROPPATCH", "PROPFIND", "PROPFIND", "DELETE")
         assertEquals(methods, it.requests.map { request -> request.method })
         for (request in it.requests) {
-            assertNull(request["X-KDAV-Mtime"], request.head)
+            assertFalse("X-KDAV" in request.head, request.head)
             assertFalse("bouckaert.io" in request.body, request.body)
         }
     }
@@ -290,7 +291,7 @@ class WebDavClientTest {
         assertRefused(409) { client.createFolder("/x/y") }
         assertRefused(400) { client.delete("/d") }
         val modified = client.find("/d").modified
-        assertRefused(412) { client.deleteFolder("/d", modified.minusSeconds(1)) }
+        assertRefused(412) { client.deleteFolder("/d", modified.minusNanos(1)) }
         client.deleteFolder("/d", modified)
         assertFalse(directory.resolve("d").exists())
     }

@@ -23,6 +23,12 @@ internal const val OC_MTIME = "X-OC-Mtime"
  */
 internal const val KDAV_MTIME = "X-KDAV-Mtime"
 
+/**
+ * The same as `If-Unmodified-Since`, but with an exact time in the format of [MODIFIED]. Folders have no ETag, and the
+ * seconds of HTTP cannot tell whether one has changed right after a client has looked into it.
+ */
+internal const val KDAV_UNMODIFIED_SINCE = "X-KDAV-If-Unmodified-Since"
+
 private val unixTime = Regex("""(\d{1,14})(?:\.(\d+))?""")
 
 /** As seconds, this is in the year 5138, and as milliseconds in 1973. PhotoSync can be set to send either. */

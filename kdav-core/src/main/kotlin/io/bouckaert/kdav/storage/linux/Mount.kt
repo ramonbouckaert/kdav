@@ -18,8 +18,15 @@ internal class Mount(
         private val octalEscape = Regex("""\\(\d{3})""")
 
         /** Every mount that this process can see. One can hide others that come before it. */
-        fun all(): List<Mount> = Files.readAllLines(Path.of("/proc/self/mountinfo")).map { line ->
-            val (place, device) = line.split(" - ", limit = 2).map { it.split(' ') }
+        fun all(): List<Mount> = parse(Files.readAllBytes(Path.of("/proc/self/mountinfo")))
+
+        /**
+         * The mounts that are in a file like `mountinfo`. That has everything that is mounted on this computer, and
+         * names in Linux can be any bytes. So this does not fail for those that are not UTF-8, unlike Java's own
+         * functions for lines, but has replacements in them. Clients cannot use such names anyway.
+         */
+        fun parse(content: ByteArray): List<Mount> = String(content).split('\n').filter { it.isNotEmpty() }.map {
+            val (place, device) = it.split(" - ", limit = 2).map { half -> half.split(' ') }
             Mount(
                 source = unescape(device[1]),
                 type = device[0],

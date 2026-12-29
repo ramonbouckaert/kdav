@@ -20,6 +20,9 @@ internal object Status {
     /** The method makes no sense for what is there. For a new folder, that means that there is something already. */
     const val NOT_ALLOWED = 405
 
+    /** The folder for something new is not there. For a new link, it can also mean that there is something already. */
+    const val CONFLICT = 409
+
     /** What is there is not what the request says that it should be, for example because somebody has changed it. */
     const val CONDITION_FAILED = 412
 

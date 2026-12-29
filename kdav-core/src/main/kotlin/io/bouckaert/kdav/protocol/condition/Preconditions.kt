@@ -7,6 +7,8 @@ import io.bouckaert.kdav.protocol.compression.withCoding
 import io.bouckaert.kdav.protocol.failure.ConditionFailedException
 import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.protocol.http.parseHttpDate
+import io.bouckaert.kdav.protocol.property.file.KDAV_UNMODIFIED_SINCE
+import io.bouckaert.kdav.protocol.property.file.parseExactTime
 import io.bouckaert.kdav.storage.Resource
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
@@ -45,12 +47,15 @@ private fun ApplicationCall.checkPreconditions(state: ResourceState?, isRead: Bo
 
 /** HTTP's own conditions for a request (RFC 9110 section 13.1). The state of a resource is null if there is none. */
 private class ConditionalHeaders(private val headers: Headers) {
-    /** If-Match, or failing that If-Unmodified-Since. */
+    /** If-Match, or failing that [KDAV_UNMODIFIED_SINCE], or failing that If-Unmodified-Since. */
     fun isExpectedVersion(state: ResourceState?): Boolean {
         val ifMatch = joined(HttpHeaders.IfMatch)
         if (ifMatch != null) return matches(ifMatch, state, strong = true)
+        val modified = state?.modified ?: return true
+        val exactly = headers[KDAV_UNMODIFIED_SINCE]?.let(::parseExactTime)
+        if (exactly != null) return modified <= exactly.time
         val since = date(HttpHeaders.IfUnmodifiedSince)
-        return since == null || state?.modified == null || state.modified <= since
+        return since == null || modified.epochSecond <= since
     }
 
     /** If-None-Match, or failing that If-Modified-Since, which applies only to reads. */
@@ -58,7 +63,7 @@ private class ConditionalHeaders(private val headers: Headers) {
         val ifNoneMatch = joined(HttpHeaders.IfNoneMatch)
         if (ifNoneMatch != null) return !matches(ifNoneMatch, state, strong = false)
         val since = if (isRead) date(HttpHeaders.IfModifiedSince) else null
-        return since == null || state?.modified == null || state.modified > since
+        return since == null || state?.modified == null || state.modified.epochSecond > since
     }
 
     private fun matches(header: String, state: ResourceState?, strong: Boolean): Boolean = when {
@@ -81,9 +86,6 @@ private class ConditionalHeaders(private val headers: Headers) {
 
 /**
  * What conditions are about. The [etags] are what clients can know the content by. When it is sent, that is only one,
- * but whoever wants to change it may have got it compressed or not.
+ * but whoever wants to change it may have got it compressed or not. There is not always a time when it was [modified].
  */
-private class ResourceState(val etags: Set<String>, modified: Instant?) {
-    /** In seconds since the epoch. Null if there is no such time. */
-    val modified: Long? = modified?.epochSecond
-}
+private class ResourceState(val etags: Set<String>, val modified: Instant?)

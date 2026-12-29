@@ -22,6 +22,9 @@ first build downloads Node.js and Vite into the folder of that module.
 kdav-server/build/install/kdav-server/bin/kdav-server config.json
 ```
 
+Java takes the names of files for whatever the locale says when it starts, so kdav only starts with one for UTF-8. If
+there is no locale, as in many containers, set `LC_ALL=C.UTF-8`.
+
 In a browser, the URL of a folder shows a page with its files, newest first. A click on a column's name sorts it. Drop
 files or folders onto the page to upload them. The rest works as in a file manager: a double click opens a file or
 folder, and a click selects it. Hold Ctrl or Shift, or draw a box with the mouse, to select several. The up and down
@@ -70,6 +73,9 @@ to `OPTIONS`:
   files, and from 1970 to 2262.
 - The header `X-KDAV-Mtime` is the same as this property. Clients can send it with `PUT`, `POST` and `PATCH`. The
   server sends it wherever it sends `Last-Modified`, and in the answer to `MKCOL`.
+- The header `X-KDAV-If-Unmodified-Since` is the same as `If-Unmodified-Since`, but with such a time. `kdav-fuse` sends
+  it to delete a folder only if nobody has put anything in it since it looked. If a request has both, this one counts.
+  Older servers can have the rest of this and still ignore the header, so clients should always send both.
 
 Clients that do not know this can set the time with the property `DAV:lastmodified`, or with the header `X-OC-Mtime` of
 these requests. Both are in seconds since 1970, and can have a fraction like `1798450200.123456789`. If a file has that time
@@ -191,6 +197,7 @@ it. Root needs only three of its powers for this, so a systemd service can take 
 
 ```ini
 [Service]
+Environment=LC_ALL=C.UTF-8
 ExecStart=/opt/kdav-server/bin/kdav-server /etc/kdav/config.json
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_DAC_READ_SEARCH
 NoNewPrivileges=true

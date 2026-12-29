@@ -124,6 +124,14 @@ class MainTest {
     @Test
     fun `only ZFS can be served`() = assertRefuses("not ZFS", kdav("${config(Path.of("/proc"))}"))
 
+    /** That is how many containers start programs. Java would then know only the names of files that are ASCII. */
+    @Test
+    fun `the locale has to be one for UTF-8`() {
+        val command = kdav("${config(served)}")
+        assertRefuses("LC_ALL=C.UTF-8", listOf("env", "LC_ALL=C") + command)
+        assertRefuses("LC_ALL=C.UTF-8", listOf("env", "-u", "LC_ALL", "-u", "LC_CTYPE", "-u", "LANG") + command)
+    }
+
     @Test
     fun `a port that another program uses cannot be used`() {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use {
@@ -148,10 +156,18 @@ class MainTest {
         assertRefuses("cannot act as the Linux user of daemon-user", asRoot + kdav("${config(served, "daemon")}"))
     }
 
-    /** Starts the server, which picks a free port and logs it, and runs [test] with its URL. */
-    private fun serve(config: Path, prepare: ProcessBuilder.() -> Unit = {}, test: (URI) -> Unit) {
+    /**
+     * Starts the server, which picks a free port and logs it, and runs [test] with its URL. The command can have
+     * something [before] it that starts it.
+     */
+    private fun serve(
+        config: Path,
+        prepare: ProcessBuilder.() -> Unit = {},
+        before: List<String> = emptyList(),
+        test: (URI) -> Unit,
+    ) {
         val log = directory.resolve("log")
-        val process = ProcessBuilder(kdav("$config")).redirectErrorStream(true).redirectOutput(log.toFile())
+        val process = ProcessBuilder(before + kdav("$config")).redirectErrorStream(true).redirectOutput(log.toFile())
             .apply(prepare).start()
         try {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
@@ -171,6 +187,16 @@ class MainTest {
     fun `without users everybody on this computer can use it`() {
         served.resolve("a").writeText("x")
         serve(config(served)) { url -> assertEquals("x", url.toURL().readText()) }
+    }
+
+    /** Java's functions for lines fail if a name is not UTF-8, and Linux has all mounts in one file. */
+    @Test
+    fun `it does not matter what is mounted elsewhere`() {
+        served.resolve("a").writeText("x")
+        val point = "$directory/caf$(printf '\\351')"
+        val mount = "mkdir \"$point\" && mount -t tmpfs none \"$point\" && exec \"$@\""
+        val inNamespace = listOf("unshare", "--user", "--map-root-user", "--mount", "sh", "-c", mount, "sh")
+        serve(config(served), before = inNamespace) { url -> assertEquals("x", url.toURL().readText()) }
     }
 
     @Test

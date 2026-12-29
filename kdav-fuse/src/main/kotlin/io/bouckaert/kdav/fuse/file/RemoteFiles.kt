@@ -187,7 +187,13 @@ internal class RemoteFiles(
     }
 
     fun createLink(path: String, target: String) {
-        if (!client.createLink(path, target)) throw FileException(Failure.NotPermitted)
+        val isPossible = try {
+            client.createLink(path, target)
+        } catch (e: StatusException) {
+            // Another computer may have been faster, but the server says the same if the folder is gone.
+            throw if (e.status == Status.CONFLICT && findOrNull(path) != null) FileException(Failure.Exists) else e
+        }
+        if (!isPossible) throw FileException(Failure.NotPermitted)
         gone(path) // what was known about it, which is that there was nothing
     }
 

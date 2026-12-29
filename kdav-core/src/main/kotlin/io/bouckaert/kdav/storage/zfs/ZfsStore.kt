@@ -6,6 +6,7 @@ import io.bouckaert.kdav.storage.engine.StorageEngine
 import io.bouckaert.kdav.storage.metadata.snapshot.SnapshotStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.InstantSource
@@ -31,8 +32,16 @@ public class ZfsStore internal constructor(
     ) : this(root, dispatcher, clock, Snapshots())
 
     private companion object {
-        /** The real path of the directory at [path]. Fails if there is none, or if it is not on ZFS. */
+        /**
+         * The real path of the directory at [path]. Fails if there is none, or if it is not on ZFS. It also fails if
+         * Java cannot use most names of files. It takes them for whatever the locale says when it starts. Without one,
+         * that is ASCII, and nothing can change it later.
+         */
         fun realDirectory(path: Path): Path {
+            val encoding = System.getProperty("sun.jnu.encoding")
+            require(Charset.forName(encoding) == Charsets.UTF_8) {
+                "The names of files have to be UTF-8, but the locale says $encoding. Start kdav with LC_ALL=C.UTF-8"
+            }
             val root = path.toRealPath()
             require(Files.isDirectory(root)) { "$path is not a directory" }
             val type = Files.getFileStore(root).type()
