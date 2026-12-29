@@ -117,53 +117,38 @@ td:first-child a::before {
     margin-right: 3px;
     vertical-align: middle;
 }
-td:first-child a[href$=".zip" i]::before,
-td:first-child a[href$=".tar" i]::before,
-td:first-child a[href$=".tgz" i]::before,
-td:first-child a[href$=".7z" i]::before,
-td:first-child a[href$=".gz" i]::before {
+td:first-child a:is(
+    [href$=".zip" i], [href$=".tar" i], [href$=".tgz" i], [href$=".7z" i], [href$=".gz" i]
+)::before {
     background-image: url("images/archive.webp");
 }
-td:first-child a[href$=".png" i]::before,
-td:first-child a[href$=".jpg" i]::before,
-td:first-child a[href$=".jpeg" i]::before,
-td:first-child a[href$=".webp" i]::before,
-td:first-child a[href$=".heic" i]::before,
-td:first-child a[href$=".avif" i]::before,
-td:first-child a[href$=".gif" i]::before {
+td:first-child a:is(
+    [href$=".png" i], [href$=".jpg" i], [href$=".jpeg" i], [href$=".webp" i], [href$=".heic" i],
+    [href$=".avif" i], [href$=".gif" i]
+)::before {
     background-image: url("images/picture.webp");
 }
-td:first-child a[href$=".mp4" i]::before,
-td:first-child a[href$=".mkv" i]::before,
-td:first-child a[href$=".mov" i]::before,
-td:first-child a[href$=".webm" i]::before {
+td:first-child a:is(
+    [href$=".mp4" i], [href$=".mkv" i], [href$=".mov" i], [href$=".webm" i]
+)::before {
     background-image: url("images/video.webp");
 }
-td:first-child a[href$=".mp3" i]::before,
-td:first-child a[href$=".wav" i]::before,
-td:first-child a[href$=".aac" i]::before,
-td:first-child a[href$=".m4a" i]::before,
-td:first-child a[href$=".ogg" i]::before,
-td:first-child a[href$=".wma" i]::before,
-td:first-child a[href$=".flac" i]::before,
-td:first-child a[href$=".alac" i]::before,
-td:first-child a[href$=".aiff" i]::before,
-td:first-child a[href$=".aif" i]::before {
+td:first-child a:is(
+    [href$=".mp3" i], [href$=".wav" i], [href$=".aac" i], [href$=".m4a" i], [href$=".ogg" i],
+    [href$=".wma" i], [href$=".flac" i], [href$=".alac" i], [href$=".aiff" i], [href$=".aif" i]
+)::before {
     background-image: url("images/audio.webp");
 }
 td:first-child a[href$=".html" i]::before {
     background-image: url("images/web.webp");
 }
-td:first-child a[href$=".doc" i]::before,
-td:first-child a[href$=".docx" i]::before,
-td:first-child a[href$=".pdf" i]::before {
+td:first-child a:is([href$=".doc" i], [href$=".docx" i], [href$=".pdf" i])::before {
     background-image: url("images/document.webp");
 }
 td:first-child a[href$=".exe" i]::before {
     background-image: url("images/program.webp");
 }
-td:first-child a[href$="/"]::before,
-td:first-child a[href*="/?"]::before {
+td:first-child a:is([href$="/"], [href*="/?"])::before {
     background-image: url("images/folder.webp");
 }
 td:first-child a::before {

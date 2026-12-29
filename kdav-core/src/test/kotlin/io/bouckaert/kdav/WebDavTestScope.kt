@@ -370,11 +370,16 @@ fun withTestDirectory(dataset: Path = testRoot, test: (Path) -> Unit) {
     try {
         test(directory)
     } finally {
-        val directories = directory.toFile().walkTopDown().onEnter { it.setReadable(true) && it.setExecutable(true) }
-        directories.filter { it.isDirectory }.forEach { it.setWritable(true) }
-        directory.toFile().deleteRecursively()
-        destroySnapshots(directory)
+        deleteTestDirectory(directory)
     }
+}
+
+/** Deletes [directory] with its snapshots, even if a test has taken permissions away. */
+fun deleteTestDirectory(directory: Path) {
+    val directories = directory.toFile().walkTopDown().onEnter { it.setReadable(true) && it.setExecutable(true) }
+    directories.filter { it.isDirectory }.forEach { it.setWritable(true) }
+    directory.toFile().deleteRecursively()
+    destroySnapshots(directory)
 }
 
 /** A store that knows only its own snapshots, so that tests can run at the same time. */

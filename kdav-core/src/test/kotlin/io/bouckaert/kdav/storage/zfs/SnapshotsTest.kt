@@ -1,7 +1,6 @@
 package io.bouckaert.kdav.storage.zfs
 
-import io.bouckaert.kdav.createTestDirectory
-import io.bouckaert.kdav.destroySnapshots
+import io.bouckaert.kdav.StorageTest
 import io.bouckaert.kdav.snapshotPrefix
 import io.bouckaert.kdav.snapshotsFor
 import io.bouckaert.kdav.storage.ResourcePath
@@ -19,23 +18,15 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import kotlin.io.path.inputStream
 import kotlin.io.path.writeText
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class SnapshotsTest {
-    private val directory = createTestDirectory()
+class SnapshotsTest : StorageTest() {
     private val root = ResourcePath(emptyList())
     private val dataset = Files.getFileStore(testRoot).name()
-
-    @AfterTest
-    fun cleanUp() {
-        directory.toFile().deleteRecursively()
-        destroySnapshots(directory)
-    }
 
     private fun nameAt(age: Duration): String {
         val time = Instant.now().minus(age).truncatedTo(ChronoUnit.SECONDS).toString()

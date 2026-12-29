@@ -1,7 +1,7 @@
 package io.bouckaert.kdav.storage.engine.operation
 
+import io.bouckaert.kdav.StorageTest
 import io.bouckaert.kdav.changedStore
-import io.bouckaert.kdav.createTestDirectory
 import io.bouckaert.kdav.dav
 import io.bouckaert.kdav.storage.PutResult
 import io.bouckaert.kdav.storage.ResourcePath
@@ -23,7 +23,6 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -33,11 +32,10 @@ import kotlin.time.Duration.Companion.seconds
  * Another file takes the place of the one at `a`, just after kdav has found that and before it holds off other changes.
  * It must then hold them off from the new file, and not only from the one that was there.
  */
-class ReplacedFileTest {
-    private val directory = createTestDirectory().toRealPath()
-    private val file = directory.resolve("a").apply { writeText("old") }
+class ReplacedFileTest : StorageTest() {
+    private val file = directory.toRealPath().resolve("a").apply { writeText("old") }
     private val path = ResourcePath(listOf("a"))
-    private val other = ResourcePath(listOf("b")).also { directory.resolve("b").writeText("other") }
+    private val other = path("b").also { directory.resolve("b").writeText("other") }
 
     private val isReplaced = AtomicBoolean()
     private val isInUse = AtomicBoolean()
@@ -45,11 +43,6 @@ class ReplacedFileTest {
     private var isHeldOff = false
 
     private val store: ResourceStore = changedStore(directory, InterruptedFileSystem(testFileSystem()))
-
-    @AfterTest
-    fun cleanUp() {
-        directory.toFile().deleteRecursively()
-    }
 
     private inner class InterruptedFileSystem(private val real: FileSystem) : FileSystem by real {
         override fun entry(path: Path): Entry? = real.entry(path).also {

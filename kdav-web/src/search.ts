@@ -6,7 +6,7 @@
 import { element } from './dom';
 import { type Rows, showFolder, showOther } from './list';
 import { header, table } from './page';
-import { currentOrder, fold, linkOf, prepare } from './rows';
+import { currentOrder, fold, linkOf, prepare, type Row } from './rows';
 import { selectNext } from './selection';
 import { decodedNames, isFolder, nameOf, pathOf, send } from './webdav';
 
@@ -94,7 +94,7 @@ const query = (words: string[]) => '<?xml version="1.0" encoding="UTF-8"?><searc
     + `<limit><nresults>${limit + 2}</nresults></limit></basicsearch></searchrequest>`;
 
 /** The same row that the server writes for a folder, with the folder that this is in. Null for the searched one. */
-function rowFor(response: Element): HTMLTableRowElement | null {
+function rowFor(response: Element): Row | null {
     const valueOf = (name: string) => response.getElementsByTagNameNS(DAV, name)[0]?.textContent ?? '';
     const path = valueOf('href');
     const isForFolder = path.endsWith('/');
@@ -124,7 +124,7 @@ function rowFor(response: Element): HTMLTableRowElement | null {
 }
 
 /** The last results of the server, by their HTML before anything has changed that. */
-let known = new Map<string, HTMLTableRowElement>();
+let known = new Map<string, Row>();
 
 /** What the last results were for, if they were all that there are. */
 let complete: { words: string[]; order: string; time: number } | null = null;
@@ -132,7 +132,7 @@ let complete: { words: string[]; order: string; time: number } | null = null;
 const hasAll = (name: string, words: string[]) => words.every((it) => fold(name).includes(fold(it)));
 
 /** The results for these words, if they must all be among the last ones. */
-function narrowed(words: string[]): HTMLTableRowElement[] | null {
+function narrowed(words: string[]): Row[] | null {
     if (complete === null || complete.order !== order() || performance.now() - complete.time > FRESH) return null;
     if (!complete.words.every((old) => words.some((it) => hasAll(it, [old])))) return null;
     const rows = [...known.values()].filter((row) => hasAll(nameOf(linkOf(row)), words));
@@ -163,7 +163,7 @@ const results: Rows = async (signal) => {
         if (signal.aborted) return [];
         sayCount(rows.length);
         if (rows.length <= limit) complete = request;
-        const isForFolder = (row: HTMLTableRowElement) => isFolder(linkOf(row));
+        const isForFolder = (row: Row) => isFolder(linkOf(row));
         const shown = rows.slice(0, limit);
         known = new Map([...shown.filter(isForFolder), ...shown.filter((it) => !isForFolder(it))].map((row) => {
             const html = row.outerHTML;

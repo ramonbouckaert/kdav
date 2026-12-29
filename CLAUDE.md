@@ -298,7 +298,8 @@ Rules that are easy to break:
   tests in several packages share are in the root package, and those that several modules share are in
   `kdav-core/src/testFixtures`.
 - Most tests use `webDavTest { }` (`WebDavTestScope.kt`), which serves an empty directory on the test dataset with Ktor's
-  test host. Those of the store alone use `storeTest { }` (`StoreTestScope.kt`).
+  test host. Those of the store alone use `storeTest { }` (`StoreTestScope.kt`), or extend `StorageTest` if all in a
+  class need the same store or files.
 - Test classes run in parallel on one dataset. Make stores with `testStore(directory)`, which sees only its own snapshots.
 - `kdav-web/tests` uses the page in browsers, with Playwright. To run only some, first run
   `./gradlew :kdav-server:installDist`, because that has the page in it and nothing notices if it is old. Then run

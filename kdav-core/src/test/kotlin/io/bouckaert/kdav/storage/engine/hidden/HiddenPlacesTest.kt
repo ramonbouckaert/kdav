@@ -1,8 +1,7 @@
 package io.bouckaert.kdav.storage.engine.hidden
 
-import io.bouckaert.kdav.createTestDirectory
+import io.bouckaert.kdav.StorageTest
 import io.bouckaert.kdav.snapshotPrefix
-import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
@@ -36,25 +35,16 @@ import kotlin.io.path.moveTo
 import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** What is not finished yet is hidden, next to where it will be. It must not stay there if something goes wrong. */
-class HiddenPlacesTest {
-    private val directory = createTestDirectory()
+class HiddenPlacesTest : StorageTest() {
     private var now = Instant.now()
     private val store = testStore(directory, clock = { now })
     private val collection = directory.resolve("c").createDirectory()
-
-    @AfterTest
-    fun cleanUp() {
-        directory.toFile().deleteRecursively()
-    }
-
-    private fun path(name: String) = ResourcePath(name.split('/'))
 
     /** What is hidden anywhere in the directory. */
     private fun hidden(): List<String> = directory.toFile().walk().filter { it.name.startsWith(".kdav-") }

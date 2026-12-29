@@ -1,5 +1,6 @@
 package io.bouckaert.kdav.fuse.file
 
+import io.bouckaert.kdav.fuse.client.getOrNull
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -19,12 +20,8 @@ internal class EarlyAnswer<T>(private val now: () -> Long, ask: () -> Completabl
     /** Waits for the answer. Fails with an [ExecutionException] if there is none. */
     fun await(): T = answer.get()
 
-    /** Waits for the answer. Null if there is none, for whatever reason: who asks once more will see that. */
-    fun awaitOrNull(): T? = try {
-        await()
-    } catch (_: ExecutionException) {
-        null
-    }
+    /** Waits for the answer. Null if there is none. */
+    fun awaitOrNull(): T? = answer.getOrNull()
 
     private companion object {
         val CURRENT = Duration.ofSeconds(1).toNanos()

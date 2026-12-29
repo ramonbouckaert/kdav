@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
  * Reads the body of a response while it arrives. That can take any time, but this gives up if nothing arrives for as
  * long as its [patience], and Java's own class for that would wait forever.
  */
-internal class AnswerStream(private val patience: Duration) : InputStream(), BodySubscriber<InputStream> {
+internal class AnswerStream(private val patience: Duration) : BlockStream(), BodySubscriber<InputStream> {
     /** Something that has arrived: some bytes, or that there are no more, or that the rest has been lost. */
     private class Arrival(val buffers: List<ByteBuffer>, val isEnd: Boolean = false, val failure: Throwable? = null)
 
@@ -45,11 +45,6 @@ internal class AnswerStream(private val patience: Duration) : InputStream(), Bod
 
     override fun onComplete() {
         arrivals.add(Arrival(emptyList(), isEnd = true))
-    }
-
-    override fun read(): Int {
-        val byte = ByteArray(1)
-        return if (read(byte, 0, 1) < 0) -1 else byte[0].toInt() and 0xff
     }
 
     override fun read(bytes: ByteArray, offset: Int, length: Int): Int {

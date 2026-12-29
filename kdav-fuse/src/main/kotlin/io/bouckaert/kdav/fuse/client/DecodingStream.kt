@@ -9,17 +9,12 @@ import java.nio.ByteBuffer
  * Reads what was compressed with a [coding] from its [source]. The end of this comes only after the end of that,
  * because the connection can be used again only if everything has been read.
  */
-internal class DecodingStream(private val source: InputStream, coding: Coding) : InputStream() {
+internal class DecodingStream(private val source: InputStream, coding: Coding) : BlockStream() {
     private val decoder = coding.decoder()
     private val encoded = ByteBuffer.allocate(SIZE).limit(0)
 
     /** Whether the decoder can have more to write than there was room for. */
     private var hasMore = false
-
-    override fun read(): Int {
-        val byte = ByteArray(1)
-        return if (read(byte, 0, 1) < 0) -1 else byte[0].toInt() and 0xff
-    }
 
     override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0

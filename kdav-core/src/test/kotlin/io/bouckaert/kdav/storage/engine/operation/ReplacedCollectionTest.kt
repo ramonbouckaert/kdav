@@ -1,10 +1,9 @@
 package io.bouckaert.kdav.storage.engine.operation
 
+import io.bouckaert.kdav.StorageTest
 import io.bouckaert.kdav.changedStore
-import io.bouckaert.kdav.createTestDirectory
 import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.Redirect
-import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.Upload
 import io.bouckaert.kdav.storage.filesystem.Entry
@@ -20,7 +19,6 @@ import java.nio.ByteBuffer
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
@@ -31,25 +29,18 @@ private const val CUSTOM = "DAV:custom"
  * Something is added to the ordered collection `c` while another member is added too. Both change the order, so one has
  * to wait for the other, even if another collection has just taken the place of the one that was at `c`.
  */
-class ReplacedCollectionTest {
-    private val directory = createTestDirectory().toRealPath()
+class ReplacedCollectionTest : StorageTest() {
+    private val collection = directory.toRealPath().resolve("c")
     private val lookups = AtomicInteger(Int.MIN_VALUE)
     private val isAdding = AtomicBoolean()
     private lateinit var other: Deferred<Unit>
 
     private val store: ResourceStore = changedStore(directory, InterruptedFileSystem(testFileSystem()))
 
-    @AfterTest
-    fun cleanUp() {
-        directory.toFile().deleteRecursively()
-    }
-
-    private fun path(path: String) = ResourcePath(path.split('/'))
-
     private inner class InterruptedFileSystem(private val real: FileSystem) : FileSystem by real {
         /** The first time, kdav finds out where the new member will be. The second time, it finds what to hold. */
         override fun entry(path: Path): Entry? = real.entry(path).also {
-            if (path == directory.resolve("c") && lookups.incrementAndGet() == 2) {
+            if (path == collection && lookups.incrementAndGet() == 2) {
                 runBlocking { store.move(path("d"), path("c")) { _, _ -> } }
             }
         }
@@ -67,7 +58,7 @@ class ReplacedCollectionTest {
 
     /** Starts to add another member when `c/new` is about to get its name, which is after its place was recorded. */
     private fun addOther(target: Path) {
-        if (target != directory.resolve("c/new") || !isAdding.compareAndSet(false, true)) return
+        if (target != collection.resolve("new") || !isAdding.compareAndSet(false, true)) return
         other = CoroutineScope(Dispatchers.IO).async { store.createCollection(path("c/other")) }
         runBlocking { withTimeoutOrNull(1.seconds) { other.join() } }
     }
