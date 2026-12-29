@@ -2,6 +2,7 @@ package io.bouckaert.kdav.fuse.client
 
 import io.bouckaert.kdav.awaitUntil
 import io.bouckaert.kdav.fuse.FakeServer
+import io.bouckaert.kdav.fuse.UnusedPort
 import io.bouckaert.kdav.fuse.withHttpsServer
 import io.ktor.server.netty.NettyApplicationEngine
 import io.ktor.server.request.httpVersion
@@ -18,6 +19,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -123,18 +125,19 @@ class PauseTest {
         }
     }
 
+    /** Nothing is at the port, until the [action] starts a server there. */
+    private fun withoutNetwork(action: (UnusedPort) -> Unit) = UnusedPort().use(action)
+
     /** Wi-Fi takes a few seconds. What was not sent can be sent again, whatever it is. */
     @Test
-    fun `after sleeping, requests wait for the network`() {
-        val before = FakeServer.always(found)
-        WebDavClient(before.url).use { client ->
-            before.close()
+    fun `after sleeping, requests wait for the network`() = withoutNetwork { port ->
+        WebDavClient(port.url).use { client ->
             client.pause()
             client.resume()
             val waiting = listOf(inBackground { client.find("/a") }, inBackground { client.delete("/a") })
             Thread.sleep(1500) // longer than for any other request
             assertFalse(waiting.any { it.isDone })
-            FakeServer(before.url.port) { request, output ->
+            FakeServer(port.number) { request, output ->
                 output.write(FakeServer.text(if (request.method == "DELETE") FakeServer.empty(204) else found))
                 true
             }.use { server ->
@@ -146,9 +149,8 @@ class PauseTest {
     }
 
     @Test
-    fun `whoever waits for the network gets an error if the computer goes to sleep again`() {
-        val url = FakeServer.always(found).use { it.url }
-        WebDavClient(url).use { client ->
+    fun `whoever waits for the network gets an error if the computer goes to sleep again`() = withoutNetwork { port ->
+        WebDavClient(port.url).use { client ->
             client.pause()
             client.resume()
             val waiting = inBackground { client.delete("/a") }
@@ -161,20 +163,20 @@ class PauseTest {
     }
 
     @Test
-    fun `nobody waits for the network forever`() {
-        val url = FakeServer.always(found).use { it.url }
-        var now = 0L
-        Http(login = null, isSecure = false, Duration.ofSeconds(5)) { now }.use { http ->
+    fun `nobody waits for the network forever`() = withoutNetwork { port ->
+        val now = AtomicLong()
+        Http(login = null, isSecure = false, Duration.ofSeconds(5), now::get).use { http ->
             http.pause()
             http.resume()
+            now.set(Duration.ofSeconds(29).toNanos())
             val waiting = inBackground {
-                http.send(HttpRequest.newBuilder(url), BodyHandlers.discarding(), isRepeatable = true)
+                http.send(HttpRequest.newBuilder(port.url), BodyHandlers.discarding(), isRepeatable = true)
             }
-            now = Duration.ofSeconds(29).toNanos()
             Thread.sleep(1500)
             assertFalse(waiting.isDone)
-            now = Duration.ofSeconds(30).toNanos()
-            assertIs<ConnectException>(assertFailsWith<ExecutionException> { waiting.get(5, TimeUnit.SECONDS) }.cause)
+            now.set(Duration.ofSeconds(30).toNanos())
+            val e = assertFailsWith<ExecutionException> { waiting.get(5, TimeUnit.SECONDS) }
+            assertIs<ConnectException>(e.cause)
         }
     }
 }

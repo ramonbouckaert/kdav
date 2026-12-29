@@ -88,6 +88,7 @@ class SleepTest {
             repeat(3) { assertFailsWith<IOException> { folder.resolve("other $it").readText() } }
         }
         assertEquals(emptyList(), requests)
+        isAnswered.countDown() // This has kept a thread of the server, which may have only two.
 
         logind.wakeUp()
         awaitUntil { runCatching { folder.resolve("a").readText() }.getOrNull() == "hello" }

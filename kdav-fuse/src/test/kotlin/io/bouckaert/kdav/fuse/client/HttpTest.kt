@@ -2,9 +2,9 @@ package io.bouckaert.kdav.fuse.client
 
 import io.bouckaert.kdav.fuse.FakeServer
 import io.bouckaert.kdav.fuse.TestServer
+import io.bouckaert.kdav.fuse.UnusedPort
 import io.bouckaert.kdav.fuse.readText
 import java.io.IOException
-import java.net.URI
 import java.net.http.HttpTimeoutException
 import java.nio.ByteBuffer
 import java.time.Duration
@@ -202,7 +202,6 @@ class HttpTest {
 
     @Test
     fun `a server that is not there is an error`() {
-        val url = FakeServer.always("\n\n").use { it.url }
-        assertFailsWith<IOException> { WebDavClient(URI("$url")).find("/") }
+        UnusedPort().use { assertFailsWith<IOException> { WebDavClient(it.url).find("/") } }
     }
 }

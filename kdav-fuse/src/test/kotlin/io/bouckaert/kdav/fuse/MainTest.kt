@@ -67,8 +67,7 @@ class MainTest {
         val empty = directory.resolve("empty").apply { writeText("") }
         val emptyLogin = arrayOf("--user", "alice", "--password-file", "$empty")
         assertEnds(1, "needs another user name or password", *emptyLogin, url, "$folder")
-        val gone = FakeServer.always("\n\n").use { it.url }
-        assertEnds(1, "Cannot reach $gone", "$gone", "$folder")
+        UnusedPort().use { assertEnds(1, "Cannot reach ${it.url}", "${it.url}", "$folder") }
     }
 
     @Test
