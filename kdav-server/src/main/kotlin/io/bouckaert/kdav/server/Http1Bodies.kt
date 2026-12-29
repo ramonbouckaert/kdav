@@ -10,14 +10,19 @@ import io.netty.handler.codec.http.HttpRequest
 import io.netty.handler.codec.http.LastHttpContent
 
 /**
- * Makes reading the body of a request over HTTP/1.1 fail if the connection is lost before its end. Ktor by itself ends
- * the body there as if it were complete, and nobody can tell without a `Content-Length` (RFC 9112 section 8). This has
- * to be between Netty's codec and Ktor.
+ * Makes reading the body of a request over HTTP/1.1 fail if the connection is lost before its end, or if a chunk is
+ * invalid. Ktor by itself ends the body there as if it were complete, and nobody can tell without a `Content-Length`
+ * (RFC 9112 section 8). This has to be between Netty's codec and Ktor.
  */
 internal class Http1Bodies : ChannelInboundHandlerAdapter() {
     private var isInBody = false
 
     override fun channelRead(context: ChannelHandlerContext, message: Any) {
+        // After an invalid chunk, the codec says that this is the end. Ktor cancels the request then, but that can come
+        // too late.
+        if (isInBody && message is LastHttpContent && message.decoderResult().isFailure) {
+            context.fireChannelRead(CutOff())
+        }
         if (message is HttpRequest) isInBody = true
         if (message is LastHttpContent) isInBody = false
         context.fireChannelRead(message)
@@ -33,6 +38,6 @@ internal class Http1Bodies : ChannelInboundHandlerAdapter() {
      * its end too, unless Java runs with assertions.
      */
     private class CutOff : DefaultHttpContent(Unpooled.EMPTY_BUFFER) {
-        override fun content(): ByteBuf = throw PrematureChannelClosureException("The connection was lost")
+        override fun content(): ByteBuf = throw PrematureChannelClosureException("The body is not complete")
     }
 }
