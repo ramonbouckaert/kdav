@@ -13,6 +13,7 @@ import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
+import io.bouckaert.kdav.storage.StoreException.Reason
 
 /** What a request by [user] can find: the resources in [store], and [principals]. */
 internal class RequestResources(
@@ -47,14 +48,22 @@ internal class RequestResources(
         val pending = ArrayDeque(members)
         while (pending.isNotEmpty()) {
             val member = pending.removeFirst()
+            val isEntered = recurse && member.isCollection && member.isReadable
+            // If it is not there anymore, it must not look as if there were nothing in it.
+            val inside = if (isEntered) membersIfThere(member) ?: continue else emptyList()
             visit(member)
-            if (recurse && member.isCollection && member.isReadable) pending.addAll(0, membersIfReadable(member))
+            pending.addAll(0, inside)
         }
     }
 
-    private suspend fun membersIfReadable(collection: Described): List<Described> = try {
+    /** What is in the [collection], or null if it has been moved or deleted since it was listed. */
+    private suspend fun membersIfThere(collection: Described): List<Described>? = try {
         members(collection)
-    } catch (_: StoreException) {
-        emptyList() // unreadable, or deleted since it was listed
+    } catch (e: StoreException) {
+        when (e.reason) {
+            Reason.NotFound -> null
+            Reason.NotPermitted -> emptyList() // not anymore
+            else -> throw e
+        }
     }
 }

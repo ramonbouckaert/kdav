@@ -4,14 +4,22 @@ import io.bouckaert.kdav.SlowListing
 import io.bouckaert.kdav.changedStore
 import io.bouckaert.kdav.lockRequest
 import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import io.bouckaert.kdav.storage.filesystem.Entry
+import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storeTest
+import io.bouckaert.kdav.testFileSystem
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.createSymbolicLinkPointingTo
+import kotlin.io.path.moveTo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -48,6 +56,42 @@ class FileResourceReaderTest {
             store.membersInParts(ResourcePath(emptyList())) { parts -> parts.collect { error("the client is gone") } }
         }
         assertEquals(0, disk.open.get())
+    }
+
+    /** A disk on which [action] happens as soon as somebody looks at [file]. */
+    private class ChangingDisk(private val file: Path, private val action: () -> Unit) :
+        FileSystem by testFileSystem() {
+        private val real = testFileSystem()
+        private var isChanged = false
+
+        override fun entry(path: Path): Entry? {
+            if (path == file && !isChanged) {
+                isChanged = true
+                action()
+            }
+            return real.entry(path)
+        }
+    }
+
+    /** After that, its members cannot be found, so without an error, some would be missing and nobody would know. */
+    @Test
+    fun `a collection cannot be moved, deleted or replaced while it is read`() = storeTest {
+        val folder = directory.toRealPath().resolve("c")
+        val moved = directory.resolve("moved")
+        val changes = listOf(
+            { folder.moveTo(moved) }, { folder.moveTo(moved).also { folder.createDirectory() } },
+            { folder.toFile().deleteRecursively() },
+        )
+        val readers = listOf<suspend (ResourceStore) -> Unit>(
+            { it.members(path("c")) }, { it.membersInParts(path("c")) { parts -> parts.collect() } },
+        )
+        for ((number, change) in changes.withIndex()) for (read in readers) {
+            repeat(5) { folder.createDirectories().resolve("$it").createFile() }
+            val store = changedStore(directory, ChangingDisk(folder.resolve("2")) { change() })
+            val failure = assertFailsWith<StoreException>("$number") { read(store) }
+            assertEquals(Reason.NotFound, failure.reason)
+            for (left in listOf(folder, moved)) left.toFile().deleteRecursively()
+        }
     }
 
     @Test

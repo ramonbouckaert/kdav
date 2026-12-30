@@ -35,6 +35,9 @@ internal class FileResourceReader(
     private val locks: ResourceLocks,
     private val ordering: MemberOrdering,
 ) : ResourceReader {
+    /** A collection whose members are being read, with the locks that they have [inherited] from it. */
+    private class OpenCollection(val directory: Entry, val inherited: List<Lock>, val listing: OpenListing)
+
     override suspend fun find(path: ResourcePath): Resource? =
         session.io { files.find(path)?.let { describer.describe(it) } }
 
@@ -43,6 +46,7 @@ internal class FileResourceReader(
         paths.require(directory, Privilege.ReadProperties)
         val inherited = locks.passedOnBy(directory)
         ordering.membersOf(directory).map { Member(it.name, describer.describeMember(it, inherited)) }
+            .also { requireComplete(directory) }
     }
 
     override suspend fun membersInParts(path: ResourcePath, use: suspend (parts: Flow<List<Member>>) -> Unit) {
@@ -51,14 +55,15 @@ internal class FileResourceReader(
                 val directory = files.existing(path)
                 paths.require(directory, Privilege.ReadProperties)
                 val inherited = locks.passedOnBy(directory)
-                files.read(directory) to inherited // last, because nothing would close it if something failed after it
+                // The listing is last, because nothing would close it if something failed after it.
+                OpenCollection(directory, inherited, files.read(directory))
             },
-            close = { (listing) -> listing.close() },
-        ) { (listing, inherited) ->
+            close = { it.listing.close() },
+        ) { collection ->
             use(
                 flow {
                     while (true) {
-                        val part = session.io { nextMembers(listing, inherited) }
+                        val part = session.io { nextMembers(collection) }
                         if (part.isEmpty()) break
                         emit(part)
                     }
@@ -67,14 +72,23 @@ internal class FileResourceReader(
         }
     }
 
+    /**
+     * Fails if the [directory] is not where its members have just been looked for. After it has been moved, none of
+     * them can be found, as if they had been deleted.
+     */
+    private fun requireComplete(directory: Entry) {
+        files.present(directory)
+    }
+
     /** As many as can be found quickly, so that a slow disk does not hold up the first ones. Empty at the end. */
-    private fun nextMembers(listing: OpenListing, inherited: List<Lock>): List<Member> {
+    private fun nextMembers(collection: OpenCollection): List<Member> {
         val end = System.nanoTime() + PART_TIME.inWholeNanoseconds
         val part = mutableListOf<Member>()
         do {
-            val entry = files.nextMember(listing) ?: break
-            part += Member(entry.name, describer.describeMember(entry, inherited))
+            val entry = files.nextMember(collection.listing) ?: break
+            part += Member(entry.name, describer.describeMember(entry, collection.inherited))
         } while (part.size < PART_SIZE && System.nanoTime() < end)
+        requireComplete(collection.directory)
         return part
     }
 

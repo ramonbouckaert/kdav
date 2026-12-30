@@ -20,6 +20,9 @@ internal interface Resources {
     suspend fun membersWithin(resource: Described, depth: Int): List<Described> =
         if (resource.isCollection && depth > 0) members(resource) else emptyList()
 
-    /** Visits [members], and with [recurse] everything beneath them, parents first. */
+    /**
+     * Visits [members], and with [recurse] everything beneath them, parents first. What is moved or deleted in the
+     * meantime is not visited, unless that was before.
+     */
     suspend fun walk(members: List<Described>, recurse: Boolean, visit: suspend (Described) -> Unit)
 }
