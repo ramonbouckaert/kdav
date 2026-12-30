@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.io.path.appendText
 import kotlin.io.path.createDirectory
-import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.getLastModifiedTime
@@ -876,35 +875,6 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
     }
 
-    /** GNOME Files does this with every file of a folder, however many there are. */
-    @Test
-    fun `the kernel can ask again for all files that it got with a list`() {
-        repeat(1500) { directory.resolve("$it").createFile() }
-        // It has to know how long the server takes for one file, to compare that with the list.
-        server.intercept = { null.also { now += Duration.ofMillis(50).toNanos() } }
-        look("/0")
-        now += Duration.ofSeconds(2).toNanos()
-        files.list("/")
-        assertEquals(emptyList(), server.requestsOf { repeat(1500) { files.attributes("/$it") } })
-        now += Duration.ofMillis(500).toNanos()
-        val requests = server.requestsOf { repeat(1500) { files.attributes("/$it") } }
-        assertEquals(listOf("PROPFIND /"), requests)
-    }
-
-    /** The kernel looks for it once more, and then the program gets an error if that is still wrong. */
-    @Test
-    fun `a file that somebody else has changed is not in the old list anymore`() {
-        a.writeText("hello")
-        now += Duration.ofSeconds(2).toNanos()
-        files.list("/")
-        assertEquals(5, files.attributes("/a").size)
-        a.writeText("another")
-        assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
-        now += Duration.ofMillis(100).toNanos()
-        assertEquals(7, files.attributes("/a").size)
-        files.close(files.open("/a", isWritable = false))
-    }
-
     @Test
     fun `a link in a list leads to where it should`() {
         assertTrue(client.createLink("/link", "a"))
@@ -919,8 +889,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         directory.resolve("b").writeText("b")
         list()
         assertEquals(listOf("PROPFIND /a"), server.requestsOf { files.close(files.open("/a", isWritable = false)) })
-        // Somebody who needs a second file may need more of them.
-        assertEquals(listOf("PROPFIND /"), server.requestsOf { files.close(files.open("/b", isWritable = true)) })
+        assertEquals(listOf("PROPFIND /b"), server.requestsOf { files.close(files.open("/b", isWritable = true)) })
     }
 
     @Test
@@ -945,7 +914,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
                 files.close(file)
             }
         }
-        assertEquals(listOf("PROPFIND /10", "PROPFIND /"), again)
+        assertEquals(names.map { "PROPFIND /$it" }, again)
     }
 
     @Test
@@ -957,18 +926,6 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         val requests = server.requestsOf { opened.forEach { assertTrue(it.read(0, 100).isNotEmpty()) } }
         assertEquals(1, requests.count { it.startsWith("GET /17") }, "$requests")
         opened.forEach(files::close)
-    }
-
-    @Test
-    fun `new files in a new folder are not looked for`() {
-        val requests = server.requestsOf {
-            files.createFolder("/d")
-            for (name in listOf("a", "b")) {
-                assertFails(Failure.NotFound) { files.attributes("/d/$name") }
-                files.close(create("/d/$name", isExclusive = true))
-            }
-        }
-        assertEquals(listOf("MKCOL /d/", "PUT /d/a", "PUT /d/b"), requests)
     }
 
     @Test
@@ -1135,21 +1092,6 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         directory.resolve("d").createDirectory()
         look("/d")
         assertEquals(listOf("MOVE /d/"), server.requestsOf { files.move("/d", "/e") })
-    }
-
-    /** Programs look for files there first, so the client asks for a list before anybody needs it. */
-    @Test
-    fun `a new file is in the next list of the first folder`() {
-        fun names() = buildList { files.list("/").forEachFrom(0) { name, _, _ -> add(name) } } - setOf(".", "..")
-        a.writeText("a")
-        assertEquals(setOf("a"), names().toSet())
-        now += Duration.ofSeconds(2).toNanos()
-        assertFails(Failure.NotFound) { look("/x/y") }
-        files.close(create("/b"))
-        assertEquals(setOf("a", "b"), names().toSet())
-        assertFails(Failure.NotFound) { look("/x/y") }
-        files.delete("/a")
-        assertEquals(setOf("b"), names().toSet())
     }
 
     /** What the kernel knows can be a second old. */

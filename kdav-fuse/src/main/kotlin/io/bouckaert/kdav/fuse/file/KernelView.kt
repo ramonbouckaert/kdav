@@ -80,11 +80,6 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     fun hasChanged(path: String, change: Long): Boolean = forgotten > change ||
         generateSequence(path, ::folderOf).takeWhile { it != "/" }.any { (known[it]?.change ?: 0) > change }
 
-    /** Like [hasChanged], for anything in the [folder]. */
-    @Synchronized
-    fun hasChangedIn(folder: String, change: Long): Boolean =
-        hasChanged(folder, change) || known.any { (path, entry) -> entry.change > change && path.isIn(folder) }
-
     /** The attributes of what is at [path], which [find] asks for unless that was done for the same system call. */
     fun find(path: String, find: () -> Attributes): Attributes = find(path, RECENT, find)
 

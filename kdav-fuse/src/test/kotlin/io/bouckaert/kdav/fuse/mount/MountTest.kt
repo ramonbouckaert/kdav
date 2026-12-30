@@ -16,9 +16,6 @@ import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
 import java.time.Instant
-import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.TimeUnit
-import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.getLastModifiedTime
@@ -188,23 +185,6 @@ abstract class MountTest(codings: List<Coding>) {
         assertTrue(requests.size < 200, "${requests.size}")
     }
 
-    /** The kernel has forgotten the folders after a second, and wants to know each of them again. */
-    @Test
-    fun `a program that uses a file again waits for the folders only once`() {
-        directory.resolve("a/b/c/d").createDirectories().resolve("file").writeText("hello")
-        assertEquals("hello", shell("cat a/b/c/d/file"))
-        Thread.sleep(1100)
-        // The first one is in the list of the folder that it is in.
-        val folders = listOf("/a/b", "/a/b/c", "/a/b/c/d").map { "PROPFIND $it" }
-        val all = CyclicBarrier(folders.size)
-        server.intercept = {
-            if (it in folders) all.await(10, TimeUnit.SECONDS)
-            null
-        }
-        val requests = server.requestsOf { assertEquals("hello", shell("cat a/b/c/d/file")) }
-        assertEquals(folders, requests.filter { it.startsWith("PROPFIND /a") && "file" !in it }.sorted())
-    }
-
     @Test
     fun `programs cause no more requests than they have to`() {
         val folders = listOf("PROPFIND /", "PROPFIND /d", "PROPFIND /d/")
@@ -227,31 +207,6 @@ abstract class MountTest(codings: List<Coding>) {
         assertEquals(listOf("PATCH /d/new", "GET /d/new"), read - "PROPFIND /d/new")
     }
 
-    /**
-     * For each folder, it wants to know how much room there is and whether there is a trash, and then what is in it. It
-     * also counts what is in the folders in it, from the last one to the first.
-     */
-    @Test
-    fun `GNOME Files does not wait long for a folder`() {
-        for (folder in 1..3) for (inner in 1..9) directory.resolve("d/$folder/$inner/x").createDirectories()
-        val script = """
-            |import os, sys, time
-            |def show(folder):
-            |    time.sleep(1.1)
-            |    os.stat(folder), os.statvfs(folder)
-            |    assert not os.path.exists(\"$folder/.Trash\") and not os.path.exists(\"$folder/.Trash-1000\")
-            |    for name in sorted(os.listdir(folder), reverse=True): os.listdir(folder + \"/\" + name)
-            |show(\"$folder/d/2\")
-            |show(\"$folder/d/\" + sys.argv[1])
-        """.trimMargin()
-        fun requestsOf(folder: String) =
-            server.requestsOf { assertEquals("", shell("python3 -c \"$script\" $folder")) }
-        requestsOf("2/9") // so that it knows how large they are
-        val requests = requestsOf("2/9")
-        assertTrue(requests.none { "Trash" in it }, "$requests")
-        assertTrue(requests.size <= 24, "${requests.size}: $requests")
-    }
-
     /** The size that the kernel knows is always wrong then, and it looks for the file again only once. */
     @Test
     fun `several programs can open a file while all of them change it`() {
@@ -268,20 +223,6 @@ abstract class MountTest(codings: List<Coding>) {
         assertEquals("", shell("python3 -c \"$script\""))
         val lines = (0..<5).flatMap { number -> (0..<20).map { "$number $it" } }
         assertEquals(lines.sorted(), directory.resolve("log").readText().trim().lines().sorted())
-    }
-
-    /** If a program may not execute a file, the kernel does not believe what it has just got. It also forgets that. */
-    @Test
-    fun `programs can ask what they may do with every file`() {
-        repeat(150) { directory.resolve("$it").writeText("a") }
-        val script = """
-            |import os, time
-            |for name in os.listdir():
-            |    assert os.stat(name).st_size == 1 and not os.access(name, os.X_OK)
-            |    time.sleep(0.01)
-        """.trimMargin()
-        val requests = server.requestsOf { assertEquals("", shell("python3 -c \"$script\"")) }
-        assertTrue(requests.size < 30, "$requests")
     }
 
     @Test

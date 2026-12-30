@@ -15,8 +15,6 @@ import java.time.Instant
 internal class Listing(
     /** What [KernelView.change] was before the server was asked for this. */
     val change: Long = 0,
-    /** When that was. */
-    val time: Long = 0,
 ) {
     private class Piece : ByteArrayOutputStream() {
         val output = DataOutputStream(this)
@@ -28,9 +26,6 @@ internal class Listing(
     }
 
     private val pieces = mutableListOf(Piece())
-
-    /** How long the server took, or zero if nobody has waited for all of that. */
-    var duration = 0L
 
     /** How many files there are. */
     var count = 0

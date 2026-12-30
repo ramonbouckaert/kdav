@@ -146,21 +146,6 @@ class WebDavClientTest {
     }
 
     @Test
-    fun `a short list can be asked for ahead`() {
-        repeat(3) { directory.resolve("$it").writeText("x".repeat(it)) }
-        val sizes = buildMap { client.startListing("/").get()() { name, attributes -> put(name, attributes.size) } }
-        assertEquals(mapOf("0" to 0L, "1" to 1L, "2" to 2L), sizes)
-        client.startListing("/", withETags = true).get()() { name, attributes ->
-            assertEquals(client.find("/$name"), attributes)
-        }
-        assertRefused(404) { client.startListing("/x").get()() { _, _ -> } }
-        val long = FakeServer.multiStatus(FakeServer.resource("/" + "a".repeat(200_000)))
-        FakeServer.always(long).use {
-            assertFailsWith<ExecutionException> { WebDavClient(it.url).startListing("/").get() }
-        }
-    }
-
-    @Test
     fun `only the start of a file is kept`() {
         val content = Random(1).nextBytes(5 shl 19)
         val file = directory.resolve("a").apply { writeBytes(content) }

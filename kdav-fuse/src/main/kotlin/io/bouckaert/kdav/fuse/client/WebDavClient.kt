@@ -50,69 +50,29 @@ internal class WebDavClient(
         return PARTIAL_UPDATE in classes
     }
 
-    fun find(path: String): Attributes = attributesIn(path, propfind(path, properties()))
-
-    /** Like [find], but does not wait. It is not tried again if anything goes wrong. */
-    fun startFinding(path: String): CompletableFuture<Attributes> =
-        startPropfind(path, properties()).thenApply { attributesIn(path, it) }
-
-    private fun attributesIn(path: String, answer: Properties?): Attributes =
-        attributes(path, answer ?: throw StatusException(Status.NOT_FOUND, "PROPFIND $path"))
+    fun find(path: String): Attributes {
+        val properties = propfind(path, properties() + "<getetag/>")
+        return attributes(path, properties ?: throw StatusException(Status.NOT_FOUND, "PROPFIND $path"))
+    }
 
     /**
      * The names of what to ask for. The time is there twice, because the server can be replaced by one that knows only
      * the first.
      */
-    private fun properties(withETags: Boolean = true) =
-        PROPERTIES + (if (hasExactTimes) MODIFIED.element() else "") + if (withETags) "<getetag/>" else ""
+    private fun properties() = PROPERTIES + if (hasExactTimes) MODIFIED.element() else ""
 
     /**
-     * Calls [found] with the name of everything in the folder at [path]. ETags are a large part of the answer, so they
-     * are only there [withETags]. Returns the attributes of the folder itself, or null if the server does not say them.
+     * Calls [found] with the name of everything in the folder at [path], without ETags, because those would be a large
+     * part of the answer. Returns the attributes of the folder itself, or null if the server does not say them.
      */
-    fun list(
-        path: String,
-        withETags: Boolean = false,
-        found: (name: String, attributes: Attributes) -> Unit,
-    ): Attributes? {
+    fun list(path: String, found: (name: String, attributes: Attributes) -> Unit): Attributes? {
         var folder: Attributes? = null
-        propfind(path, depth = 1, properties(withETags)) { href, properties ->
-            addMember(path, href, properties, found) { folder = it }
+        propfind(path, depth = 1, properties()) { href, properties ->
+            val name = urls.nameIn(path, href)
+            if (name != null) found(name, attributes(pathIn(path, name), properties))
+            else if (urls.isAt(path, href)) folder = attributes(path, properties)
         }
         return folder
-    }
-
-    /**
-     * Like [list], but does not wait, and fails if the list is long. Whoever waits for the answer has to read it with
-     * the function in it, because that takes too long for the thread that serves all connections.
-     */
-    fun startListing(
-        path: String,
-        withETags: Boolean = false,
-    ): CompletableFuture<(found: (name: String, attributes: Attributes) -> Unit) -> Unit> {
-        val request = propfindRequest(path, depth = 1, properties(withETags))
-        request.setHeader("Accept-Encoding", codings.accepted)
-        return start(request, MAX_LIST).thenApply { answer ->
-            { found ->
-                answer.check()
-                decoded(answer.body().inputStream(), answer.headers()).use {
-                    readProperties(it) { href, properties -> addMember(path, href, properties, found) { } }
-                }
-            }
-        }
-    }
-
-    /** Calls [member] or [self] for what is at [href], in the list of the folder at [path]. */
-    private fun addMember(
-        path: String,
-        href: String,
-        properties: Properties,
-        member: (name: String, attributes: Attributes) -> Unit,
-        self: (Attributes) -> Unit,
-    ) {
-        val name = urls.nameIn(path, href)
-        if (name != null) member(name, attributes(pathIn(path, name), properties))
-        else if (urls.isAt(path, href)) self(attributes(path, properties))
     }
 
     /** Null if the server does not say. */
@@ -345,10 +305,6 @@ internal class WebDavClient(
             .header("Prefer", "return=minimal")
     }
 
-    /** The answer to a [request] that nobody waits for, with no more than [max] bytes. */
-    private fun start(request: HttpRequest.Builder, max: Long): CompletableFuture<HttpResponse<ByteArray>> =
-        http.start(request, BodyHandlers.limiting(BodyHandlers.ofByteArray(), max))
-
     /** Asks for [properties] of only what is at [path]. Null if the answer has nothing in it. */
     private fun propfind(path: String, properties: String): Properties? {
         var answer: Properties? = null
@@ -358,7 +314,7 @@ internal class WebDavClient(
 
     /** Like [propfind], but does not wait. */
     private fun startPropfind(path: String, properties: String): CompletableFuture<Properties?> =
-        start(propfindRequest(path, depth = 0, properties), MAX_ANSWER).thenApply {
+        http.start(propfindRequest(path, depth = 0, properties), shortAnswer()).thenApply {
             it.check()
             var answer: Properties? = null
             readProperties(it.body().inputStream()) { _, found -> answer = found }
@@ -426,8 +382,7 @@ internal class WebDavClient(
         isRepeatable: Boolean = false,
         extraTime: Duration = Duration.ZERO,
     ): HttpResponse<ByteArray> {
-        val handler = BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_ANSWER)
-        val response = http.send(request, handler, isRepeatable, extraTime)
+        val response = http.send(request, shortAnswer(), isRepeatable, extraTime)
         response.check()
         if (response.statusCode() == Status.MULTI_STATUS) {
             if (response.headers().codings.isNotEmpty()) throw ProtocolException("The server has compressed the answer")
@@ -467,8 +422,6 @@ internal class WebDavClient(
         /** In bytes, for what should be nothing or the reason why something has failed. */
         const val MAX_ANSWER = 1L shl 20
 
-        /** The same for a list that nobody waits for yet. This is enough for about a thousand files. */
-        const val MAX_LIST = 128L shl 10
         const val PARTIAL_UPDATE = "sabredav-partialupdate"
 
         /** By this name, a server says that it knows [MODIFIED]. */
@@ -482,6 +435,9 @@ internal class WebDavClient(
 
         val PROPERTIES = "<resourcetype/><getcontentlength/><getlastmodified/><reftarget/>" + EXECUTABLE.element()
         const val QUOTA = "<quota-available-bytes/><quota-used-bytes/>"
+
+        fun shortAnswer(): HttpResponse.BodyHandler<ByteArray> =
+            BodyHandlers.limiting(BodyHandlers.ofByteArray(), MAX_ANSWER)
 
         fun QName.element() = "<$localPart xmlns=\"$namespaceURI\"/>"
 

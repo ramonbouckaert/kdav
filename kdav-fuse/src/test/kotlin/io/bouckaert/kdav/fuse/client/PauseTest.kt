@@ -63,7 +63,7 @@ class PauseTest {
         assertIs<PausedException>(failure { it.write("/a", Place.At(0), ByteBuffer.allocate(5), null) })
         assertIs<PausedException>(failure(part) { it.read("/a", null, 0, memory) })
         assertIs<IOException>(failure(list) { it.list("/") { _, _ -> } })
-        assertIs<ExecutionException>(failure { it.startListing("/").get() })
+        assertIs<ExecutionException>(failure { it.startQuota().get() })
         assertIs<ExecutionException>(failure(part) { it.startReading("/a", null, 0, memory).part.get() })
     }
 

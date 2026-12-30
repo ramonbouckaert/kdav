@@ -275,17 +275,13 @@ class KernelViewTest {
     @Test
     fun `what we have changed is known`() {
         val before = view.change
-        for (path in listOf("/d/a", "/e/f/b")) view.changed(path)
+        view.changed("/d/a")
         view.gone("/c")
-        for (path in listOf("/d/a", "/e/f/b", "/c")) {
+        for (path in listOf("/d/a", "/c")) {
             assertTrue(view.hasChanged(path, before), path)
             assertFalse(view.hasChanged(path, view.change), path)
         }
         assertFalse(view.hasChanged("/d", before))
-        for ((folder, isChanged) in mapOf("/d" to true, "/e" to true, "/x" to false, "/" to true)) {
-            assertEquals(isChanged, view.hasChangedIn(folder, before), folder)
-            assertFalse(view.hasChangedIn(folder, view.change), folder)
-        }
     }
 
     /** If a folder is moved away and another one takes its place, everything in it can be different. */
@@ -294,10 +290,7 @@ class KernelViewTest {
         view.changed("/d/a")
         val before = view.change
         view.gone("/d")
-        for (path in listOf("/d/a", "/d/e/f")) {
-            assertTrue(view.hasChanged(path, before), path)
-            assertTrue(view.hasChangedIn(path, before), path)
-        }
+        for (path in listOf("/d/a", "/d/e/f")) assertTrue(view.hasChanged(path, before), path)
         assertFalse(view.hasChanged("/dd/a", before))
         // This one may be forgotten soon, and then nothing is certain.
         repeat(4096) { view.toldInList("/x/$it", old, view.change) }
