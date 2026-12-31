@@ -163,10 +163,13 @@ internal class KdavOperations(
             folder.listing = files.list(path)
         }
         // Only then does the kernel want to know more than names, and gets all that `ls -l` needs without asking again.
-        val plus = if (flags has FuseOperations.FUSE_READDIR_PLUS) DirFiller.FUSE_FILL_DIR_PLUS else 0
+        val wantsAttributes = flags has FuseOperations.FUSE_READDIR_PLUS
         folder.listing.forEachFrom(offset) { name, attributes, next ->
+            // Without them, it goes on with what it knows about the file, or asks.
+            val getsAttributes = wantsAttributes && files.isCurrent(path, folder.listing, name)
+            val plus = if (getsAttributes) DirFiller.FUSE_FILL_DIR_PLUS else 0
             (filler.fill(name, { it.set(attributes) }, next, plus) == 0).also { isTaken ->
-                if (isTaken && plus != 0) files.toldInList(path, folder.listing, name, attributes)
+                if (isTaken && getsAttributes) files.toldInList(path, folder.listing, name, attributes)
             }
         }
     }

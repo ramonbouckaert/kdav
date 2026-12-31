@@ -18,6 +18,7 @@ import java.nio.file.StandardOpenOption.WRITE
 import java.time.Instant
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
+import kotlin.io.path.fileSize
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.moveTo
@@ -183,6 +184,23 @@ abstract class MountTest(codings: List<Coding>) {
         val requests = server.requestsOf { assertEquals("2001", shell("ls -l | wc -l")) }
         // The kernel keeps attributes only for a second, which can be too short if the computer is busy.
         assertTrue(requests.size < 200, "${requests.size}")
+    }
+
+    /** The list is from before the change, and with it, the kernel gets the attributes of all files. */
+    @Test
+    fun `a file has its new size if it is written while a program reads the folder`() {
+        repeat(1000) { directory.resolve("file $it").createFile() }
+        // The kernel gets the last ones long after the first.
+        val (written, open) = folder.listDirectoryEntries().takeLast(2)
+        Files.newDirectoryStream(folder).use { list ->
+            val files = list.iterator().apply { next() }
+            written.writeText("hello")
+            FileChannel.open(open, WRITE).use {
+                it.write(ByteBuffer.wrap("hello".toByteArray()))
+                assertEquals(999, files.asSequence().count())
+                assertEquals(listOf(5L, 5L), listOf(written.fileSize(), open.fileSize()))
+            }
+        }
     }
 
     @Test

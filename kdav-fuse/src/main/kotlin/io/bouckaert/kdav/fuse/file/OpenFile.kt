@@ -38,11 +38,15 @@ internal class OpenFile(
     private var attributes: Attributes? = null
 
     /** What has been written but not sent, and where it goes. */
+    @Volatile
     private var unsent: ByteBuffer? = null
     private var place: Place = Place.End
 
     /** Why something that was written is lost, until a program is told. */
     private var failure: Throwable? = null
+
+    /** Whether the server does not know yet what programs here have written. This does not wait for what is sent. */
+    val hasUnsent: Boolean get() = unsent != null
 
     /** Whether a program is still reading another version than [current]. */
     fun hasReaderOfOther(current: String?): Boolean = handles.any { it.version != null && it.version != current }

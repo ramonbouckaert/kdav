@@ -48,6 +48,17 @@ internal class RemoteFiles(
         }
     }
 
+    /**
+     * Whether the [listing] of a [folder] has what we know last about the file with this [name]. It has not if a
+     * program has changed the file since, even if that is not sent yet: then the file would look cut off.
+     */
+    fun isCurrent(folder: String, listing: Listing, name: String): Boolean {
+        val path = pathIn(folder, name)
+        // When it is sent, there is a change before there is nothing unsent, so this order misses nothing.
+        val hasUnsent = synchronized(open) { open[path] }?.hasUnsent == true
+        return !hasUnsent && !kernel.hasChanged(path, listing.change)
+    }
+
     /** The kernel has got the [attributes] of the file with this [name] from the [listing] of a [folder]. */
     fun toldInList(folder: String, listing: Listing, name: String, attributes: Attributes) {
         // More than that would only take the place of files that are used.
