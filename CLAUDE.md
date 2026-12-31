@@ -236,6 +236,9 @@ Rules that are easy to break:
   added after a change has missed that (`OpenFile.add`).
 - The kernel keeps what it is told: the attributes and names for a second, and the content until `KernelView.cached`
   differs from the ETag when a program opens the file. Every change goes through `KernelView`, so that this stays right.
+- If the kernel has only a part of a file, a list is not enough to open it, because that can be two seconds too old. The
+  rest would then come from another version, which is refused, and the program would get an error. So the server is
+  asked, unless the kernel has all of the file (`KernelView.hasAll`).
 - Large memory comes only from `Blocks`, of which there are 16. If there is none, things must work without one. What is
   written is compressed into a second block, so without that it is sent as it is. A `Start` has memory of its own, so
   only the last few keep it (`RemoteFiles.remember`).

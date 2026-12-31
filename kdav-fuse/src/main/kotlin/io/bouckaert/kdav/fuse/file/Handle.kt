@@ -55,6 +55,7 @@ internal class Handle(
     private fun read(path: String, wanted: String?, memory: ByteBuffer, offset: Long): Int {
         if (wanted == null) return readAny(path, memory, offset)
         val count = ahead.read(path, wanted, offset, memory.slice())
+        if (!isDirect) kernel.hasRead(path, wanted, count)
         remember(memory.slice(0, count), offset, isEnd = count < memory.remaining())
         return count
     }

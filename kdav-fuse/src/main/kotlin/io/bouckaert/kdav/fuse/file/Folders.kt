@@ -212,7 +212,8 @@ internal class Folders(
         return listing
     }
 
-    private fun findAlone(path: String): Found {
+    /** Like [find], but the server says it now. */
+    fun findAlone(path: String): Found {
         val start = now()
         val attributes = try {
             client.find(path)

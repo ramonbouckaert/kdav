@@ -545,6 +545,32 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         files.close(first)
     }
 
+    /** Lists can be too old. If the rest of the file is from another version, the program would get an error. */
+    @Test
+    fun `if the kernel has only a part of a file, the server is asked whether that is still right`() {
+        fun openNow() = files.open("/a", isWritable = false)
+        for (text in listOf("", "0123456789")) {
+            replace(text)
+            val first = open("/a")
+            assertEquals(text.take(5), first.read(0, 5))
+            files.close(first)
+            look("/a")
+            replace("abcdefghijk")
+            pass(100) // The same program would not ask twice.
+            assertFails(Failure.Stale) { openNow() } // and then the kernel does this:
+            files.attributes("/a")
+            val next = openNow()
+            assertFalse(next.keepsCache)
+            assertEquals("abcdefghijk", next.read(0, 11))
+            files.close(next)
+        }
+        // Now it has all.
+        look("/a")
+        pass(100)
+        val requests = server.requestsOf { files.close(openNow()) }
+        assertEquals(emptyList(), requests)
+    }
+
     @Test
     fun `the kernel must not give an older version to a new program, or the other way around`() {
         a.writeText("one")
@@ -894,7 +920,8 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         list()
         assertEquals(emptyList(), open())
         now += Duration.ofSeconds(2).toNanos()
-        assertEquals(listOf("PROPFIND /"), open(), "a new list has the versions of both")
+        // Somebody may just be writing the empty one. For the other one, a list is enough.
+        assertEquals(listOf("PROPFIND /a", "PROPFIND /"), open())
     }
 
     @Test

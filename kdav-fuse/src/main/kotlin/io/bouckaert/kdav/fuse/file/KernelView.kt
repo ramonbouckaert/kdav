@@ -36,6 +36,9 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         /** Whether it has done that. */
         var isSoughtAgain = false
         var cached: String? = null
+
+        /** How many bytes of that version the kernel has read. */
+        var count = 0L
     }
 
     /** A file that is being opened, with the [attributes] that it has now. */
@@ -278,7 +281,25 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
 
     @Synchronized
     fun setCached(path: String, etag: String?) {
-        known.getOrPut(path, ::Known).cached = etag
+        val entry = known.getOrPut(path, ::Known)
+        if (entry.cached != etag) entry.count = 0
+        entry.cached = etag
+    }
+
+    /** The kernel has read so many more bytes of the version [etag], and keeps them. */
+    @Synchronized
+    fun hasRead(path: String, etag: String, count: Int) {
+        known[path]?.takeIf { it.cached == etag }?.let { it.count += count }
+    }
+
+    /**
+     * Whether the kernel has all of the file at [path] if that still has these [attributes], as far as we know. Then a
+     * program needs nothing from the server. The kernel does not say if it forgets a part, but it rarely does that.
+     */
+    @Synchronized
+    fun hasAll(path: String, attributes: Attributes): Boolean {
+        val entry = known[path]?.takeIf { attributes.etag != null && it.cached == attributes.etag }
+        return entry != null && attributes.size in 1..entry.count
     }
 
     private companion object {

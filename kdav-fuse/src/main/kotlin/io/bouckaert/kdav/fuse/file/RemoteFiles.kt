@@ -83,7 +83,12 @@ internal class RemoteFiles(
             // If this is asked again, that answer was too old.
             ahead = null
             val attributes = start?.await()?.attributes?.copy(isExecutable = told?.isExecutable == true)
-            if (attributes == null) folders.find(path) else Found(attributes, now())
+            when {
+                attributes != null -> Found(attributes, now())
+                isWritable || told == null || !told.isFile || kernel.hasAll(path, told) -> folders.find(path)
+                // A list can be a bit too old. If the program then needed another part, it would get an error.
+                else -> folders.findAlone(path)
+            }
         }
         val attributes = opened.attributes
         if (attributes.isFolder) throw FileException(Failure.IsFolder)
