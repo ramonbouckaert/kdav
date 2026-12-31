@@ -154,7 +154,7 @@ test('rows that are the same are not replaced', async ({ view, folder, page }) =
     await view.open();
     await view.row('a').evaluate((it) => it.classList.add('marked'));
     const refreshed = page.waitForResponse((it) => isRefresh(it.request()));
-    await folder.write('a', 'new', date);
+    await folder.replace('a', 'new', date);
     await (await refreshed).finished();
     await page.waitForTimeout(500); // the rest of what kdav says about that
     await expect(view.row('a')).toHaveClass('marked');
@@ -171,11 +171,10 @@ test('rows are sent only if they have changed', async ({ view, folder, page }) =
     expect(answers).toHaveLength(1);
     expect(await newRows()).toEqual([]);
 
-    await folder.write('a', 'new', new Date('2026-01-01')); // which looks the same
+    await folder.replace('a', 'new', new Date('2026-01-01')); // which looks the same
     await expect.poll(() => answers.length).toBeGreaterThan(0);
     await page.waitForTimeout(1500); // until everything about that has been said
-    // Between writing the file and setting its time, it looked different.
-    expect((await newRows()).every((it) => it.includes('>a<'))).toBe(true);
+    expect(await newRows()).toEqual([]);
 
     await view.addFolder('b'); // the page asks after its own change, and when it hears of that
     await expect(view.names()).toHaveText(['b/', 'a']);

@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 /** A folder that kdav serves and that only one test uses. This accesses it as another program would. */
@@ -16,6 +16,14 @@ export class Folder {
         await mkdir(dirname(this.at(name)), { recursive: true });
         await writeFile(this.at(name), content);
         if (modified) await utimes(this.at(name), modified, modified);
+    }
+
+    /** Puts another file in the place of one, at once. With [write], it has another date for a moment. */
+    async replace(name: string, content: string, modified: Date) {
+        const other = new Folder(`${this.path} new`); // where nobody sees it
+        await other.write('file', content, modified);
+        await rename(other.at('file'), this.at(name));
+        await other.delete();
     }
 
     read = (name: string) => readFile(this.at(name), 'utf8');
