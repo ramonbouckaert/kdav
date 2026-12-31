@@ -204,13 +204,25 @@ class FoldersTest {
         assertEquals(List(10) { "FIND /d/a$it" }, requests)
     }
 
+    /** Otherwise every program would ask one by one from then on, for as long as it goes on. */
+    @Test
+    fun `a folder that was slow once is listed again after a while`() {
+        createLarge(300)
+        listTime = 40
+        assertEquals(listOf("FIND /d/a0"), asked { assertTrue(has("/d/a0")) })
+        pass(180_000)
+        assertEquals(listOf("LIST /d/"), asked { assertTrue(has("/d/a0")) })
+        pass(5000)
+        assertEquals(listOf("LIST /d/"), asked { assertTrue(has("/d/a0")) }, "now it is known to be quick")
+    }
+
     /** Without that, `ls -l` would never end in such a folder. It can take so long only because the disk is busy. */
     @Test
     fun `even a list that takes longer than anything is right can be worth it`() {
         createLarge(3000)
         val requests = asked { repeat(100) { assertTrue(has("/d/a$it")) } }
         assertEquals(1, requests.count { it == "LIST /d/" })
-        assertEquals(37, requests.count { it.startsWith("FIND") })
+        assertEquals(34, requests.count { it.startsWith("FIND") })
     }
 
     /** The list has these names only with a small letter, so the server has to say each time what there is. */

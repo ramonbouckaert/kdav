@@ -29,8 +29,17 @@ internal class Folders(
         /** The last list of what is in it. */
         var listing: Listing? = null
 
-        /** How long a list takes. Null if nobody knows. */
+        /** How long the last list took. Null if nobody knows. */
         private var duration: Long? = null
+
+        /** When that was. */
+        private var learned = 0L
+
+        /**
+         * How long the next list may take. The last one can have been slow for any reason, and only another one shows
+         * that this has passed, so it counts less and less.
+         */
+        private val expected get() = (duration ?: 0) * 0.5.pow((now() - learned) / HALF_LIFE)
 
         /** When a program last wanted to know anything about what is in it. Null if none has. */
         var used: Long? = null
@@ -70,10 +79,11 @@ internal class Folders(
         val patience: Long get() = 2 * maxOf(saved, answer) + LITTLE
 
         /** Whether it is worth it to ask for a list, as far as anybody knows. */
-        val isQuick: Boolean get() = (duration ?: 0) <= patience
+        val isQuick: Boolean get() = expected <= patience
 
         /** The [last] list has ended. */
         fun learn(last: Listing) {
+            learned = now()
             when (last.failure) {
                 null -> duration = last.duration.also(::learnAnswer)
                 // Nobody has wanted the rest. How long that takes matters only if programs have waited for longer.
@@ -268,6 +278,9 @@ internal class Folders(
 
         /** In nanoseconds. */
         const val SECOND = 1e9
+
+        /** After this, it counts only half how long a list took. In nanoseconds: a minute. */
+        const val HALF_LIFE = 60e9
 
         /** This is so short that nobody notices it. */
         val LITTLE = Duration.ofMillis(10).toNanos()
