@@ -75,18 +75,20 @@ class WebDavClientTest {
     }
 
     @Test
-    fun `a folder is listed with what is in it, but without itself`() {
+    fun `a folder is listed with what is in it, and with itself without a name`() {
         directory.resolve("d").createDirectory().resolve("ü%").writeText("hello")
         directory.resolve("d/e").createDirectory()
         client.createLink("/d/link", "../x y")
         val found = buildMap { client.list("/d") { name, attributes -> put(name, attributes) } }
-        assertEquals(setOf("ü%", "e", "link"), found.keys)
+        assertEquals(setOf("", "ü%", "e", "link"), found.keys)
+        assertEquals(client.find("/d"), found[""])
+        assertEquals(client.find("/d/ü%"), found["ü%"], "also with its version")
         assertEquals(5, found.getValue("ü%").size)
         assertTrue(found.getValue("e").isFolder)
         assertEquals("../x y", found.getValue("link").target)
         assertEquals(6, found.getValue("link").size)
         assertFalse(found.getValue("link").isFile)
-        assertEquals(listOf("d"), buildList { client.list("/") { name, _ -> add(name) } })
+        assertEquals(listOf("", "d"), buildList { client.list("/") { name, _ -> add(name) } })
         assertTrue(client.find("/").isFolder)
     }
 
@@ -208,7 +210,7 @@ class WebDavClientTest {
         assertEquals(time, file.getLastModifiedTime().toInstant())
         file.setLastModifiedTime(FileTime.from(time.plusNanos(5)))
         assertEquals(time, client.find("/a").modified)
-        client.list("/") { _, attributes -> assertEquals(time, attributes.modified) }
+        client.list("/") { name, attributes -> if (name == "a") assertEquals(time, attributes.modified) }
         assertEquals(0, client.create("/b").modified.nano)
     }
 

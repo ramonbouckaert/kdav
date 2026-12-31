@@ -14,21 +14,18 @@ import java.util.concurrent.CountDownLatch
  */
 internal class KernelView(private val now: () -> Long = System::nanoTime) {
     private class Known {
-        /** What was found last, unless we have changed the file since. */
-        var attributes: Attributes? = null
+        /** What was found last, unless we have changed the file since and do not know what it is now. */
+        var found: Found? = null
+        val attributes: Attributes? get() = found?.attributes
 
-        /** What the server has said if there was nothing. */
-        var missing: StatusException? = null
+        /** When we got to know that. */
+        var time = 0L
 
         /** Null if it was never known. We never make a folder of a file, or the other way around. */
         var isFolder: Boolean? = null
-        var time = 0L
 
         /** Whether the kernel has these [attributes] too. */
         var isTold = false
-
-        /** Whether they are from the list for the kernel, which has neither ETags nor where links lead. */
-        var isFromList = false
 
         /** Whether they are what we have made of the file ourselves. */
         var isOurs = false
@@ -38,9 +35,6 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
 
         /** Whether it has done that. */
         var isSoughtAgain = false
-
-        /** The number of our last change to the file. */
-        var change = 0L
         var cached: String? = null
     }
 
@@ -51,13 +45,20 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         val isTold: Boolean,
     )
 
-    private val known = object : LastUsed<Known>(MAX_FILES) {
-        override fun removeEldestEntry(eldest: Map.Entry<String, Known>): Boolean {
+    private val known = LastUsed<Known>(MAX_FILES)
+
+    /** The numbers of our changes, by paths. A list of many files must not make us forget them. */
+    private inner class Changes : LastUsed<Long>(MAX_FILES) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Long>): Boolean {
             val isForgotten = super.removeEldestEntry(eldest)
-            if (isForgotten) forgotten = maxOf(forgotten, eldest.value.change)
+            if (isForgotten) forgotten = maxOf(forgotten, eldest.value)
             return isForgotten
         }
     }
+
+    /** The last change of what is at a path, and of anything that is directly in the folder there. */
+    private val changed = Changes()
+    private val changedIn = Changes()
 
     /** What the server is being asked for, by paths. */
     private val asking = HashMap<String, CountDownLatch>()
@@ -65,7 +66,7 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     /** How often we have changed anything. */
     private var changes = 0L
 
-    /** The last of these that was of a file which is not here anymore. */
+    /** The last one of which we do not know anymore where it was. */
     private var forgotten = 0L
 
     /** Stands for this moment in [hasChanged]. */
@@ -77,22 +78,34 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
      * that was a folder that it was in.
      */
     @Synchronized
-    fun hasChanged(path: String, change: Long): Boolean = forgotten > change ||
-        generateSequence(path, ::folderOf).takeWhile { it != "/" }.any { (known[it]?.change ?: 0) > change }
+    fun hasChanged(path: String, change: Long): Boolean = changes > change && (forgotten > change ||
+        generateSequence(path, ::folderOf).takeWhile { it != "/" }.any { (changed[it] ?: 0) > change })
+
+    /** Like [hasChanged], but if there is a folder at [path], changes of the files in it count too. */
+    @Synchronized
+    fun hasChangedIn(path: String, change: Long): Boolean =
+        hasChanged(path, change) || (changedIn[path] ?: 0) > change
 
     /**
      * Whether we know anything about what is at [path] that can be newer than a list for which we asked at that
-     * [change] and [time]: a change of our own, or an answer about this file alone.
+     * [change] and [time]: a change of our own, or something that the server has said later.
      */
     @Synchronized
-    fun hasNews(path: String, change: Long, time: Long): Boolean =
-        hasChanged(path, change) || known[path]?.let { !it.isFromList && it.time >= time } == true
+    fun hasNews(path: String, change: Long, time: Long): Boolean = hasChangedIn(path, change) || hasNewer(path, time)
+
+    private fun hasNewer(path: String, time: Long) = known[path]?.found?.let { it.time - time > 0 } == true
+
+    private fun count(path: String) {
+        changes++
+        changed[path] = changes
+        changedIn[folderOf(path)] = changes
+    }
 
     /** The attributes of what is at [path], which [find] asks for unless that was done for the same system call. */
-    fun find(path: String, find: () -> Attributes): Attributes = find(path, RECENT, find)
+    fun find(path: String, find: () -> Found): Attributes = find(path, RECENT, find)
 
     /** Like the other one, but uses what we have made of the file for as long as [ours]. */
-    private fun find(path: String, ours: Long, find: () -> Attributes): Attributes {
+    private fun find(path: String, ours: Long, find: () -> Found): Attributes {
         val asked = CountDownLatch(1)
         val other = synchronized(this) {
             recent(path, ours)?.let { return it }
@@ -111,46 +124,39 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         }
     }
 
-    /** What was found just now. Fails if that was nothing, and is null if nobody has asked. */
+    /** What the server has said just now. Fails if that was nothing, and is null if nobody has asked. */
     @Synchronized
     private fun recent(path: String, ours: Long): Attributes? {
-        val entry = known[path]?.takeIf { it.isYounger(if (it.isOurs) ours else RECENT) } ?: return null
-        entry.missing?.let { throw it }
-        return entry.attributes?.takeUnless { entry.isFromList }
+        val entry = known[path]
+        // The kernel may have got it just now, but with a list for which we asked long before.
+        val found = entry?.found?.takeIf { now() - it.time < if (entry.isOurs) ours else RECENT }
+        return found?.attributesOf(path)
     }
 
-    private fun ask(path: String, find: () -> Attributes): Attributes {
+    private fun Found.attributesOf(path: String) = attributes ?: throw StatusException(Status.NOT_FOUND, path)
+
+    private fun ask(path: String, find: () -> Found): Attributes {
         repeat(TRIES) {
-            val before = synchronized(this) { changes }
-            val attributes = try {
-                find()
-            } catch (e: StatusException) {
-                if (e.status == Status.NOT_FOUND) store(path, null, before, missing = e)
-                throw e
-            }
-            // If we have changed the file in the meantime, this may be how it was before.
-            if (store(path, attributes, before)) return attributes
+            val before = change
+            val found = find()
+            if (store(path, found, before)) return found.attributesOf(path)
         }
-        return find()
+        return find().attributesOf(path)
     }
 
+    /** Returns false if this may be how the file was before we have changed it, or before a newer answer. */
     @Synchronized
-    private fun store(path: String, found: Attributes?, before: Long, missing: StatusException? = null): Boolean {
-        val entry = known.getOrPut(path, ::Known)
-        if (entry.change > before) return false
-        entry.set(found)
-        entry.missing = missing
-        entry.isFolder = found?.isFolder
-        entry.isFromList = found != null && found.isFile && found.etag == null
+    private fun store(path: String, found: Found, before: Long): Boolean {
+        if (hasChanged(path, before) || hasNewer(path, found.time)) return false
+        known.getOrPut(path, ::Known).set(found)
         return true
     }
 
-    private fun Known.set(next: Attributes?) {
-        attributes = next
-        missing = null
+    private fun Known.set(next: Found?) {
+        found = next
         time = now()
+        if (next != null) isFolder = next.attributes?.isFolder
         isTold = false
-        isFromList = false
         isOurs = false
     }
 
@@ -168,34 +174,39 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     fun isFolder(path: String): Boolean? = known[path]?.takeIf { it.isYounger(KEPT) }?.isFolder
 
     /** Like [find], for the kernel. It often asks for what we have just changed, but not at once. */
-    fun tell(path: String, find: () -> Attributes): Attributes = find(path, OURS, find).also {
+    fun tell(path: String, find: () -> Found): Attributes = find(path, OURS, find).also {
         setTold(path, it)
         synchronized(this) { known[path]?.isSoughtAgain = true }
     }
 
-    /** The kernel has got these [attributes] with the names in a folder, for which we asked at that [change]. */
+    /** The kernel has got what was [found] with the names in a folder, for which we asked at that [change]. */
     @Synchronized
-    fun toldInList(path: String, attributes: Attributes, change: Long) {
-        val entry = known.getOrPut(path, ::Known)
-        if (entry.change > change) return
-        entry.set(attributes)
-        entry.isTold = true
-        entry.isFromList = true
-        entry.isFolder = attributes.isFolder
+    fun toldInList(path: String, found: Found, change: Long) {
+        val isNewest = store(path, found, change)
+        // If we have something newer, nobody knows which one the kernel uses.
+        known[path]?.isTold = isNewest
+    }
+
+    /**
+     * The kernel opens the file at [path], for which it uses the size that it knows. If we do not know which one that
+     * is, this has it look for the file again. If we have changed the file, it is certainly another one.
+     */
+    @Synchronized
+    fun requireTold(path: String) {
+        if (known[path]?.takeIf { it.isTold }?.attributes == null) refuseOnce(path)
     }
 
     /**
      * Like [find], for a file that is being opened. If that is not what the kernel knows, it would use the old size. It
-     * looks for the file again, and then opens it, if we say that it is [Failure.Stale]. If we have changed the file,
-     * that is certain without asking. What the kernel knows is also there for [find].
+     * looks for the file again, and then opens it, if we say that it is [Failure.Stale]. What the kernel knows is also
+     * there for [find].
      *
      * The kernel does that only once, and then the program would get the error. So if other programs go on to change
      * the file, it is opened nevertheless. For a program that only adds something to the file, the size does not
      * matter, so without [needsSize] this is no reason to fail.
      */
-    fun checkOpened(path: String, needsSize: Boolean = true, find: (told: Attributes?) -> Attributes): Opened {
+    fun checkOpened(path: String, needsSize: Boolean = true, find: (told: Attributes?) -> Found): Opened {
         val told = synchronized(this) { known[path]?.takeIf { it.isTold }?.attributes }
-        if (told == null && needsSize) refuseOnce(path)
         val attributes = try {
             find(path) { find(told) }
         } catch (e: StatusException) {
@@ -243,11 +254,10 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     /** We have changed the file at [path]. It now has these [attributes], or null if we do not know them. */
     @Synchronized
     fun changed(path: String, attributes: Attributes? = null) {
+        count(path)
         val entry = known.getOrPut(path, ::Known)
-        entry.change = ++changes
-        entry.set(attributes)
+        entry.set(attributes?.let { Found(it, now()) })
         entry.isOurs = true
-        if (attributes != null) entry.isFolder = attributes.isFolder
     }
 
     /** We have moved or deleted what is at [path], and everything in it. */
@@ -255,8 +265,8 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     fun gone(path: String) {
         val last = known[path]
         known.keys.removeIf { it.isIn(path) }
+        count(path)
         val entry = known.getOrPut(path, ::Known)
-        entry.change = ++changes
         // There can be another file at once, for which the kernel is already looking.
         entry.refused = last?.refused
         entry.isSoughtAgain = last?.isSoughtAgain == true

@@ -1,145 +1,271 @@
 package io.bouckaert.kdav.fuse.file
 
 import io.bouckaert.kdav.awaitUntil
-import io.bouckaert.kdav.fuse.FakeServer
+import io.bouckaert.kdav.fuse.TestServer
 import io.bouckaert.kdav.fuse.assertFails
-import io.bouckaert.kdav.fuse.client.WebDavClient
-import java.io.OutputStream
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.uri
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
+import kotlin.io.path.moveTo
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-/** Programs read a folder while the server still sends the list. */
+/** The kernel asks for one thing after the other, and not each of these questions may be a round trip. */
 class FoldersTest {
-    /** What the server sends next. After an empty text, the list is complete, and after [LOST], the connection is. */
-    private val parts = LinkedBlockingQueue<String>()
-    private val server = FakeServer { request, output ->
-        if (request.method == "PROPFIND" && request["Depth"] == "1") sendList(output)
-        else true.also { output.write(FakeServer.text(answer(request.method, request.target))) }
-    }
-    private val client = WebDavClient(server.url, patience = Duration.ofSeconds(5))
-    private val files = RemoteFiles(client)
+    @Volatile
+    private var now = 0L
 
-    private fun answer(method: String, target: String) =
-        if (method == "PROPFIND") FakeServer.found(target, FakeServer.COLLECTION) else FakeServer.empty(204)
+    /** What the server was asked for: `LIST` for a folder with all that is in it, and `FIND` for one thing alone. */
+    private val requests = CopyOnWriteArrayList<String>()
 
-    /** Returns whether the connection can still be used. */
-    private fun sendList(output: OutputStream): Boolean {
-        output.write(FakeServer.text("HTTP/1.1 207 Multi-Status\nTransfer-Encoding: chunked\n\n"))
-        while (true) {
-            val part = parts.take()
-            if (part == LOST) return false
-            output.write("${part.length.toString(16)}\r\n$part\r\n".toByteArray())
-            if (part.isEmpty()) return true
-        }
+    /** How long that takes, in milliseconds. */
+    private var listTime = 1L
+    private var findTime = 1L
+    private val server = TestServer(onCall = ::receive)
+    private val client = server.client()
+    private val kernel = KernelView { now }
+    private val folders = Folders(client, kernel) { now }
+
+    private fun receive(call: ApplicationCall) {
+        val isList = call.request.headers["Depth"] == "1"
+        requests += (if (isList) "LIST " else "FIND ") + call.request.uri
+        now += Duration.ofMillis(if (isList) listTime else findTime).toNanos()
     }
 
-    private fun send(vararg names: String) = names.forEach { parts += FakeServer.resource("/d/$it") }
-
-    /** Asks for the folder, whose list then starts with [names]. */
-    private fun list(vararg names: String): Listing {
-        parts += "<multistatus xmlns=\"DAV:\">" + FakeServer.resource("/d/", FakeServer.COLLECTION)
-        send(*names)
-        return files.list("/d")
+    /** Lets so many [milliseconds] pass, but not while a list is still on its way. */
+    private fun pass(milliseconds: Long) {
+        awaitUntil { Thread.getAllStackTraces().keys.none { it.name == "list" } }
+        now += Duration.ofMillis(milliseconds).toNanos()
     }
-
-    private fun sendEnd() {
-        parts += listOf("</multistatus>", "")
-    }
-
-    /** Waits for the names of the next [count] files, and also returns the position after them. */
-    private fun Listing.next(count: Int, position: Long = 0): Pair<List<String>, Long> {
-        val entries = mutableListOf<Listing.Entry>()
-        while (entries.size < count) entries += entriesFrom(entries.lastOrNull()?.next ?: position)
-        return entries.map { it.name } to entries.last().next
-    }
-
-    private fun <T> CompletableFuture<T>.await(): T = get(10, TimeUnit.SECONDS)
 
     @AfterTest
     fun cleanUp() {
-        files.close()
         client.close()
         server.close()
     }
 
-    /** The parser must not wait for more than it needs, and neither may anything else on the way. */
-    @Test
-    fun `everything that the server has sent is there at once`() {
-        val listing = list("a")
-        val (first, second) = listing.next(3)
-        assertEquals(listOf(".", "..", "a"), first)
-        var position = second
-        for (name in listOf("b", "c")) {
-            send(name)
-            val (found, next) = listing.next(1, position)
-            assertEquals(listOf(name), found)
-            position = next
+    private fun create(vararg paths: String) {
+        for (path in paths) {
+            val file = server.directory.resolve(path.removePrefix("/"))
+            if (path.endsWith("/")) file.createDirectories() else file.createFile()
         }
-        sendEnd()
-        assertEquals(listOf(".", "..", "a", "b", "c"), listing.allEntries().map { it.name })
-        assertEquals(1, server.requests.size)
     }
 
-    @Test
-    fun `a program gets an error in place of what is lost with the connection`() {
-        val listing = list("a")
-        val (_, position) = listing.next(3)
-        parts += LOST
-        assertFails(Failure.InputOutput) { listing.entriesFrom(position) }
-        assertEquals(listOf(".", "..", "a"), listing.next(3).first)
-        assertEquals(1, server.requests.size, "with a new list, nobody would know where to go on")
+    /** What the server is asked for because of [action], as soon as there are so many [requests][count]. */
+    private fun asked(count: Int = 0, action: () -> Unit): List<String> {
+        requests.clear()
+        action()
+        awaitUntil(instead = { requests }) { requests.size >= count }
+        return requests.sorted()
     }
 
-    /** Linux cannot freeze a program that waits. */
-    @Test
-    fun `nobody waits for the rest while the computer goes to sleep`() {
-        val listing = list("a")
-        val (_, position) = listing.next(3)
-        val waiting = CompletableFuture.runAsync { assertFails(Failure.InputOutput) { listing.entriesFrom(position) } }
-        client.pause()
-        waiting.await()
-        assertFails(Failure.InputOutput) { files.list("/d").entriesFrom(0) }
-        assertEquals(1, server.requests.size)
-    }
+    /** Whether there is anything at [path]. */
+    private fun has(path: String) = folders.find(path).attributes != null
+
+    /** Reads all of the folder at [path]. */
+    private fun read(path: String): List<String> =
+        folders.list(path).use { listing -> listing.allEntries().map { it.name } - setOf(".", "..") }
+
+    // Questions about what is in a folder
 
     @Test
-    fun `the server need not send what nobody reads`() {
-        val listing = list("a")
-        listing.next(3)
-        listing.close()
-        // The connection is lost with the rest, which the server notices only when it goes on.
-        awaitUntil {
-            send("b")
-            parts.size > 3
+    fun `one list has the answers about all files in a folder`() {
+        create("/d/", "/d/a", "/d/b")
+        val requests = asked {
+            assertTrue(has("/d/a"))
+            assertTrue(has("/d/b"))
+            assertFalse(has("/d/c"))
+            assertTrue(has("/d"))
         }
-        parts.clear()
-        assertTrue(files.attributes("/d").isFolder)
-        assertEquals(2, server.connectionCount)
+        assertEquals(listOf("LIST /d/"), requests)
+        server.directory.resolve("d/b").moveTo(server.directory.resolve("d/c"))
+        pass(1990)
+        assertEquals(emptyList(), asked { assertFalse(has("/d/c")) })
+        pass(10)
+        assertEquals(listOf("LIST /d/"), asked { assertTrue(has("/d/c")) })
     }
 
-    /** Without that, the server could not find the rest, and would close the connection. */
+    /** The disk of the server can be busy, so that nothing comes for a while. */
     @Test
-    fun `a folder is moved only after its list has arrived`() {
-        val listing = list("a")
-        listing.next(3)
-        val move = CompletableFuture.runAsync { files.move("/d", "/e") }
-        Thread.sleep(200)
-        assertFalse(move.isDone)
-        assertEquals(1, server.requests.size)
-        sendEnd()
-        move.await()
-        assertEquals(listOf(".", "..", "a"), listing.allEntries().map { it.name })
-        assertEquals("MOVE", server.requests.last().method)
+    fun `a list that is still on its way is not forgotten`() {
+        create("/d/", "/d/a")
+        val goesOn = CountDownLatch(1)
+        server.intercept = {
+            goesOn.await(10, TimeUnit.SECONDS)
+            null
+        }
+        val requests = asked {
+            val first = CompletableFuture.supplyAsync { has("/d/a") }
+            awaitUntil { requests.isNotEmpty() }
+            now += Duration.ofSeconds(5).toNanos()
+            folders.forgetOld()
+            val second = CompletableFuture.supplyAsync { has("/d/a") }
+            goesOn.countDown()
+            assertTrue(first.get() && second.get())
+        }
+        assertEquals(listOf("LIST /d/"), requests)
     }
 
-    private companion object {
-        const val LOST = "lost"
+    /** The server has to decide whether that is the same file. */
+    @Test
+    fun `a similar name is looked for alone`() {
+        create("/a")
+        has("/a")
+        assertEquals(listOf("FIND /A"), asked { assertFalse(has("/A")) })
+    }
+
+    @Test
+    fun `an error is not taken for a missing file`() {
+        create("/d/", "/d/a")
+        server.intercept = { if (it.startsWith("PROPFIND /d/")) 403 else null }
+        assertEquals(listOf("FIND /d/a", "LIST /d/"), asked { assertFails(Failure.AccessDenied) { has("/d/a") } })
+        // There is no use in asking for this list again.
+        assertEquals(listOf("FIND /d/a"), asked { assertFails(Failure.AccessDenied) { has("/d/a") } })
+        pass(60_000)
+        assertEquals(listOf("FIND /d/a"), asked { assertFails(Failure.AccessDenied) { has("/d/a") } })
+    }
+
+    /** The kernel forgets the whole path after a second. */
+    @Test
+    fun `all folders on the way to the last one are asked for at the same time`() {
+        create("/a/b/c/", "/a/b/c/file")
+        has("/a/b/c/file")
+        pass(5000)
+        val requests = asked(4) {
+            for (path in listOf("/", "/a", "/a/b", "/a/b/c", "/a/b/c/file")) assertTrue(has(path))
+        }
+        assertEquals(listOf("LIST /", "LIST /a/", "LIST /a/b/", "LIST /a/b/c/"), requests)
+        pass(5000)
+        assertEquals(listOf("LIST /a/b/", "LIST /a/b/c/"), asked(2) { assertTrue(has("/a/b")) }, "from there")
+        pass(5000)
+        assertEquals(listOf("LIST /"), asked { assertFalse(has("/other")) }, "that is somewhere else")
+    }
+
+    /** Some programs only look at the first folder from time to time. */
+    @Test
+    fun `nobody goes on to a folder after a long break`() {
+        create("/a/b/")
+        read("/a/b")
+        pass(600_000)
+        assertEquals(listOf("LIST /"), asked { has("/") })
+    }
+
+    // Lists that take longer than an answer about one file
+
+    /** Has 100 files from `/d/a0` on, and has the server take that [duration] to list them, in milliseconds. */
+    private fun createLarge(duration: Long) {
+        create("/d/", *Array(100) { "/d/a$it" })
+        findTime = 40
+        listTime = 40
+        has("/d")
+        listTime = duration
+        read("/d")
+        pass(5000)
+    }
+
+    /** With one more question, a program could already be done. */
+    @Test
+    fun `a large folder is listed only if programs have waited long enough for single answers`() {
+        createLarge(300)
+        val requests = asked { repeat(50) { assertTrue(has("/d/a$it")) } }
+        assertEquals(listOf("FIND /d/a0", "FIND /d/a1", "FIND /d/a2", "LIST /d/"), requests)
+        // As long as it goes on, the next lists are worth it at once.
+        val next = asked {
+            repeat(100) {
+                assertTrue(has("/d/a$it"))
+                pass(100)
+            }
+        }
+        assertEquals(List(4) { "LIST /d/" }, next)
+    }
+
+    /** By the time it had all of the list, nothing in there would be right anymore. */
+    @Test
+    fun `a program that asks now and then gets single answers from a large folder`() {
+        createLarge(300)
+        val requests = asked {
+            repeat(10) {
+                assertTrue(has("/d/a$it"))
+                pass(1000)
+            }
+        }
+        assertEquals(List(10) { "FIND /d/a$it" }, requests)
+    }
+
+    /** Without that, `ls -l` would never end in such a folder. It can take so long only because the disk is busy. */
+    @Test
+    fun `even a list that takes longer than anything is right can be worth it`() {
+        createLarge(3000)
+        val requests = asked { repeat(100) { assertTrue(has("/d/a$it")) } }
+        assertEquals(1, requests.count { it == "LIST /d/" })
+        assertEquals(37, requests.count { it.startsWith("FIND") })
+    }
+
+    /** The list has these names only with a small letter, so the server has to say each time what there is. */
+    @Test
+    fun `lists that are of no use do not take much longer than single answers`() {
+        createLarge(3000)
+        val start = now
+        val requests = asked { repeat(300) { assertFalse(has("/d/A${it % 100}")) } }
+        assertEquals(300, requests.count { it.startsWith("FIND") })
+        assertContains(requests, "LIST /d/")
+        assertTrue(now - start < Duration.ofMillis(300 * 40).toNanos() * 5 / 2, "$requests")
+    }
+
+    // What changes
+
+    @Test
+    fun `an older list says nothing about what we have changed since`() {
+        create("/d/", "/d/a", "/d/b")
+        assertTrue(has("/d/a"))
+        kernel.changed("/d/a")
+        assertEquals(listOf("LIST /d/"), asked { assertTrue(has("/d/a")) })
+        kernel.gone("/d/a")
+        folders.gone("/d/a")
+        assertEquals(emptyList(), asked { assertTrue(has("/d/b")) }, "nothing has happened to this one")
+        assertEquals(listOf("LIST /d/"), asked { read("/d") })
+        kernel.gone("/d")
+        folders.gone("/d")
+        assertEquals(listOf("LIST /d/"), asked { assertTrue(has("/d/b")) }, "it can be another folder now")
+    }
+
+    @Test
+    fun `a new folder is empty until somebody else can have seen it`() {
+        create("/d/")
+        kernel.changed("/d")
+        folders.created("/d")
+        assertEquals(emptyList(), asked { assertFalse(has("/d/a")) })
+        assertEquals(emptyList(), asked { assertEquals(emptyList(), read("/d")) })
+        create("/d/a")
+        pass(2000)
+        assertEquals(listOf("LIST /d/"), asked { assertTrue(has("/d/a")) })
+    }
+
+    @Test
+    fun `several programs get the same list, but not an old one`() {
+        create("/d/")
+        val first = folders.list("/d")
+        assertSame(first, folders.list("/d"))
+        first.allEntries()
+        repeat(2) { first.close() }
+        assertSame(first, folders.list("/d"))
+        kernel.changed("/d/a")
+        val second = folders.list("/d")
+        assertNotSame(first, second)
+        second.allEntries()
+        pass(1000)
+        assertNotSame(second, folders.list("/d"))
     }
 }

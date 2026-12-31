@@ -21,7 +21,7 @@ internal class RemoteFiles(
     private val now: () -> Long = System::nanoTime,
 ) : AutoCloseable {
     private val quotaAhead = QuotaAhead(client, kernel, now)
-    private val folders = Folders(client, now)
+    private val folders = Folders(client, kernel, now)
 
     /** Files by their paths. */
     private val open = HashMap<String, OpenFile>()
@@ -37,14 +37,14 @@ internal class RemoteFiles(
         settle(path)
         return kernel.tell(path) {
             if (path == "/") quotaAhead.askAhead()
-            client.find(path)
+            folders.find(path)
         }
     }
 
     /** What is in the folder at [path]. This does not wait for it. Whoever has the list has to close it. */
     fun list(path: String): Listing {
         settleIn(path)
-        return folders.list(path, kernel.change)
+        return folders.list(path)
     }
 
     /**
@@ -52,18 +52,18 @@ internal class RemoteFiles(
      * what it knows, because programs read a list while it arrives, or later. Then the file would go back to how it was
      * before, and look cut off if a program has written to it, even if that has not been sent yet.
      */
-    fun isCurrent(folder: String, listing: Listing, entry: Listing.Entry): Boolean {
+    fun isCurrent(folder: String, listing: Listing, entry: Entries.Entry): Boolean {
         val path = pathIn(folder, entry.name)
         // When it is sent, there is a change before there is nothing unsent, so this order misses nothing.
         val hasUnsent = synchronized(open) { open[path] }?.hasUnsent == true
-        return entry.isRecent && !hasUnsent && !kernel.hasNews(path, listing.change, listing.time)
+        return listing.isCurrent && !hasUnsent && !kernel.hasNews(path, listing.change, listing.time)
     }
 
     /** The kernel has got the attributes of this [entry] from the [listing] of a [folder]. */
-    fun toldInList(folder: String, listing: Listing, entry: Listing.Entry) {
+    fun toldInList(folder: String, listing: Listing, entry: Entries.Entry) {
         // More than that would only take the place of files that are used.
         if (listing.count > MAX_REMEMBERED || entry.name == "." || entry.name == "..") return
-        kernel.toldInList(pathIn(folder, entry.name), entry.attributes, listing.change)
+        kernel.toldInList(pathIn(folder, entry.name), Found(entry.attributes, listing.time), listing.change)
     }
 
     /** Opens a file, and deletes what is in it if [clears]. */
@@ -74,10 +74,12 @@ internal class RemoteFiles(
         }
         settle(path)
         val change = kernel.change
+        if (!isAppending) kernel.requireTold(path)
         var start: Start? = null
         val opened = kernel.checkOpened(path, needsSize = !isAppending) { told ->
             start = if (told == null) null else startFor(path, told, isWritable)
-            start?.await()?.attributes?.copy(isExecutable = told?.isExecutable == true) ?: client.find(path)
+            val attributes = start?.await()?.attributes?.copy(isExecutable = told?.isExecutable == true)
+            if (attributes == null) folders.find(path) else Found(attributes, now())
         }
         val attributes = opened.attributes
         if (attributes.isFolder) throw FileException(Failure.IsFolder)
@@ -90,7 +92,8 @@ internal class RemoteFiles(
 
     /** Asks for the start of a file together with its attributes, if the program is going to need it. */
     private fun startFor(path: String, told: Attributes, isWritable: Boolean): Start? {
-        val isNeeded = !isWritable && told.isFile && told.size > 0 && kernel.cached(path) == null
+        // The kernel reads nothing if it still has this version.
+        val isNeeded = !isWritable && told.isFile && told.size > 0 && kernel.cached(path) != told.etag
         return if (isNeeded) Start(client, path, told.size, now) else null
     }
 
@@ -193,6 +196,7 @@ internal class RemoteFiles(
             throw if (e.status == Status.NOT_ALLOWED) FileException(Failure.Exists) else e
         }
         kernel.changed(path, attributes)
+        folders.created(path)
     }
 
     fun createLink(path: String, target: String) {
@@ -203,23 +207,31 @@ internal class RemoteFiles(
             throw if (e.status == Status.CONFLICT && findOrNull(path) != null) FileException(Failure.Exists) else e
         }
         if (!isPossible) throw FileException(Failure.NotPermitted)
-        kernel.gone(path) // what was known about it, which is that there was nothing
+        gone(path) // what was known about it, which is that there was nothing
     }
 
     /** Deletes a file or a link. */
     fun delete(path: String) {
         client.delete(path)
-        kernel.gone(path)
+        gone(path)
     }
 
     /** Deletes a folder if there is nothing in it. */
     fun deleteFolder(path: String) {
         untilUnchanged {
-            val folder = client.list(path) { _, _ -> throw FileException(Failure.NotEmpty) }
-                ?: throw FileException(Failure.NotFolder)
-            client.deleteFolder(path, folder.modified)
+            var modified: Instant? = null
+            client.list(path) { name, attributes ->
+                if (name.isNotEmpty()) throw FileException(Failure.NotEmpty)
+                modified = attributes.modified
+            }
+            client.deleteFolder(path, modified ?: throw FileException(Failure.NotFolder))
         }
+        gone(path)
+    }
+
+    private fun gone(path: String) {
         kernel.gone(path)
+        folders.gone(path)
     }
 
     /** Moves something. This replaces a file, or an empty folder if [from] is one too, unless it [keepsOther]. */
@@ -227,7 +239,7 @@ internal class RemoteFiles(
         settleIn(from)
         settle(to)
         folders.await(from)
-        val isFolder = kernel.isFolder(from) ?: kernel.find(from) { client.find(from) }.isFolder
+        val isFolder = kernel.isFolder(from) ?: kernel.find(from) { Found(client.find(from), now()) }.isFolder
         val moved = synchronized(open) { open.values.filter { it.path.isIn(from) } }
         whileUnused(moved.sortedBy { it.path }) { move(from, to, isFolder, keepsOther) }
     }
@@ -255,8 +267,8 @@ internal class RemoteFiles(
             }
             client.move(from, to, isFolder, replaced = other?.etag)
         }
-        kernel.gone(from)
-        kernel.gone(to)
+        gone(from)
+        gone(to)
         synchronized(open) {
             for (file in open.values.filter { it.path.isIn(from) }) {
                 open.remove(file.path)
@@ -308,6 +320,7 @@ internal class RemoteFiles(
         synchronized(starts) {
             starts.removeIf { start -> (!start.isCurrent).also { isOld -> if (isOld) start.forget() } }
         }
+        folders.forgetOld()
         synchronized(open) { open.values.flatMap { it.handles } }.forEach { it.forgetOld() }
         return blocks.forgetUnneeded()
     }

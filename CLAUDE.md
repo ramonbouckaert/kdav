@@ -202,7 +202,8 @@ those, or anything that happens for each request. The packages know only those b
 - `client` is WebDAV with Java's `HttpClient`, which has HTTP/3. `WebDavClient` has a method for each kind of request,
   and the rest of the package is what that needs.
 - `file` is what makes a file system of it. `RemoteFiles` has the operations, `OpenFile` is a file that programs have
-  open, and `Handle` is one of these programs. `Folders` asks for lists, and programs read a `Listing` while it arrives.
+  open, and `Handle` is one of these programs. `Folders` asks for lists, which also have the answers about single
+  files, and programs read a `Listing` while it arrives.
 - `mount` is FUSE. `KdavOperations` translates between the kernel and `RemoteFiles`, and `Native` has what jFUSE lacks,
   by reflection and offsets into the structures of libfuse. Check these after every update of jFUSE.
 - `sleep` knows none of these. `SleepWatch` hears from logind when the computer goes to sleep, through libsystemd and
@@ -252,13 +253,25 @@ Rules that are easy to break:
 - Each request is a round trip, which can take longer than everything else, so none may be sent without need. The kernel
   and programs ask for one thing after the other, and these classes ask for what comes next at the same time:
   - `QuotaAhead` for how much room there is, together with the first folder, for as long as programs need that.
+  - `Folders` for lists. After a second, the kernel asks again for all folders on the way to a file, one by one, so this
+    asks for all of them up to the last one that was used (`askFor`).
   - `Start` for a file's attributes and its first bytes, when a program opens it.
   - `ReadAhead` for the next part of a file. The kernel sends two reads at the same time, so they arrive in any order.
 
   If several threads ask for the same file at the same time, `KernelView` sends one request for all of them.
-
-  This must not become a cache: answers are used within a second at most (`EarlyAnswer`), and not if we have changed
-  something since (`KernelView.change`).
+- This must not become a cache, because others can change files at any time. Answers are used within a second at most
+  (`EarlyAnswer`), and lists until two seconds after all of them has arrived, which only `Listing` decides. With the
+  second of the kernel, that is three. Neither may be used if we have changed something since (`KernelView.change`), or
+  if there is a newer answer (`KernelView.hasNews`). Whatever changes files asks the server itself.
+- The kernel asks about each file again after a second, and at once if a program wants to know whether it may execute a
+  file and may not. GNOME Files does that with every file. So `Folders.find` rather waits for the list of the whole
+  folder, but nobody knows how many questions follow. That is why `Folder.saved` compares what single answers would take
+  with how long programs have waited for lists. Even if these are of no use, everything takes about twice as long at
+  most. If the server is slow, as with a disk that is busy, a list can take longer than it can be used.
+- Nobody may need the lists for which `Folders` has asked. So if there are more than 1000 files, the rest comes only
+  while somebody wants it (`Listing.awaitInterest`), or it would take the connection and memory from others. `Entries`
+  has the files in as few bytes as possible, and finds names even if the server ignores case. Then only the server can
+  say whether it is the same file.
 - The answer to a change has the ETag and the date of the new version, so `OpenFile` knows its attributes without
   asking, but only if the last version was the one that it knew. Older servers do not say the date, or anything after
   PROPPATCH, and then it asks.
@@ -274,8 +287,8 @@ Rules that are easy to break:
 - For a folder, the kernel must get all attributes with the names. If it has to ask for each file, `ls -l` takes minutes
   in a large folder. Tests count requests for this (`TestServer.requestsOf`).
 - The kernel can want the next part of a list long after that has arrived, and then the attributes in it can be older
-  than what it knows. A file would look cut off with them. So `RemoteFiles.isCurrent` decides whether it gets them,
-  which is never more than two seconds later. With only the name, the kernel goes on with what it knows, or asks.
+  than what it knows. A file would look cut off with them. So `RemoteFiles.isCurrent` decides whether it gets them.
+  With only the name, the kernel goes on with what it knows, or asks.
 - Each `Listing` has a thread of its own that reads it, so that a slow program does not hold up the connection. If the
   rest is lost, programs get an error after the last file that has arrived, never just the end: they would delete the
   others from a copy. Until the server has said that there is such a folder, nothing is in the list, not even `.`.
@@ -310,6 +323,7 @@ Rules that are easy to break:
   without that. `MountTest` and `RemoteFilesTest` run three times: with zstd, with gzip and without compression.
 - `TestServer` in `kdav-fuse` is a real server. Its `directory`, changed behind its back, plays the other computers, and
   `beforeNext` does that just when a request arrives. `FakeServer` gives answers that kdav never would. `MountTest` goes
-  through the kernel. Tests must not map files of a mount into their own memory: if anything goes wrong, Java crashes.
+  through the kernel, and all lists are too old as soon as a test uses `directory`, because its clock goes ahead. Tests
+  must not map files of a mount into their own memory: if anything goes wrong, Java crashes.
 - `SleepTest` runs `kdav-fuse` with a `FakeLogind` on a D-Bus of its own, so the computer of the tests never sleeps.
 - `LinuxServer` in `kdav-server` starts the real server in a user namespace, to test acting as several Linux users.

@@ -297,8 +297,9 @@ the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mou
 - It compresses what it sends and receives if the server does that too, with zstd or gzip. Older versions of kdav do
   not, and work without. zstd needs the same [library](#compression) here as on the server.
 - Other computers see what a program writes after a second at most, or as soon as it closes the file. The other way
-  around, it can take three seconds until programs see what others have changed. Several computers can add to the same
-  file, like a log, but locks are only for programs on the same computer.
+  around, it can take three seconds until programs see what others have changed, or longer in a folder for which the
+  server needs more than a moment. Several computers can add to the same file, like a log, but locks are only for
+  programs on the same computer.
 - Programs get the first files of a large folder while the rest is still on its way. If the connection is lost then, or
   if somebody else moves the folder, they get an error, because the list would not be complete.
 - While a program reads a file, it gets only one version of it. If somebody else changes the file in the meantime, the

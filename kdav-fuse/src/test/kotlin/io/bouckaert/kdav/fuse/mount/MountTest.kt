@@ -2,6 +2,7 @@ package io.bouckaert.kdav.fuse.mount
 
 import io.bouckaert.kdav.compression.Coding
 import io.bouckaert.kdav.fuse.TestServer
+import io.bouckaert.kdav.fuse.file.KernelView
 import io.bouckaert.kdav.fuse.file.RemoteFiles
 import io.bouckaert.kdav.fuse.shell
 import java.io.IOException
@@ -16,9 +17,12 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
+import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.fileSize
@@ -49,9 +53,16 @@ abstract class MountTest(codings: List<Coding>) {
 
     private val server = TestServer()
     private val client = server.client(codings)
-    private val directory = server.directory
     private val identity = Identity(uid = Identity.current().uid, gid = Identity.current().gid, umask = 0x12)
-    private val mount = Mount(RemoteFiles(client), identity)
+
+    /** How much our clock is ahead of the real one. With this, no test has to wait until lists are too old. */
+    @Volatile
+    private var ahead = 0L
+    private val now = { System.nanoTime() + ahead }
+
+    /** What other computers change in here is not in our lists, so those are too old whenever a test uses this. */
+    private val directory: Path get() = server.directory.also { forgetLists() }
+    private val mount = Mount(RemoteFiles(client, KernelView(now), now = now), identity)
 
     @BeforeTest
     fun setUp() = mount.start(folder, server.url.toString())
@@ -65,6 +76,17 @@ abstract class MountTest(codings: List<Coding>) {
     }
 
     private fun shell(script: String) = folder.shell(script)
+
+    /** Lists are too old after this, but not what the kernel knows. */
+    private fun forgetLists() {
+        ahead += Duration.ofSeconds(2).toNanos()
+    }
+
+    /** The kernel does not know anything after this either. */
+    private fun forgetAll() {
+        Thread.sleep(1100)
+        forgetLists() // only now, because other programs on this computer can look at the first folder at any time
+    }
 
     @Test
     fun `it is a file system of its own`() {
@@ -136,7 +158,7 @@ abstract class MountTest(codings: List<Coding>) {
         // What the kernel is told of a change has to be what it finds later.
         val made = listOf("c", "d").map { folder.modified(it) }
         assertEquals(made, listOf("c", "d").map { directory.modified(it) })
-        Thread.sleep(1_100)
+        forgetAll()
         shell("ls -la")
         assertEquals(made, listOf("c", "d").map { folder.modified(it) })
     }
@@ -183,12 +205,15 @@ abstract class MountTest(codings: List<Coding>) {
 
     @Test
     fun `a program gets the first names of a large folder while the rest is on its way`() {
+        // Other programs on this computer can look at the first folder as soon as it is there.
+        val large = directory.resolve("d").createDirectory()
         val names = (1..1200).map { "file $it" }
-        for (name in names) directory.resolve(name).createFile()
+        for (name in names) large.resolve(name).createFile()
+        forgetLists()
         val goesOn = CountDownLatch(1)
         var hasWaited = false
         server.beforeMore = { hasWaited = !goesOn.await(20, TimeUnit.SECONDS) || hasWaited }
-        Files.newDirectoryStream(folder).use { list ->
+        Files.newDirectoryStream(folder.resolve("d")).use { list ->
             val files = list.iterator()
             val first = files.next().name
             goesOn.countDown()
@@ -199,14 +224,16 @@ abstract class MountTest(codings: List<Coding>) {
 
     @Test
     fun `a program is told if the rest of a large folder is lost`() {
-        repeat(1200) { directory.resolve("file $it").createFile() }
+        val large = directory.resolve("d").createDirectory()
+        repeat(1200) { large.resolve("file $it").createFile() }
+        forgetLists()
         server.beforeMore = { error("The disk is gone") }
         val found = mutableListOf<Path>()
-        Files.newDirectoryStream(folder).use { list ->
+        Files.newDirectoryStream(folder.resolve("d")).use { list ->
             assertFailsWith<DirectoryIteratorException> { list.forEach(found::add) }
         }
         assertTrue(found.size in 1..<1200, "${found.size}")
-        assertContains(shell("ls"), "Input/output error")
+        assertContains(shell("ls d"), "Input/output error")
     }
 
     @Test
@@ -234,22 +261,67 @@ abstract class MountTest(codings: List<Coding>) {
         }
     }
 
+    /** The kernel has forgotten the folders after a second, and wants to know each of them again. */
+    @Test
+    fun `a program that uses a file again waits for the folders only once`() {
+        directory.resolve("a/b/c/d").createDirectories().resolve("file").writeText("hello")
+        assertEquals("hello", shell("cat a/b/c/d/file"))
+        forgetAll()
+        val folders = listOf("/a/", "/a/b/", "/a/b/c/", "/a/b/c/d/").map { "PROPFIND $it" }
+        val asked = CountDownLatch(folders.size)
+        val missing = ConcurrentHashMap.newKeySet<String>().apply { addAll(folders) }
+        server.intercept = {
+            if (missing.remove(it)) asked.countDown()
+            check(asked.await(10, TimeUnit.SECONDS)) { "Only the others were asked for at the same time: $missing" }
+            null
+        }
+        // The kernel still has the content.
+        val requests = server.requestsOf { assertEquals("hello", shell("cat a/b/c/d/file")) }
+        assertEquals(folders, requests.filter { it != "PROPFIND /" }.sorted())
+    }
+
+    /**
+     * For each folder, it wants to know how much room there is and whether there is a trash, and then what is in it. It
+     * also counts what is in the folders in it, from the last one to the first.
+     */
+    @Test
+    fun `GNOME Files does not wait long for a folder`() {
+        for (folder in 1..3) for (inner in 1..9) directory.resolve("d/$folder/$inner/x").createDirectories()
+        val script = """
+            |import os, sys
+            |folder = sys.argv[1]
+            |os.stat(folder), os.statvfs(folder)
+            |assert not os.path.exists(folder + \"/.Trash\") and not os.path.exists(folder + \"/.Trash-1000\")
+            |for name in sorted(os.listdir(folder), reverse=True): os.listdir(folder + \"/\" + name)
+        """.trimMargin()
+        fun requestsOf(path: String): List<String> {
+            forgetAll()
+            return server.requestsOf { assertEquals("", shell("python3 -c \"$script\" $folder/$path")) }
+        }
+        for (path in listOf("d/2", "d/2/9", "d/3")) {
+            val requests = requestsOf(path)
+            assertTrue(requests.none { "Trash" in it }, "$requests")
+            // These are the folders on the way, those in there, and a few that it could have needed.
+            assertTrue(requests.size <= if (path == "d/2/9") 10 else 16, "$path: $requests")
+        }
+    }
+
     @Test
     fun `programs cause no more requests than they have to`() {
         val folders = listOf("PROPFIND /", "PROPFIND /d", "PROPFIND /d/")
         // Each time, the kernel has forgotten everything.
         fun requestsOf(script: String): List<String> {
-            Thread.sleep(1100)
+            forgetAll()
             return server.requestsOf { assertEquals("", shell("cd d; $script")) }.filter { it !in folders }
         }
         directory.resolve("d").createDirectory().resolve("a").writeText("a")
-        assertEquals(listOf("PROPFIND /d/a", "PROPFIND /d/b", "MOVE /d/a"), requestsOf("mv a b"))
-        val copied = listOf("PROPFIND /d/c", "PUT /d/c", "PATCH /d/c")
+        assertEquals(listOf("MOVE /d/a"), requestsOf("mv a b"))
+        val copied = listOf("PUT /d/c", "PATCH /d/c")
         assertEquals(copied, requestsOf("cp /etc/hostname c"), "a new file")
         assertEquals(copied, requestsOf("cp /etc/hostname c"), "a file that there was")
         assertEquals(copied, requestsOf("cp -p /etc/hostname c"), "the date is sent with the content")
-        assertEquals(listOf("PROPFIND /d/n", "MKCOL /d/n/"), requestsOf("mkdir n"))
-        assertEquals(listOf("PROPFIND /d/n", "PROPFIND /d/n/", "DELETE /d/n/"), requestsOf("rmdir n"))
+        assertEquals(listOf("MKCOL /d/n/"), requestsOf("mkdir n"))
+        assertEquals(listOf("PROPFIND /d/n/", "PROPFIND /d/n/", "DELETE /d/n/"), requestsOf("rmdir n"))
         directory.resolve("d/n").createDirectory()
         val read = requestsOf("echo x > new; cat new > /dev/null").dropWhile { it != "PATCH /d/new" }
         // If this computer is busy, it takes so long until the file is opened that we have to ask for it again.
@@ -274,21 +346,34 @@ abstract class MountTest(codings: List<Coding>) {
         assertEquals(lines.sorted(), directory.resolve("log").readText().trim().lines().sorted())
     }
 
+    /** If a program may not execute a file, the kernel does not believe what it has just got. It also forgets that. */
+    @Test
+    fun `programs can ask what they may do with every file`() {
+        repeat(150) { directory.resolve("$it").writeText("a") }
+        val script = """
+            |import os, time
+            |for name in os.listdir():
+            |    assert os.stat(name).st_size == 1 and not os.access(name, os.X_OK)
+            |    time.sleep(0.01)
+        """.trimMargin()
+        val requests = server.requestsOf { assertEquals("", shell("python3 -c \"$script\"")) }
+        assertTrue(requests.size < 10, "$requests")
+    }
+
     @Test
     fun `what was read once is not read again`() {
         directory.resolve("a").writeBytes(ByteArray(100_000))
         shell("cat a")
         assertEquals(emptyList(), server.requestsOf { shell("cat a; cat a") }.filter { it.startsWith("GET") })
         directory.resolve("a").writeText("new")
-        Thread.sleep(1100)
+        forgetAll()
         assertEquals("new", shell("cat a"))
     }
 
     @Test
-    fun `an open file with another size is seen at once`() {
+    fun `a file with another size than the kernel knows is not cut off`() {
         directory.resolve("a").writeText("1")
         assertEquals("1", shell("cat a"))
-        Thread.sleep(50)
         directory.resolve("a").writeText("one, two, three")
         assertEquals("one, two, three", shell("cat a"))
     }

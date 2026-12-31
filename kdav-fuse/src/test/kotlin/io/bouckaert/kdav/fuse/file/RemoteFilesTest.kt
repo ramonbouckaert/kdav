@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.io.path.appendText
 import kotlin.io.path.createDirectory
+import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.getLastModifiedTime
@@ -859,12 +860,13 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         }
         assertEquals(listOf("GET /a"), requests)
         a.writeText("another")
-        now += Duration.ofMillis(20).toNanos()
+        now += Duration.ofSeconds(2).toNanos()
         assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
         assertEquals("another", open("/a").read(0, 4096))
         list()
         a.deleteExisting()
         a.createDirectory()
+        now += Duration.ofSeconds(2).toNanos()
         assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
     }
 
@@ -878,11 +880,15 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
 
     @Test
     fun `an empty file or one to write is only looked for`() {
-        a.writeText("")
-        directory.resolve("b").writeText("b")
+        fun open() = server.requestsOf {
+            files.close(files.open("/a", isWritable = false))
+            files.close(files.open("/b", isWritable = true))
+        }
+        for (name in listOf("a", "b")) directory.resolve(name).createFile()
         list()
-        assertEquals(listOf("PROPFIND /a"), server.requestsOf { files.close(files.open("/a", isWritable = false)) })
-        assertEquals(listOf("PROPFIND /b"), server.requestsOf { files.close(files.open("/b", isWritable = true)) })
+        assertEquals(emptyList(), open())
+        now += Duration.ofSeconds(2).toNanos()
+        assertEquals(listOf("PROPFIND /"), open(), "a new list has the versions of both")
     }
 
     @Test
@@ -898,7 +904,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
             }
         }
         assertEquals(names.map { "GET /$it" }, requests.sorted())
-        // The kernel has the content now, so only the versions are needed.
+        // The kernel has the content now, so only the versions are needed, and they are in the list.
         list()
         val again = server.requestsOf {
             for (name in names) {
@@ -907,7 +913,83 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
                 files.close(file)
             }
         }
-        assertEquals(names.map { "PROPFIND /$it" }, again)
+        assertEquals(emptyList(), again)
+        directory.resolve(names[5]).writeText("something else")
+        list()
+        val file = files.open("/${names[5]}", isWritable = false)
+        assertFalse(file.keepsCache)
+        assertEquals("something else", file.read(0, 4096))
+        files.close(file)
+    }
+
+    @Test
+    fun `the kernel can ask again for all files that it got with a list`() {
+        repeat(1500) { directory.resolve("$it").createFile() }
+        list()
+        fun ask() = server.requestsOf { repeat(1500) { assertTrue(files.attributes("/$it").isFile) } }
+        assertEquals(emptyList(), ask())
+        now += Duration.ofSeconds(2).toNanos()
+        val requests = ask()
+        assertEquals(1, requests.count { it == "PROPFIND /" })
+        // Answers take no time on this clock, so it may ask for some files alone before the list has them.
+        assertTrue(requests.size < 20, "$requests")
+    }
+
+    /** The kernel looks for it once more, and then the program gets an error if that is still wrong. */
+    @Test
+    fun `a file that somebody else has changed is not in the old list anymore`() {
+        a.writeText("hello")
+        list()
+        assertEquals(5, files.attributes("/a").size)
+        a.writeText("another")
+        now += Duration.ofMillis(100).toNanos()
+        assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
+        now += Duration.ofMillis(100).toNanos()
+        assertEquals(7, files.attributes("/a").size)
+        files.close(files.open("/a", isWritable = false))
+    }
+
+    /** With what is only in the list, the kernel would first read the version that is not there anymore. */
+    @Test
+    fun `a file is read again if the kernel does not have the version in the list`() {
+        a.writeText("hello")
+        files.close(open("/a"))
+        a.writeText("another")
+        list()
+        a.writeText("one more")
+        now += Duration.ofMillis(100).toNanos()
+        assertFails(Failure.Stale) { files.open("/a", isWritable = false) }
+        assertEquals(8, files.attributes("/a").size)
+        val file = files.open("/a", isWritable = false)
+        assertEquals("one more", file.read(0, 100))
+        files.close(file)
+    }
+
+    @Test
+    fun `new files in a new folder are not looked for`() {
+        val requests = server.requestsOf {
+            files.createFolder("/d")
+            for (name in listOf("a", "b")) {
+                assertFails(Failure.NotFound) { files.attributes("/d/$name") }
+                files.close(create("/d/$name", isExclusive = true))
+            }
+        }
+        assertEquals(listOf("MKCOL /d/", "PUT /d/a", "PUT /d/b"), requests)
+    }
+
+    @Test
+    fun `what we have changed is in the next list`() {
+        fun names() = files.list("/").allEntries().map { it.name }.toSet() - setOf(".", "..")
+        a.writeText("a")
+        assertEquals(setOf("a"), names())
+        files.close(create("/b"))
+        assertEquals(setOf("a", "b"), names())
+        files.delete("/a")
+        assertEquals(setOf("b"), names())
+        files.createFolder("/d")
+        files.move("/b", "/d/c")
+        assertEquals(setOf("d"), names())
+        assertEquals(setOf(".", "..", "c"), files.list("/d").allEntries().map { it.name }.toSet())
     }
 
     @Test

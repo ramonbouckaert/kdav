@@ -21,9 +21,10 @@ class KernelViewTest {
     private val new = Attributes(size = 6, modified = Instant.EPOCH, etag = "\"b\"")
     private var searches = 0
 
-    private fun find(attributes: Attributes) = {
+    /** The server says that a file has these [attributes], or that there is none. */
+    private fun find(attributes: Attributes?) = {
         searches++
-        attributes
+        Found(attributes, now)
     }
 
     private fun pass(duration: Duration) {
@@ -59,7 +60,7 @@ class KernelViewTest {
         atTheSameTime({ whenAsked ->
             view.tell("/a") {
                 whenAsked()
-                old
+                Found(old, now)
             }
         }) { second = view.tell("/a", find(new)) }
         assertEquals(old, second)
@@ -86,10 +87,7 @@ class KernelViewTest {
     /** Before a program makes a file, it mostly looks whether there is one, and then the kernel does too. */
     @Test
     fun `one program asks only once for what is missing`() {
-        val missing = {
-            searches++
-            throw StatusException(404, "PROPFIND /a")
-        }
+        val missing = find(null)
         view.setCached("/a", "\"a\"")
         repeat(2) { assertEquals(404, assertFailsWith<StatusException> { view.tell("/a", missing) }.status) }
         assertEquals(1, searches)
@@ -126,13 +124,13 @@ class KernelViewTest {
 
     @Test
     fun `the kernel looks again if it has the wrong size or time`() {
-        assertStale { view.checkOpened("/a") { find(old)() } }
+        assertStale { view.requireTold("/a") }
         pass(Duration.ofSeconds(3))
         view.find("/a", find(old))
-        assertStale { view.checkOpened("/a") { find(old)() } }
-        assertEquals(1, searches)
+        assertStale { view.requireTold("/a") }
         view.tell("/a", find(old))
         repeat(2) {
+            view.requireTold("/a")
             val opened = view.checkOpened("/a") { find(old)() }
             assertEquals(old to true, opened.attributes to opened.isTold)
             pass(Duration.ofSeconds(3))
@@ -148,10 +146,11 @@ class KernelViewTest {
     fun `the kernel looks for a file again only once`() {
         view.tell("/a", find(old))
         view.changed("/a", new)
-        assertStale { view.checkOpened("/a") { find(new)() } }
+        assertStale { view.requireTold("/a") }
         view.tell("/a", find(new))
         view.changed("/a", old)
         pass(Duration.ofMillis(500))
+        view.requireTold("/a")
         var opened = view.checkOpened("/a") { told -> find(new).also { assertNull(told) }() }
         assertEquals(new to false, opened.attributes to opened.isTold)
         view.tell("/a", find(new))
@@ -161,18 +160,18 @@ class KernelViewTest {
         assertFalse(view.hasSize("/a", 0), "the kernel has another size")
         // It is replaced by another file while the kernel looks for it.
         view.gone("/a")
+        view.requireTold("/a")
         opened = view.checkOpened("/a") { find(new)() }
         assertEquals(new to false, opened.attributes to opened.isTold)
         pass(Duration.ofSeconds(3))
         view.changed("/a")
-        assertStale { view.checkOpened("/a") { find(new)() } }
+        assertStale { view.requireTold("/a") }
     }
 
     /** Several programs do that at the same time, with the old name that libfuse has given to a file. */
     @Test
     fun `a file that the kernel has not looked for again is not opened`() {
-        repeat(3) { assertStale { view.checkOpened("/.fuse_hidden1") { find(old)() } } }
-        assertEquals(0, searches)
+        repeat(3) { assertStale { view.requireTold("/.fuse_hidden1") } }
     }
 
     /** To replace an open file, libfuse moves it away first. */
@@ -181,7 +180,7 @@ class KernelViewTest {
         view.tell("/a", find(old))
         pass(Duration.ofMillis(100))
         for (needsSize in listOf(true, false)) {
-            assertStale { view.checkOpened("/a", needsSize) { throw StatusException(404, "PROPFIND /a") } }
+            assertStale { view.checkOpened("/a", needsSize) { find(null)() } }
         }
         pass(Duration.ofMillis(100))
         val error = StatusException(500, "PROPFIND /a")
@@ -208,14 +207,14 @@ class KernelViewTest {
     fun `an answer from before a change is not used`() {
         val found = view.find("/a") {
             if (searches++ == 0) view.changed("/a")
-            if (searches == 1) old else new
+            Found(if (searches == 1) old else new, now)
         }
         assertEquals(new, found)
         // If it is changed all the time, there is an answer nevertheless, but nothing remembers it.
-        view.find("/b") { old.also { view.changed("/b") } }
+        view.find("/b") { Found(old, now).also { view.changed("/b") } }
         assertEquals(new, view.find("/b", find(new)))
         // Other files do not matter.
-        view.find("/c") { old.also { view.changed("/b") } }
+        view.find("/c") { Found(old, now).also { view.changed("/b") } }
         assertEquals(old, view.find("/c", find(new)))
     }
 
@@ -237,41 +236,57 @@ class KernelViewTest {
         assertNull(view.cached("/unknown"))
     }
 
-    /** The list of a folder has no ETags, and does not say where links lead. */
     @Test
-    fun `what the kernel has from a list is enough to open a file, but not to answer it`() {
-        val listed = old.copy(etag = null)
-        view.toldInList("/a", listed, view.change)
-        assertEquals(listed, view.known("/a"))
+    fun `what the kernel has from a list is enough to open a file`() {
+        view.toldInList("/a", Found(old, now), view.change)
+        assertEquals(old, view.known("/a"))
         assertEquals(false, view.isFolder("/a"))
         assertTrue(view.hasSize("/a", 5))
-        assertEquals(old, view.checkOpened("/a") { old.also { _ -> assertEquals(listed, it) } }.attributes)
-        view.toldInList("/a", listed, view.change)
-        assertEquals(new, view.find("/a", find(new)))
-        // The list can be older than what we have done since.
-        val before = view.change
-        view.changed("/a", new)
-        view.toldInList("/a", listed, before)
-        assertEquals(new, view.known("/a"))
+        view.requireTold("/a")
+        pass(Duration.ofMillis(100))
+        val opened = view.checkOpened("/a") { told -> find(old).also { assertEquals(old, told) }() }
+        assertTrue(opened.isTold)
     }
 
     /** With an older list, the file would go back to how it was, and the kernel would cut it off there. */
     @Test
     fun `a list has nothing new about files that we know something newer about`() {
+        /** Whether something is known that is newer than a list for which we asked before this [action]. */
         fun isKnown(path: String, action: () -> Unit): Boolean {
-            pass(Duration.ofMillis(1))
+            pass(Duration.ofMillis(100))
             val change = view.change
             val time = now
             pass(Duration.ofMillis(1))
             action()
-            return view.hasNews(path, change, time)
+            val hasNews = view.hasNews(path, change, time)
+            val before = view.known(path)
+            view.toldInList(path, Found(Attributes(size = 99), time), change)
+            // Nobody knows whether the kernel uses that, so it has to ask before it opens the file.
+            assertEquals(hasNews, !view.hasSize(path, 99))
+            if (hasNews) assertEquals(before, view.known(path)) else assertEquals(99, view.known(path)?.size)
+            return hasNews
         }
         assertFalse(isKnown("/a") { })
         assertTrue(isKnown("/a") { view.tell("/a", find(old)) })
         assertFalse(isKnown("/a") { view.tell("/b", find(old)) }, "that was before the list")
         assertTrue(isKnown("/a") { view.changed("/a") })
         assertTrue(isKnown("/d/a") { view.gone("/d") })
-        assertFalse(isKnown("/a") { view.toldInList("/a", old, view.change) }, "another list can be as old")
+        assertTrue(isKnown("/a") { view.toldInList("/a", Found(old, now), view.change) }, "from a newer list")
+        val time = now
+        pass(Duration.ofMillis(1))
+        assertFalse(isKnown("/a") { view.toldInList("/a", Found(old, time), view.change) }, "from an older one")
+    }
+
+    /** Between the question to the server and its answer, another program can have asked for the same file. */
+    @Test
+    fun `an answer that is older than the last one is not used`() {
+        val time = now
+        pass(Duration.ofMillis(1))
+        view.tell("/a", find(new))
+        pass(Duration.ofMillis(100))
+        val found = view.tell("/a") { if (searches++ == 1) Found(old, time) else Found(new, now) }
+        assertEquals(new, found)
+        assertEquals(3, searches)
     }
 
     @Test
@@ -295,6 +310,11 @@ class KernelViewTest {
             assertFalse(view.hasChanged(path, view.change), path)
         }
         assertFalse(view.hasChanged("/d", before))
+        // The list of a folder is another one then, and also when that was modified.
+        for ((path, isChanged) in listOf("/d" to true, "/" to true, "/d/a" to true, "/d/b" to false, "/e" to false)) {
+            assertEquals(isChanged, view.hasChangedIn(path, before), path)
+            assertFalse(view.hasChangedIn(path, view.change), path)
+        }
     }
 
     /** If a folder is moved away and another one takes its place, everything in it can be different. */
@@ -305,8 +325,10 @@ class KernelViewTest {
         view.gone("/d")
         for (path in listOf("/d/a", "/d/e/f")) assertTrue(view.hasChanged(path, before), path)
         assertFalse(view.hasChanged("/dd/a", before))
-        // This one may be forgotten soon, and then nothing is certain.
-        repeat(4096) { view.toldInList("/x/$it", old, view.change) }
+        // A large folder does not matter, but after many more changes, this one is forgotten, and nothing is certain.
+        repeat(5000) { view.toldInList("/x/$it", Found(old, now), view.change) }
+        assertFalse(view.hasChanged("/dd/a", before))
+        repeat(4096) { view.changed("/x/$it") }
         assertTrue(view.hasChanged("/d/a", before))
         assertTrue(view.hasChanged("/dd/a", before))
         assertFalse(view.hasChanged("/dd/a", view.change))

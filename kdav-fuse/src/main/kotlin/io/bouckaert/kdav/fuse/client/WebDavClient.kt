@@ -50,10 +50,8 @@ internal class WebDavClient(
         return PARTIAL_UPDATE in classes
     }
 
-    fun find(path: String): Attributes {
-        val properties = propfind(path, properties() + "<getetag/>")
-        return attributes(path, properties ?: throw StatusException(Status.NOT_FOUND, "PROPFIND $path"))
-    }
+    fun find(path: String): Attributes =
+        attributes(path, propfind(path, properties()) ?: throw StatusException(Status.NOT_FOUND, "PROPFIND $path"))
 
     /**
      * The names of what to ask for. The time is there twice, because the server can be replaced by one that knows only
@@ -62,18 +60,14 @@ internal class WebDavClient(
     private fun properties() = PROPERTIES + if (hasExactTimes) MODIFIED.element() else ""
 
     /**
-     * Calls [found] with the name of everything in the folder at [path], without ETags, because those would be a large
-     * part of the answer. Returns the attributes of the folder itself, or null if the server does not say them.
+     * Calls [found] with everything in the folder at [path] while it arrives. The folder itself mostly comes first, and
+     * has an empty name.
      */
-    fun list(path: String, found: (name: String, attributes: Attributes) -> Unit): Attributes? {
-        var folder: Attributes? = null
+    fun list(path: String, found: (name: String, attributes: Attributes) -> Unit) =
         propfind(path, depth = 1, properties()) { href, properties ->
-            val name = urls.nameIn(path, href)
+            val name = if (urls.isAt(path, href)) "" else urls.nameIn(path, href)
             if (name != null) found(name, attributes(pathIn(path, name), properties))
-            else if (urls.isAt(path, href)) folder = attributes(path, properties)
         }
-        return folder
-    }
 
     /** Null if the server does not say. */
     fun quota(): Quota? = quotaIn(propfind("/", QUOTA))
@@ -433,7 +427,8 @@ internal class WebDavClient(
         /** The same as `If-Unmodified-Since`, but with an exact time. */
         const val EXACTLY_UNMODIFIED = "X-KDAV-If-Unmodified-Since"
 
-        val PROPERTIES = "<resourcetype/><getcontentlength/><getlastmodified/><reftarget/>" + EXECUTABLE.element()
+        val PROPERTIES =
+            "<resourcetype/><getcontentlength/><getlastmodified/><getetag/><reftarget/>" + EXECUTABLE.element()
         const val QUOTA = "<quota-available-bytes/><quota-used-bytes/>"
 
         fun shortAnswer(): HttpResponse.BodyHandler<ByteArray> =

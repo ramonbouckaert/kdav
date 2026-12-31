@@ -59,6 +59,7 @@ class CodingTest {
         FakeServer.resource("/", FakeServer.COLLECTION), FakeServer.resource("/a"), FakeServer.resource("/b"),
     ).substringAfter("\n\n")
 
+    /** The names in the first folder, which itself has an empty one. */
     private fun WebDavClient.names() = mutableListOf<String>().also { names -> list("/") { name, _ -> names += name } }
 
     /**
@@ -83,7 +84,7 @@ class CodingTest {
                 client.create("/a")
                 client.write("/a", Place.End, ByteBuffer.wrap("hello".toByteArray()), null)
                 assertEquals("hello", client.readText("/a"))
-                assertEquals(listOf("a"), client.names())
+                assertEquals(listOf("", "a"), client.names())
                 client.setExecutable("/a", true)
                 client.quota()
                 client.delete("/a")
@@ -116,7 +117,7 @@ class CodingTest {
         )
         for ((coding, body) in sent) {
             server { answer("207 Multi-Status", "Content-Encoding: $coding\n", body) }.use {
-                assertEquals(listOf("a", "b"), it.client().names(), coding)
+                assertEquals(listOf("", "a", "b"), it.client().names(), coding)
             }
         }
     }

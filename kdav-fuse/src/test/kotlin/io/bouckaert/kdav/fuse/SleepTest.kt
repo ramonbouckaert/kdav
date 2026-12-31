@@ -70,13 +70,14 @@ class SleepTest {
     @Test
     fun `no program waits for the server while the computer sleeps`() {
         server.directory.resolve("a").writeText("hello")
+        server.directory.resolve("slow").createDirectory()
         server.intercept = {
             if ("/slow" in it) isAnswered.await()
             null
         }
         mount()
         assertEquals(listOf("sleep", "kdav-fuse", "delay"), logind.delays.single().filterIndexed { i, _ -> i != 2 })
-        val waiting = read("slow")
+        val waiting = read("slow/file")
         awaitUntil { server.requests.any { "/slow" in it } }
         assertFalse(waiting.isDone)
 

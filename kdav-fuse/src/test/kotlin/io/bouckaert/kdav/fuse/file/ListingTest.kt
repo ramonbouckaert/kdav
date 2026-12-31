@@ -6,6 +6,7 @@ import java.io.IOException
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -14,6 +15,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ListingTest {
@@ -26,7 +29,14 @@ class ListingTest {
         "a".repeat(255) to Attributes(),
     )
 
+    private var now = 0L
+
+    private fun pass(milliseconds: Long) {
+        now += Duration.ofMillis(milliseconds).toNanos()
+    }
+
     private fun listing(names: List<Pair<String, Attributes>>) = Listing().apply {
+        open()
         fill { found -> for ((name, attributes) in names) found(name, attributes) }
     }
 
@@ -175,7 +185,7 @@ class ListingTest {
     fun `what has arrived is not lost if the rest is`() {
         val listing = arriving()
         names += listOf("a", "/")
-        val found = mutableListOf<Listing.Entry>()
+        val found = mutableListOf<Entries.Entry>()
         assertFailsWith<IOException> { while (true) found += listing.entriesFrom(found.lastOrNull()?.next ?: 0) }
         assertEquals(listOf(".", "..", "a"), found.map { it.name })
         assertFailsWith<IOException> { listing.entriesFrom(found.last().next) }
@@ -191,25 +201,8 @@ class ListingTest {
     }
 
     @Test
-    fun `what a program reads long after it has arrived is not recent`() {
-        var now = 0L
-        val listing = Listing { now }
-        listing.fill { found ->
-            found("a", Attributes())
-            now += Duration.ofMillis(1500).toNanos()
-            found("b", Attributes())
-        }
-        fun recent() = listing.entriesFrom(0).filter { it.isRecent }.map { it.name }
-        assertEquals(listOf(".", "..", "a", "b"), recent())
-        now += Duration.ofMillis(500).toNanos()
-        assertEquals(listOf("b"), recent())
-        now += Duration.ofMillis(1500).toNanos()
-        assertEquals(emptyList(), recent())
-    }
-
-    @Test
     fun `nothing more arrives if nobody needs it`() {
-        val listing = Listing()
+        val listing = Listing().apply { open() }
         var last = 0
         listing.fill { found ->
             repeat(10) {
@@ -222,8 +215,247 @@ class ListingTest {
     }
 
     @Test
+    fun `one program can stop while another one goes on`() {
+        val listing = arriving().apply { repeat(2) { open() } }
+        names += "a"
+        listing.positionAfter("a")
+        listing.close()
+        names += listOf("b", "")
+        assertEquals(listOf(".", "..", "a", "b"), listing.allEntries().map { it.name })
+        listing.close()
+        assertTrue(listing.open(), "a third one can still get it")
+    }
+
+    /** It could be a folder with a million files, for which somebody only guesses that a program needs it. */
+    @Test
+    fun `only so many files arrive before somebody wants them`() {
+        fun large() = Listing().also { listing ->
+            thread(isDaemon = true) { listing.fill { found -> repeat(3000) { found("$it", Attributes()) } } }
+            awaitUntil { listing.count == Listing.MANY }
+        }
+        val read = large()
+        val asked = large()
+        val unwanted = large()
+        Thread.sleep(300)
+        for (listing in listOf(read, asked, unwanted)) assertEquals(Listing.MANY, listing.count)
+        assertTrue(read.open())
+        assertEquals(3002, read.allEntries().size)
+        assertTrue(read.duration < Duration.ofMillis(300).toNanos(), "without the time when nobody wanted it")
+        asked.await("2999", patience = Duration.ofSeconds(10).toNanos())
+        assertNotNull(asked.find("2999"))
+        assertTrue(unwanted.isNew)
+        assertNull(unwanted.failure)
+        awaitUntil { unwanted.failure is CancellationException }
+        assertEquals(Listing.MANY, unwanted.count)
+        assertFalse(unwanted.open())
+    }
+
+    // Questions about single files
+
+    @Test
+    fun `a list has the answers about all that is in it, and about the folder itself`() {
+        pass(5)
+        val listing = Listing { now }
+        val folder = Attributes(isFolder = true, modified = time)
+        listing.fill { found ->
+            pass(10)
+            found("", folder)
+            for ((name, attributes) in files) found(name, attributes)
+        }
+        for ((name, attributes) in files + ("" to folder)) {
+            val found = assertNotNull(listing.find(name))
+            assertEquals(attributes, found.attributes)
+            assertEquals(Duration.ofMillis(5).toNanos(), found.time, "when the server was asked")
+        }
+        assertNull(assertNotNull(listing.find("other")).attributes, "there is no such file")
+    }
+
+    /** Some datasets find a file by several names. The server then says only the one that is stored. */
+    @Test
+    fun `a similar name can be the same file`() {
+        val listing = listing(listOf("ÄÖ ﬁ ß" to Attributes(), "a" to Attributes()))
+        for (name in listOf("A\u0308Ö ﬁ ß", "äö ﬁ ß", "ÄÖ FI ß", "ÄÖ ﬁ SS", "A")) {
+            assertNull(listing.find(name), name)
+        }
+        assertNotNull(listing.find("ÄÖ ﬁ ß")?.attributes)
+    }
+
+    @Test
+    fun `files with similar names are not taken for each other`() {
+        val names = listOf("a", "A", "ﬁ", "fi", "FI")
+        val listing = listing(names.mapIndexed { index, name -> name to Attributes(size = index.toLong()) })
+        for ((index, name) in names.withIndex()) {
+            assertEquals(index.toLong(), listing.find(name)?.attributes?.size, name)
+        }
+        assertNull(listing.find("Fi"), "nobody knows which one the server would take")
+    }
+
+    @Test
+    fun `a file is found among any number of others`() {
+        assertEquals("an".hashCode(), "c0".hashCode())
+        val names = List(10_000) { "file $it" } + listOf("an", "c0")
+        val listing = listing(names.mapIndexed { index, name -> name to Attributes(size = index.toLong()) })
+        for ((index, name) in names.withIndex()) {
+            assertEquals(index.toLong(), listing.find(name)?.attributes?.size, name)
+        }
+        for (name in listOf("file 10000", "", "bO")) assertNull(listing.find(name)?.attributes, name)
+    }
+
+    /**
+     * Files can change at any time. But if everything in a long list was right only for two seconds, its start would be
+     * too old when a program has all of it. The program would then have to ask for each of these files again.
+     */
+    @Test
+    fun `a list is right until two seconds after it has arrived`() {
+        val listing = Listing { now }
+        fun known() = listOf("", "a", "b", "other").filter { listing.find(it) != null }
+        listing.fill { found ->
+            found("", Attributes(isFolder = true))
+            repeat(5) {
+                found("a", Attributes())
+                pass(1000)
+                assertEquals(listOf("", "a"), known())
+            }
+            found("b", Attributes())
+            pass(1000)
+        }
+        pass(1999)
+        assertEquals(listOf("", "a", "b", "other"), known())
+        assertTrue(listing.isCurrent)
+        pass(1)
+        assertEquals(emptyList(), known())
+        assertFalse(listing.isCurrent)
+    }
+
+    /** Otherwise it would stop just before the end when a program has found most files, and would then be lost. */
+    @Test
+    fun `the rest arrives while a program asks for what is already there`() {
+        val listing = Listing()
+        thread(isDaemon = true) { listing.fill { found -> repeat(100_000) { found("$it", Attributes()) } } }
+        listing.await("0", patience = 0)
+        awaitUntil {
+            assertNotNull(listing.find("0"))
+            listing.isComplete
+        }
+    }
+
+    /** The server does not wait, so everything is on its way for as long as that. */
+    @Test
+    fun `a list also gets old while nobody wants more of it`() {
+        val listing = Listing { now }
+        val source = thread(isDaemon = true) {
+            listing.fill { found -> repeat(3000) { found("$it", Attributes()) } }
+        }
+        awaitUntil { source.state == Thread.State.TIMED_WAITING }
+        assertEquals(Listing.MANY, listing.count)
+        pass(1500)
+        assertNotNull(listing.find("0"))
+        source.join()
+        assertTrue(listing.isComplete)
+        pass(499)
+        assertTrue(listing.isCurrent)
+        pass(1)
+        assertFalse(listing.isCurrent)
+    }
+
+    @Test
+    fun `a question waits for what is still on its way`() {
+        val listing = arriving()
+        fun ask(name: String) = CompletableFuture.supplyAsync {
+            listing.await(name, patience = 0)
+            listing.find(name)
+        }
+        val (first, second, missing) = listOf("a", "b", "c").map(::ask)
+        Thread.sleep(100)
+        assertFalse(first.isDone)
+        names += "a"
+        assertNotNull(first.get(10, TimeUnit.SECONDS)?.attributes)
+        assertFalse(second.isDone || missing.isDone)
+        assertNull(listing.find("c"), "it could still come")
+        names += listOf("b", "")
+        assertNotNull(second.get(10, TimeUnit.SECONDS)?.attributes)
+        assertNull(assertNotNull(missing.get(10, TimeUnit.SECONDS)).attributes)
+    }
+
+    @Test
+    fun `a question gets no answer from what is lost`() {
+        val listing = arriving()
+        names += "a"
+        val question = CompletableFuture.supplyAsync {
+            listing.await("b", patience = 0)
+            listing.find("b")
+        }
+        names += "/"
+        assertNull(question.get(10, TimeUnit.SECONDS))
+        assertNotNull(listing.find("a"), "but that is there")
+    }
+
+    /** It would be faster to ask for the file alone. */
+    @Test
+    fun `a question does not wait for all of a large folder`() {
+        val listing = arriving()
+        val patience = Duration.ofMillis(300)
+        fun ask(name: String) = CompletableFuture.supplyAsync {
+            val start = System.nanoTime()
+            listing.await(name, patience.toNanos())
+            Duration.ofNanos(System.nanoTime() - start)
+        }
+        val early = ask("missing")
+        Thread.sleep(500)
+        assertFalse(early.isDone, "the first ones take no longer than a single one")
+        repeat(Listing.MANY) { names += "$it" }
+        val (first, second) = listOf(early, ask("missing")).map { it.get(10, TimeUnit.SECONDS) }
+        assertTrue(first < Duration.ofMillis(500) + patience, "it has already waited for longer than that: $first")
+        assertTrue(second >= patience, "$second")
+        assertNull(listing.find("missing"))
+        assertNotNull(listing.find("5"))
+    }
+
+    // Which list a program gets
+
+    @Test
+    fun `a program can start to read a list only as long as it has enough time for that`() {
+        for ((delay, left) in listOf(100L to 1000L, 1500L to 500L)) {
+            val listing = Listing { now }
+            pass(delay)
+            listing.fill { found ->
+                found("a", Attributes())
+                pass(left - 1)
+                assertTrue(listing.open())
+                pass(1)
+                assertFalse(listing.open())
+                assertTrue(listing.isNew, "it makes no sense to ask again while this is on its way")
+            }
+            assertFalse(listing.isNew)
+        }
+    }
+
+    /** Something can have been added since the server was asked. */
+    @Test
+    fun `a program does not get a list that was asked for long ago, even if it has just come`() {
+        val listing = Listing { now }
+        pass(2000)
+        listing.fill { found ->
+            assertTrue(listing.isNew)
+            found("a", Attributes())
+            assertFalse(listing.open())
+        }
+    }
+
+    @Test
+    fun `a program does not get a list that has failed, but nobody asks again at once`() {
+        val listing = Listing { now }
+        listing.fill { throw IOException("The connection is lost") }
+        assertFalse(listing.open())
+        assertFalse(listing.isComplete)
+        assertTrue(listing.isNew)
+        pass(1000)
+        assertFalse(listing.isNew)
+    }
+
+    @Test
     fun `somebody can wait for the end, but not if the program does not`() {
-        val (complete, closed) = List(2) { arriving() }
+        val (complete, closed) = List(2) { arriving().apply { open() } }
         names += "a"
         val waiting = listOf(complete, closed).map { thread { it.awaitEnd() } }
         awaitUntil { waiting.all { it.state == Thread.State.WAITING } }

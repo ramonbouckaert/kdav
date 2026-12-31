@@ -64,12 +64,11 @@ class PreferTest {
      * > resource from processing by the HTTP method and only apply the HTTP method to the target resource's subordinate
      * > resources.
      *
-     * When the client asks what is in a folder, it does not need the folder itself.
+     * When the client asks what is in a folder, it also wants to know about the folder itself.
      */
     @Ignore(
-        "This is optional, and would save one entry in each list, which is about 200 bytes. As a server can ignore " +
-            "it, kdav-fuse would have to be able to leave out the folder itself nevertheless. So it would only be " +
-            "one more header to send, and nothing would become simpler.",
+        "This is optional, and for clients that do not need the folder itself. kdav-fuse does: the kernel mostly " +
+            "asks for a folder before it asks what is in it, and one list answers both.",
     )
     @Test
     fun `4 a list does not have the folder itself`() = FakeServer.agreeing().use {

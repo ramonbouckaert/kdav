@@ -87,7 +87,7 @@ class PropfindTest {
         assertTrue(client.learnFeatures())
         assertTrue(client.find("/").isFolder)
         assertEquals(5, client.quota()?.available)
-        assertEquals(listOf("b"), buildList { client.list("/") { name, _ -> add(name) } })
+        assertEquals(listOf("", "b"), buildList { client.list("/") { name, _ -> add(name) } })
         assertEquals(setOf("/servlet/dav/"), it.requests.map { request -> request.target }.toSet())
     }
 
@@ -202,16 +202,16 @@ class PropfindTest {
      * > The 'multistatus' root element holds zero or more 'response' elements in any order, each with information about
      * > an individual resource.
      *
-     * So the folder itself does not have to come first, and must never be shown as something that is in it. If there is
-     * no element at all, a folder is empty, and a file does not exist.
+     * So the folder itself does not have to come first, and must never be shown as something that is in it. It gets an
+     * empty name. If there is no element at all, a folder is empty, and a file does not exist.
      */
     @Test
     fun `13 the folder itself can be anywhere in the answer`() {
         val folder = FakeServer.resource("/a/", FakeServer.COLLECTION)
         val files = listOf("b", "c").map { FakeServer.resource("/a/$it") }
-        assertEquals(listOf("b", "c"), names(folder, files[0], files[1]))
-        assertEquals(listOf("b", "c"), names(files[0], folder, files[1]))
-        assertEquals(listOf("c", "b"), names(files[1], files[0], folder))
+        assertEquals(listOf("", "b", "c"), names(folder, files[0], files[1]))
+        assertEquals(listOf("b", "", "c"), names(files[0], folder, files[1]))
+        assertEquals(listOf("c", "b", ""), names(files[1], files[0], folder))
         assertEquals(emptyList(), names())
         FakeServer.always(FakeServer.multiStatus()).use {
             assertFails(Failure.NotFound) { WebDavClient(it.url).find("/a") }
