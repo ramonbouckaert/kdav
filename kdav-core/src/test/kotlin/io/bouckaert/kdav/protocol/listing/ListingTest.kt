@@ -261,8 +261,9 @@ class ListingTest {
     @Test
     fun `no date is in the future, as in getlastmodified`() = webDavTest {
         val file = directory.resolve("a").apply { writeText("x") }
-        file.modifiedAt(LocalDateTime.now().year + 2, 1, 1)
-        assertContains(rows("/").single().date, LocalDateTime.now().year.toString())
+        val year = LocalDateTime.now(ZoneOffset.UTC).year // as on the page, which can be another one than here
+        file.modifiedAt(year + 2, 1, 1)
+        assertContains(rows("/").single().date, year.toString())
     }
 
     /** What the script gets: sizes in bytes, and times to the second, so that it can put rows in order. */
