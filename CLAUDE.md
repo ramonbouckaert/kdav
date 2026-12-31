@@ -347,6 +347,7 @@ Rules that are easy to break:
 - `RealServerTest` runs the programs `kdav-server` and `kdav-fuse`, and compares the files with those on a disk after
   the same commands. `Wire` is between them and records what they send. An empty `libzstd.so.1` stands for a computer
   without that. `MountTest` and `RemoteFilesTest` run three times: with zstd, with gzip and without compression.
+  `MountTest` also runs with `--vanilla`, so what needs an extension of kdav belongs in `ExtensionsMountTest`.
 - `TestServer` in `kdav-fuse` is a real server. Its `directory`, changed behind its back, plays the other computers, and
   `beforeNext` does that just when a request arrives. `FakeServer` gives answers that kdav never would. `MountTest` goes
   through the kernel, and all lists are too old as soon as a test uses `directory`, because its clock goes ahead. Tests

@@ -242,7 +242,7 @@ class RealServerTest {
 
     /** All that is sent has to be in an RFC, or in [the PATCH of SabreDAV](https://sabre.io/dav/http-patch/). */
     @Test
-    fun `a vanilla client sends nothing that only kdav understands`() {
+    fun `a vanilla client works with kdav, and sends nothing that only kdav understands`() {
         makeFiles()
         val exchanges = Wire(startServer(zstd = true)).use { wire ->
             mount(wire, zstd = true, "--vanilla")

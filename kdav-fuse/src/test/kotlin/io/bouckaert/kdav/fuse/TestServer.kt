@@ -114,8 +114,8 @@ internal class TestServer(
     val url: URI = URI("http://127.0.0.1:$port")
 
     /** A client that knows what the server can do, but only these [codings] itself. */
-    fun client(codings: List<Coding> = Coding.available) =
-        WebDavClient(url, codings = codings).apply { assertTrue(learnFeatures()) }
+    fun client(codings: List<Coding> = Coding.available, isVanilla: Boolean = false) =
+        WebDavClient(url, codings = codings, isVanilla = isVanilla).apply { assertTrue(learnFeatures()) }
 
     /** The requests that [action] causes. */
     fun requestsOf(action: () -> Unit): List<String> {
