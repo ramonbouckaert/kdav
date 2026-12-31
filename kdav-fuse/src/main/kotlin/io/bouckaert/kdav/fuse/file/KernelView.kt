@@ -175,6 +175,10 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     @Synchronized
     fun known(path: String): Attributes? = known[path]?.takeIf { it.isYounger(KEPT) }?.attributes
 
+    /** Whether we have changed the file at [path] less than a second ago, so that this is its date too. */
+    @Synchronized
+    fun isJustChanged(path: String): Boolean = known[path]?.takeIf { it.isYounger(KEPT) }?.isOurs == true
+
     /** Whether there is a folder at [path]. Unlike [known], this is also there if we have just changed a file. */
     @Synchronized
     fun isFolder(path: String): Boolean? = known[path]?.takeIf { it.isYounger(KEPT) }?.isFolder

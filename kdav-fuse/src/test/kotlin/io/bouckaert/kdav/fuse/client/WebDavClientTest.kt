@@ -57,6 +57,20 @@ class WebDavClientTest {
         }
     }
 
+    /** The server offers everything, but this must not depend on what others do with the names of kdav. */
+    @Test
+    fun `a vanilla client uses nothing that only kdav has`() {
+        directory.resolve("a").writeText("hello ".repeat(1000))
+        WebDavClient(server.url, isVanilla = true).use {
+            assertTrue(it.learnFeatures())
+            assertFalse(it.hasLists)
+            val memory = ByteBuffer.allocate(6000)
+            assertEquals(6000, it.read("/a", null, 0, memory).length)
+            assertEquals(0, it.find("/a").modified.nano)
+            assertEquals(0, it.write("/a", Place.End, bytes("b"), null).modified?.nano)
+        }
+    }
+
     @Test
     fun `everything is known about a file`() {
         val file = directory.resolve("a b").apply { writeText("hello") }

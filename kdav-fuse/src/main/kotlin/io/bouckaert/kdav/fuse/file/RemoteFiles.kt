@@ -136,7 +136,7 @@ internal class RemoteFiles(
         }
         // Now there is a file, also if the rest fails.
         kernel.changed(path)
-        val created = attributes.copy(isExecutable = isExecutable && makeExecutable(path))
+        val created = attributes.copy(isExecutable = isExecutable && !client.isVanilla && makeExecutable(path))
         kernel.changed(path, created)
         return add(path, created, kernel.change, isWritable, isDirect = isAppending)
     }
@@ -195,7 +195,15 @@ internal class RemoteFiles(
 
     fun resize(path: String, size: Long) = fileAt(path).resize(size)
 
-    fun setModified(path: String, time: Instant) = fileAt(path).setModified(time)
+    /**
+     * Sets when the file at [path] was modified, which is now if [time] is null. A vanilla client cannot do that, and
+     * then a program has to know. But `touch` also does that with a file that it has just made, which is right already.
+     */
+    fun setModified(path: String, time: Instant?) {
+        if (!client.isVanilla) return fileAt(path).setModified(time ?: Instant.now())
+        settle(path)
+        if (time != null || !kernel.isJustChanged(path)) throw FileException(Failure.NotPermitted)
+    }
 
     /** What is at [path], also if no program has it open. */
     private fun fileAt(path: String): OpenFile =
@@ -203,7 +211,10 @@ internal class RemoteFiles(
             kernel.known(path)?.let(::know)
         }
 
-    fun setExecutable(path: String, isExecutable: Boolean) = fileAt(path).setExecutable(isExecutable)
+    /** Without a way to do that, a file stays as it is, like with all permissions that the server does not know. */
+    fun setExecutable(path: String, isExecutable: Boolean) {
+        if (!client.isVanilla) fileAt(path).setExecutable(isExecutable)
+    }
 
     fun createFolder(path: String) {
         val attributes = try {
@@ -219,8 +230,12 @@ internal class RemoteFiles(
         val isPossible = try {
             client.createLink(path, target)
         } catch (e: StatusException) {
-            // Another computer may have been faster, but the server says the same if the folder is gone.
-            throw if (e.status == Status.CONFLICT && findOrNull(path) != null) FileException(Failure.Exists) else e
+            throw when {
+                // Another computer may have been faster, but the server says the same if the folder is gone.
+                e.status == Status.CONFLICT && findOrNull(path) != null -> FileException(Failure.Exists)
+                e.status == Status.NOT_IMPLEMENTED -> FileException(Failure.NotPermitted) // as on a disk without links
+                else -> e
+            }
         }
         if (!isPossible) throw FileException(Failure.NotPermitted)
         gone(path) // what was known about it, which is that there was nothing

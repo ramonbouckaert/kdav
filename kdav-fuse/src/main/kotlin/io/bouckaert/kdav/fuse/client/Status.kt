@@ -31,4 +31,7 @@ internal object Status {
 
     /** The part of a file that the request was for would start after its end. */
     const val AFTER_END = 416
+
+    /** The server does not have this method at all. */
+    const val NOT_IMPLEMENTED = 501
 }

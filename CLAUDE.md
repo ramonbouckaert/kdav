@@ -216,6 +216,10 @@ those, or anything that happens for each request. The packages know only those b
 
 Rules that are easy to break:
 
+- With `--vanilla` (`WebDavClient.isVanilla`), nothing may be sent that is not in an RFC or in the `PATCH` of SabreDAV,
+  even if the server says that it knows it. So whatever is new and kdav's own needs a way to do without, and
+  `RealServerTest` has a list of all headers, methods and namespaces that are allowed then. No RFC can set dates or make
+  files executable: the first is an error, because programs rely on it, and the second is ignored, like `chmod 600`.
 - The `HttpClient` has no threads of its own for callbacks (`Runnable::run`). Whatever it calls, like a `BodySubscriber`
   or a `BodyPublisher`, runs on the one thread that serves all connections, and must not block.
 - A request is repeated only if the connection was lost, never after an answer, and only if it can do no harm the second

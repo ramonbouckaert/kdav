@@ -90,10 +90,10 @@ class RealServerTest {
         }
     }
 
-    private fun mount(wire: Wire, zstd: Boolean) {
+    private fun mount(wire: Wire, zstd: Boolean, vararg options: String) {
         val password = directory.resolve("password").apply { writeText("secret\n") }
         folder.createDirectory()
-        val arguments = arrayOf("--user", "alice", "--password-file", "$password", "${wire.url}", "$folder")
+        val arguments = arrayOf(*options, "--user", "alice", "--password-file", "$password", "${wire.url}", "$folder")
         val log = directory.resolve("fuse.log")
         val process = start(javaCommand("io.bouckaert.kdav.fuse.MainKt", *arguments), zstd, log)
         while (!folder.isMounted()) {
@@ -118,9 +118,10 @@ class RealServerTest {
 
     /**
      * Uses the files in all ways that programs do, and makes sure that a disk would have done the same. Everything is
-     * read back from the server, and what the server itself has is compared too, except for what [diff] ignores.
+     * read back from the server, and what the server itself has is compared too, except for what [diff] ignores. No
+     * [dates] are set, and nothing is made executable, if the client cannot do that.
      */
-    private fun useFiles(diff: String = "diff -r") {
+    private fun useFiles(diff: String = "diff -r", dates: Boolean = true) {
         val script = """
             cat text empty picture | sha256sum; tail -c 5000 text | sha256sum; ls many | sha256sum
             cp text copy; cp picture copied; mkdir new; cp -r many/'file 1' many/'file 2' new
@@ -128,10 +129,9 @@ class RealServerTest {
             printf 'in the middle' | dd of=copy bs=1 seek=700000 conv=notrunc status=none
             head -c 100000 text | dd of=copied bs=100000 seek=1 conv=notrunc status=none
             truncate -s 2M copied; truncate -s 3M copied; cp empty nothing
-            mv new/'file 2' new/moved; rm new/'file 1'; chmod +x copy; cp copy text
-            touch -d @1600000000.123456789 text; cp -p text dated; cp -p text nothing; mv nothing text
-            touch nothing; stat -c '%y %n' text dated
-            sha256sum copy copied text new/moved nothing; stat -c '%s %n' copy copied text; test -x copy
+            mv new/'file 2' new/moved; rm new/'file 1'; cp copy text; ln -s copy link; cat link | sha256sum; rm link
+            ${if (dates) DATES else "cp text nothing; mv nothing text"}
+            touch nothing; sha256sum copy copied text new/moved nothing; stat -c '%s %n' copy copied text
         """
         assertEquals(local.shell(script), folder.shell(script))
         for (root in listOf(folder, served)) assertEquals("", directory.shell("$diff '$local' '$root'"), "$root")
@@ -238,5 +238,49 @@ class RealServerTest {
             }
         }
         assertTrue(exchanges.any { it.request.start.startsWith("PATCH ") })
+    }
+
+    /** All that is sent has to be in an RFC, or in [the PATCH of SabreDAV](https://sabre.io/dav/http-patch/). */
+    @Test
+    fun `a vanilla client sends nothing that only kdav understands`() {
+        makeFiles()
+        val exchanges = Wire(startServer(zstd = true)).use { wire ->
+            mount(wire, zstd = true, "--vanilla")
+            useFiles(dates = false)
+            wire.exchanges()
+        }
+        val requests = exchanges.map { it.request }
+        assertEquals(emptySet(), requests.flatMap { it.names }.toSet() - HEADERS)
+        assertEquals(emptySet(), requests.map { it.start.substringBefore(' ') }.toSet() - METHODS)
+        for (request in requests) {
+            request["Range"]?.let { assertContains(it, "bytes=") }
+            if (request["Content-Type"] != "application/xml") continue
+            val body = request.body.decodeToString()
+            for ((namespace) in Regex("""xmlns[^=]*="([^"]*)"""").findAll(body).map { it.destructured }) {
+                assertEquals("DAV:", namespace, body)
+            }
+        }
+        assertTrue(requests.any { it["Content-Encoding"] == "zstd" }, "That is in RFC 9110")
+        assertTrue(exchanges.any { it.answer["Content-Encoding"] == "zstd" })
+    }
+
+    private companion object {
+        /** For a client that can set dates and make files executable. */
+        const val DATES = """
+            chmod +x copy; test -x copy && echo executable
+            touch -d @1600000000.123456789 text; cp -p text dated; cp -p text nothing; mv nothing text
+            stat -c '%y %n' text dated
+        """
+
+        /** RFC 9110, 9112, 7540 (which Java offers with every request), 7240, 4918 and 4437, and one of SabreDAV. */
+        val HEADERS = setOf(
+            "host", "connection", "content-length", "transfer-encoding", "upgrade", "http2-settings", "user-agent",
+            "authorization", "accept-encoding", "content-type", "content-encoding", "range", "if-match",
+            "if-none-match", "if-unmodified-since", "expect", "cache-control", "prefer", "depth", "destination",
+            "overwrite", "if", "apply-to-redirect-ref", "x-update-range",
+        )
+        val METHODS = setOf(
+            "OPTIONS", "GET", "PUT", "DELETE", "PATCH", "PROPFIND", "MKCOL", "MOVE", "MKREDIRECTREF",
+        )
     }
 }

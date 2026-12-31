@@ -31,11 +31,14 @@ internal class ServerCodings(
     /** The value of `Accept-Encoding` for an answer that can be compressed (RFC 9110 section 12.5.3). */
     val accepted: String = known.joinToString { it.label }.ifEmpty { NOT_ENCODED }
 
-    /** The server says what it can do in the [headers] of its answer to OPTIONS. */
-    fun learn(headers: HttpHeaders) {
+    /**
+     * The server says what it can do in the [headers] of its answer to OPTIONS. Parts of files are only compressed with
+     * units of kdav's own, if those may be used ([hasOwnUnits]).
+     */
+    fun learn(headers: HttpHeaders, hasOwnUnits: Boolean = true) {
         val units = headers.list("Accept-Ranges")
         val codings = headers.list("Accept-Encoding")
-        ofParts = known.find { it.rangeUnit in units }
+        ofParts = known.find { hasOwnUnits && it.rangeUnit in units }
         promised = known.find { it.label in codings }
     }
 

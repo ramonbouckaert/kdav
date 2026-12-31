@@ -38,7 +38,7 @@ private fun run(options: Options) {
     val login = options.user?.let {
         Login(it, readPassword(it, options.passwordFile), isSecure = url.scheme == "https")
     }
-    val client = WebDavClient(url, login)
+    val client = WebDavClient(url, login, isVanilla = options.isVanilla)
     check(client, url.toString())
     val files = RemoteFiles(client)
     val mount = try {
@@ -59,7 +59,10 @@ private fun run(options: Options) {
 private fun check(client: WebDavClient, url: String) {
     try {
         if (!client.find("/").isFolder) throw Failed("There is no folder at $url")
-        if (!client.learnFeatures()) throw Failed("The server at $url is not kdav")
+        if (!client.learnFeatures()) {
+            val reason = if (client.isVanilla) "cannot change parts of files like SabreDAV" else "is not kdav"
+            throw Failed("The server at $url $reason")
+        }
     } catch (e: StatusException) {
         throw Failed(
             when (e.status) {

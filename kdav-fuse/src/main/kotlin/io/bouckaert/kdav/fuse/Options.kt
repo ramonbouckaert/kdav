@@ -13,6 +13,8 @@ internal class Options(
     val user: String?,
     /** Has the password in its first line. If this is null, there is a prompt for it. */
     val passwordFile: Path?,
+    /** Whether to use only what is in a standard, and `PATCH` like SabreDAV, whatever else the server can do. */
+    val isVanilla: Boolean,
     /** For libfuse. */
     val mountOptions: List<String>,
 ) {
@@ -24,6 +26,7 @@ internal class Options(
 
               --user <name>            log in as this user
               --password-file <file>   read the password from the first line of this file instead of asking for it
+              --vanilla                use only WebDAV as in the RFCs and PATCH of SabreDAV, also for other servers
               -o <option>[,...]        an option of libfuse, such as ro, allow_other or uid=<number>
         """.trimIndent()
 
@@ -34,12 +37,14 @@ internal class Options(
             val mountOptions = mutableListOf<String>()
             var user: String? = null
             var passwordFile: Path? = null
+            var isVanilla = false
             while (rest.isNotEmpty()) {
                 val argument = rest.removeFirst()
                 fun value() = requireNotNull(rest.removeFirstOrNull()) { "$argument needs a value" }
                 when (argument) {
                     "--user" -> user = value()
                     "--password-file" -> passwordFile = Path.of(value())
+                    "--vanilla" -> isVanilla = true
                     "-o" -> mountOptions += value()
                     else -> {
                         require(!argument.startsWith('-')) { "There is no option $argument" }
@@ -49,7 +54,7 @@ internal class Options(
             }
             require(places.size == 2) { "kdav-fuse needs a URL and a folder" }
             require(passwordFile == null || user != null) { "--password-file needs --user" }
-            return Options(parseUrl(places[0]), Path.of(places[1]), user, passwordFile, mountOptions)
+            return Options(parseUrl(places[0]), Path.of(places[1]), user, passwordFile, isVanilla, mountOptions)
         }
 
         private fun parseUrl(text: String): URI {

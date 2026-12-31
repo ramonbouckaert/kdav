@@ -23,12 +23,16 @@ import javax.xml.namespace.QName
 /**
  * Asks a server for what is in the folder at [root], and changes it. If the server refuses anything, that is a
  * [StatusException].
+ *
+ * If it [isVanilla], this only uses what RFCs define, and the `PATCH` of SabreDAV, whatever else the server can do. No
+ * RFC has a way to say when a file was modified, or whether it can be executed.
  */
 internal class WebDavClient(
     root: URI,
     login: Login? = null,
     private val patience: Duration = PATIENCE,
     codings: List<Coding> = Coding.available,
+    val isVanilla: Boolean = false,
 ) : AutoCloseable {
     private val urls = ResourceUrls(root)
     private val codings = ServerCodings(codings)
@@ -49,10 +53,10 @@ internal class WebDavClient(
      */
     fun learnFeatures(): Boolean {
         val headers = send(request("OPTIONS", "/", isFolder = true), isRepeatable = true).headers()
-        codings.learn(headers)
+        codings.learn(headers, hasOwnUnits = !isVanilla)
         val classes = headers.list("DAV")
-        hasExactTimes = EXACT_TIMES in classes
-        hasLists = MORE_LISTS in classes
+        hasExactTimes = !isVanilla && EXACT_TIMES in classes
+        hasLists = !isVanilla && MORE_LISTS in classes
         return PARTIAL_UPDATE in classes
     }
 
@@ -63,7 +67,8 @@ internal class WebDavClient(
      * The names of what to ask for. The time is there twice, because the server can be replaced by one that knows only
      * the first.
      */
-    private fun properties() = PROPERTIES + if (hasExactTimes) MODIFIED.element() else ""
+    private fun properties() = PROPERTIES + (if (isVanilla) "" else EXECUTABLE.element()) +
+        if (hasExactTimes) MODIFIED.element() else ""
 
     /**
      * Calls [found] with everything in the folder at [path] while it arrives. The folder itself mostly comes first, and
@@ -496,8 +501,7 @@ internal class WebDavClient(
         /** The same as `If-Unmodified-Since`, but with an exact time. */
         const val EXACTLY_UNMODIFIED = "X-KDAV-If-Unmodified-Since"
 
-        val PROPERTIES =
-            "<resourcetype/><getcontentlength/><getlastmodified/><getetag/><reftarget/>" + EXECUTABLE.element()
+        const val PROPERTIES = "<resourcetype/><getcontentlength/><getlastmodified/><getetag/><reftarget/>"
         const val QUOTA = "<quota-available-bytes/><quota-used-bytes/>"
 
         fun shortAnswer(): HttpResponse.BodyHandler<ByteArray> =

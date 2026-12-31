@@ -310,6 +310,20 @@ It runs as you, but should not be a service of yours (`systemctl --user`). When 
 freezes all programs of users. If that includes `kdav-fuse`, a program that is just waiting for a file cannot be frozen
 anymore, and the computer stays on and tries again and again.
 
+With `--vanilla`, it uses only what is in the RFCs about WebDAV and HTTP, and `PATCH` in the
+[format of SabreDAV](https://sabre.io/dav/http-patch/), and none of kdav's own extensions, whatever the server says that
+it can do. Then it also works with other servers that have this `PATCH`, such as those made with SabreDAV itself. The
+answer to `OPTIONS` must have `sabredav-partialupdate` in its `DAV` header. This is what is different:
+
+- No RFC has a way to set the date of a file. So `cp -p`, `rsync -a` and `touch` on an older file say that this is not
+  permitted, but the content is copied. What a program sees is the date that the server has given to the file.
+- For the same reason, no file can be executed. `chmod +x` does nothing, without an error.
+- Dates are whole seconds. If somebody puts a file into a folder in the same second in which you delete that, it can be
+  deleted too.
+- The parts of files that programs read are not compressed. All else is, if the server can do that.
+- It asks for each folder on its own. So whatever goes through many folders takes longer if the server is far away.
+- Symbolic links need a server with RFC 4437, which is rare.
+
 With `-o`, it passes options on to libfuse, such as `-o ro` to change nothing, or `-o allow_other` for other users of
 the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mount.fuse3` has all of them.
 

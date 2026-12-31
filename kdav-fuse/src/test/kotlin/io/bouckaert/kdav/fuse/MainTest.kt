@@ -78,6 +78,7 @@ class MainTest {
         }
         FakeServer.always(FakeServer.found("/", FakeServer.COLLECTION)).use {
             assertEnds(1, "is not kdav", "${it.url}", "$folder")
+            assertEnds(1, "cannot change parts of files", "--vanilla", "${it.url}", "$folder")
         }
         FakeServer.always(FakeServer.found("/")).use {
             assertEnds(1, "There is no folder at", "${it.url}", "$folder")

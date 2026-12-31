@@ -25,6 +25,9 @@ internal class Wire(private val port: Int, private val hides: Boolean = false) :
     class Message(private val head: String, val body: ByteArray) {
         val start = head.lines().first()
 
+        /** The names of all headers, in small letters. */
+        val names get() = head.trim().lines().drop(1).map { it.substringBefore(':').lowercase() }
+
         operator fun get(name: String): String? = head.lines().drop(1)
             .find { it.substringBefore(':').equals(name, ignoreCase = true) }?.substringAfter(": ")
     }

@@ -18,7 +18,6 @@ import org.cryptomator.jfuse.api.Stat
 import org.cryptomator.jfuse.api.Statvfs
 import org.cryptomator.jfuse.api.TimeSpec
 import java.nio.ByteBuffer
-import java.time.Instant
 
 /** Answers what the kernel asks, with what [files] can do. */
 internal class KdavOperations(
@@ -112,7 +111,7 @@ internal class KdavOperations(
 
     /** Nothing remembers when a file was read. */
     override fun utimens(path: String, atime: TimeSpec, mtime: TimeSpec, fi: FileInfo?) = answer(path) {
-        if (!mtime.isUtimeOmit) files.setModified(path, if (mtime.isUtimeNow) Instant.now() else mtime.get())
+        if (!mtime.isUtimeOmit) files.setModified(path, if (mtime.isUtimeNow) null else mtime.get())
     }
 
     override fun open(path: String, fi: FileInfo) = answer(path) {

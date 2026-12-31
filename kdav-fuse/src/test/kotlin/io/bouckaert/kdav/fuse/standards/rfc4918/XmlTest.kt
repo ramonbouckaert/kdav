@@ -27,13 +27,15 @@ class XmlTest {
     }
 
     /** Every request of the client that has XML in it. */
-    private fun requestBodies(): List<Element> = FakeServer.agreeing().use { server ->
-        val client = WebDavClient(server.url)
+    private fun requestBodies(isVanilla: Boolean = false): List<Element> = FakeServer.agreeing().use { server ->
+        val client = WebDavClient(server.url, isVanilla = isVanilla)
         client.find("/a")
         client.list("/") { _, _ -> }
         client.quota()
-        client.setModified("/a", Instant.EPOCH)
-        client.setExecutable("/a", true)
+        if (!isVanilla) {
+            client.setModified("/a", Instant.EPOCH)
+            client.setExecutable("/a", true)
+        }
         client.createLink("/a", "../a&b<c>\"d\"")
         val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
         server.requests.map { factory.newDocumentBuilder().parse(it.body.byteInputStream()).documentElement }
@@ -166,16 +168,20 @@ class XmlTest {
             "protected. Programs like cp -p and rsync need that. kdav-fuse uses DAV:lastmodified, as clients of " +
             "ownCloud and Nextcloud do, and rclone. kdav also takes Microsoft's Win32LastModifiedTime, which has a " +
             "namespace of its own, but it has to keep that one as a dead property too, so it would write to each " +
-            "file twice. Every other element that is sent is one of an RFC.",
+            "file twice. Every other element that is sent is one of an RFC. With --vanilla, they all are.",
     )
     @Test
     fun `17 only elements of an RFC are in the namespace of WebDAV`() {
-        val known = setOf(
-            "propfind", "prop", "propertyupdate", "set", "resourcetype", "getcontentlength", "getlastmodified",
-            "getetag", "quota-available-bytes", "quota-used-bytes", "mkredirectref", "reftarget", "href",
-        )
         val used = requestBodies().flatMap { it.all() }.filter { it.namespaceURI == "DAV:" }
-        assertEquals(emptySet(), used.map { it.localName }.toSet() - known)
+        assertEquals(emptySet(), used.map { it.localName }.toSet() - ELEMENTS)
+    }
+
+    /** The same, but with `--vanilla`, and then there are no other namespaces either. */
+    @Test
+    fun `17 a vanilla client uses only elements of an RFC`() {
+        val used = requestBodies(isVanilla = true).flatMap { it.all() }
+        assertEquals(setOf("DAV:"), used.map { it.namespaceURI }.toSet())
+        assertEquals(emptySet(), used.map { it.localName }.toSet() - ELEMENTS)
     }
 
     /**
@@ -224,5 +230,11 @@ class XmlTest {
 
     private companion object {
         const val NOTHING = "<?a b?><!-- c -->"
+
+        /** Of RFC 4918, 4331 and 4437. */
+        val ELEMENTS = setOf(
+            "propfind", "prop", "propertyupdate", "set", "resourcetype", "getcontentlength", "getlastmodified",
+            "getetag", "quota-available-bytes", "quota-used-bytes", "mkredirectref", "reftarget", "href",
+        )
     }
 }
