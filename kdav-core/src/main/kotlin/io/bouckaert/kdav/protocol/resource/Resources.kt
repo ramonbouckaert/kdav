@@ -1,8 +1,11 @@
 package io.bouckaert.kdav.protocol.resource
 
 import io.bouckaert.kdav.protocol.property.Described
+import io.bouckaert.kdav.storage.Part
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.ResourceStore
+import kotlinx.coroutines.flow.Flow
 
 /** Everything that a request can find by its URL: resources in the store, and principals. */
 internal interface Resources {
@@ -19,6 +22,16 @@ internal interface Resources {
     /** The members of [resource] if a request with this [depth] is for them too, and if it is a collection. */
     suspend fun membersWithin(resource: Described, depth: Int): List<Described> =
         if (resource.isCollection && depth > 0) members(resource) else emptyList()
+
+    /**
+     * Like [membersWithin], but runs [use] with parts of them, like [ResourceStore.membersInParts]. If they cannot be
+     * listed, this fails before that.
+     */
+    suspend fun membersInParts(
+        resource: Described,
+        depth: Int,
+        use: suspend (parts: Flow<Part<Described>>) -> Unit,
+    )
 
     /**
      * Visits [members], and with [recurse] everything beneath them, parents first. What is moved or deleted in the

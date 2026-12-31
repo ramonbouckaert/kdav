@@ -4,6 +4,7 @@ import io.bouckaert.kdav.Privilege
 import io.bouckaert.kdav.storage.Content
 import io.bouckaert.kdav.storage.Lock
 import io.bouckaert.kdav.storage.Member
+import io.bouckaert.kdav.storage.Part
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceReader
@@ -21,6 +22,7 @@ import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storage.filesystem.OpenListing
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.flow
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -36,7 +38,12 @@ internal class FileResourceReader(
     private val ordering: MemberOrdering,
 ) : ResourceReader {
     /** A collection whose members are being read, with the locks that they have [inherited] from it. */
-    private class OpenCollection(val directory: Entry, val inherited: List<Lock>, val listing: OpenListing)
+    private class OpenCollection(
+        val directory: Entry,
+        val isOrdered: Boolean,
+        val inherited: List<Lock>,
+        val listing: OpenListing,
+    )
 
     override suspend fun find(path: ResourcePath): Resource? =
         session.io { files.find(path)?.let { describer.describe(it) } }
@@ -44,30 +51,34 @@ internal class FileResourceReader(
     override suspend fun members(path: ResourcePath): List<Member> = session.io {
         val directory = files.existing(path)
         paths.require(directory, Privilege.ReadProperties)
-        val inherited = locks.passedOnBy(directory)
-        ordering.membersOf(directory).map { Member(it.name, describer.describeMember(it, inherited)) }
-            .also { requireComplete(directory) }
+        membersOf(directory, locks.passedOnBy(directory))
     }
 
-    override suspend fun membersInParts(path: ResourcePath, use: suspend (parts: Flow<List<Member>>) -> Unit) {
+    private fun membersOf(directory: Entry, inherited: List<Lock>): List<Member> =
+        ordering.membersOf(directory).map { Member(it.name, describer.describeMember(it, inherited)) }
+            .also { requireComplete(directory) }
+
+    override suspend fun membersInParts(path: ResourcePath, use: suspend (parts: Flow<Part<Member>>) -> Unit) {
         session.whileOpen(
             open = {
                 val directory = files.existing(path)
                 paths.require(directory, Privilege.ReadProperties)
+                val isOrdered = ordering.isOrdered(directory)
                 val inherited = locks.passedOnBy(directory)
                 // The listing is last, because nothing would close it if something failed after it.
-                OpenCollection(directory, inherited, files.read(directory))
+                OpenCollection(directory, isOrdered, inherited, files.read(directory))
             },
             close = { it.listing.close() },
         ) { collection ->
             use(
                 flow {
-                    while (true) {
-                        val part = session.io { nextMembers(collection) }
-                        if (part.isEmpty()) break
+                    do {
+                        val part = session.io { nextPart(collection) }
                         emit(part)
-                    }
-                },
+                    } while (!part.isLast)
+                    // Otherwise, reading and sending would take turns, which takes as long as both together. On many
+                    // computers it is even more, because the processor is slower for threads that often wait.
+                }.buffer(1),
             )
         }
     }
@@ -80,16 +91,22 @@ internal class FileResourceReader(
         files.present(directory)
     }
 
-    /** As many as can be found quickly, so that a slow disk does not hold up the first ones. Empty at the end. */
-    private fun nextMembers(collection: OpenCollection): List<Member> {
+    /**
+     * As many members as can be found quickly, so that a slow disk does not hold up the first ones. If they have an
+     * order, only all of them together can be put into that.
+     */
+    private fun nextPart(collection: OpenCollection): Part<Member> {
+        if (collection.isOrdered) return Part(membersOf(collection.directory, collection.inherited), isLast = true)
         val end = System.nanoTime() + PART_TIME.inWholeNanoseconds
-        val part = mutableListOf<Member>()
+        val members = mutableListOf<Member>()
+        var isLast = false
         do {
-            val entry = files.nextMember(collection.listing) ?: break
-            part += Member(entry.name, describer.describeMember(entry, collection.inherited))
-        } while (part.size < PART_SIZE && System.nanoTime() < end)
+            val entry = files.nextMember(collection.listing)
+            if (entry == null) isLast = true
+            else members += Member(entry.name, describer.describeMember(entry, collection.inherited))
+        } while (!isLast && members.size < PART_SIZE && System.nanoTime() < end)
         requireComplete(collection.directory)
-        return part
+        return Part(members, isLast)
     }
 
     override suspend fun open(path: ResourcePath): Content =

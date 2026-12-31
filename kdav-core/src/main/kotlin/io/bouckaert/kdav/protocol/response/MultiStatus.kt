@@ -2,8 +2,8 @@ package io.bouckaert.kdav.protocol.response
 
 import io.bouckaert.kdav.xml.XmlWriter
 
-/** A `DAV:multistatus` that goes to [output] in parts while it is written. */
-internal class MultiStatus(private val output: suspend (String) -> Unit) {
+/** A `DAV:multistatus` that goes to [output] in parts while it is written. Null stands for a [flush]. */
+internal class MultiStatus(private val output: suspend (String?) -> Unit) {
     private val unsent = StringBuilder()
     private val writer = XmlWriter(unsent)
 
@@ -17,6 +17,12 @@ internal class MultiStatus(private val output: suspend (String) -> Unit) {
     suspend fun write(part: suspend XmlWriter.() -> Unit) {
         writer.part()
         if (unsent.length >= ENOUGH) sendWritten()
+    }
+
+    /** Has the client get what has been written, because it can take a while until there is more. */
+    suspend fun flush() {
+        sendWritten()
+        output(null)
     }
 
     private suspend fun sendWritten() {

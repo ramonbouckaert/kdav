@@ -1,21 +1,18 @@
 package io.bouckaert.kdav.protocol.listing
 
+import io.bouckaert.kdav.BodyInParts
 import io.bouckaert.kdav.SlowListing
 import io.bouckaert.kdav.WebDavTestScope
 import io.bouckaert.kdav.changedStore
 import io.bouckaert.kdav.compression.Coding
 import io.bouckaert.kdav.webDavTest
 import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
-import java.nio.ByteBuffer
 import java.nio.file.Path
 import kotlin.io.path.createFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -27,26 +24,14 @@ class ListingInPartsTest {
     private suspend fun WebDavTestScope.testRows(url: String, disk: SlowListing, coding: Coding?) =
         client.prepareGet(url) { coding?.let { headers["Accept-Encoding"] = it.label } }.execute { response ->
             assertEquals(200, response.status.value)
-            assertEquals(coding?.label, response.headers["Content-Encoding"])
-            val body = response.bodyAsChannel()
-            val received = StringBuilder()
-            val buffer = ByteArray(8192)
-            val decoder = coding?.decoder()
-            val decoded = ByteBuffer.allocate(1 shl 20)
-            suspend fun receive(): Boolean {
-                val length = withTimeout(10.seconds) { body.readAvailable(buffer) }
-                val sent = ByteBuffer.wrap(buffer, 0, maxOf(length, 0))
-                decoder?.decode(sent, decoded.clear())
-                received.append(Charsets.UTF_8.decode(if (decoder == null) sent else decoded.flip()))
-                return length >= 0
+            BodyInParts.of(response, coding).use { body ->
+                while (file !in body.text) body.receive() // on a slow computer, these are not all that have been found
+                assertEquals(1, disk.open.get())
+                disk.goOn()
+                body.receiveAll()
+                assertEquals(ALL, file.findAll(body.text).map { it.value }.toSet().size)
+                assertEquals(1, Regex("<tr data-version=").findAll(body.text).count())
             }
-            while (file !in received) receive() // on a slow computer, these are not all that have been found
-            assertEquals(1, disk.open.get())
-            disk.goOn()
-            while (receive()) { /* the rest */ }
-            decoder?.use { assertTrue(it.isComplete) }
-            assertEquals(ALL, file.findAll(received).map { it.value }.toSet().size)
-            assertEquals(1, Regex("<tr data-version=").findAll(received).count())
             // The response ends before kdav closes the directory.
             withTimeout(10.seconds) { while (disk.open.get() > 0) delay(10.milliseconds) }
         }

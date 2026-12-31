@@ -77,6 +77,12 @@ short is finished before it is sent, so that it has a `Content-Length` (`respond
 `WrittenContent.prepared`). Without one, the end is sent separately, and through a proxy that can take tens of
 milliseconds more, for each request.
 
+A folder can have any number of files, so nothing between the disk and the client may wait for all of them. The store
+gives them in parts (`membersInParts`), each in a `session.io` of its own, and PROPFIND and the browser page send what
+they have about each part at once (`flush`). They do not do that after the last one, so that the end comes together with
+it. Files are in no order, except in an ordered collection (RFC 3648), which is a single part. The store reads the next
+part while the last one is sent, because the two would take much longer in turns.
+
 `protocol.compression` decides how an answer is compressed (`negotiateCoding`) and does it (`WrittenContent`,
 `AnswerBody`). `receiveBody` undoes it for requests, so nothing else may read a body. Rules that are easy to break:
 
@@ -167,13 +173,12 @@ GET on a collection returns a page. `Listing` fills `{path}`, `{rows}` and `{can
 search results itself (`search.ts`), and they have to be like those of `Listing`. If somebody types more, it looks for
 that in the results that it has, so it has to compare names like the server (`foldCase`).
 
-A folder can have any number of files, so nothing between the disk and the browser may wait for all of them. The store
-gives members in parts (`membersInParts`), each in a `session.io` of its own, and their rows are sent before the next
-part is read. That is why they are in no order, with sizes in bytes and times to the second: `rows.ts` puts them in
-order while they arrive, and shows them for people. The script is `async`, so the end of the page is not there yet when
-it starts. Chromium does not match `:last-child` in a table that is still arriving, nor does it tell the script if the
-connection is lost. Without JavaScript, `<noscript>` leads to `?action=sorted`, which the server puts in order, and for
-which it does need all members first. The two orders have to agree (`Listing.Order` and `rows.ts`).
+The rows are sent while the store still looks for more files. That is why they are in no order, with sizes in bytes and
+times to the second: `rows.ts` puts them in order while they arrive, and shows them for people. The script is `async`,
+so the end of the page is not there yet when it starts. Chromium does not match `:last-child` in a table that is still
+arriving, nor does it tell the script if the connection is lost. Without JavaScript, `<noscript>` leads to
+`?action=sorted`, which the server puts in order, and for which it does need all members first. The two orders have to
+agree (`Listing.Order` and `rows.ts`).
 
 While the page is visible, `?action=watch` sends it an event when something has changed (`WatchStore`, with inotify),
 and it asks for the list again. The events say nothing about what has changed, so they need no snapshots and no other

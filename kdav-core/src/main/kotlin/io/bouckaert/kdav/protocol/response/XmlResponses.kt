@@ -34,28 +34,28 @@ private const val LONG = 32 * 1024
  * the other, so they would wait for that each time.
  */
 internal suspend fun ApplicationCall.respondMultiStatus(content: suspend MultiStatus.() -> Unit) = coroutineScope {
-    val parts = Channel<String>()
+    val parts = Channel<String?>()
     launch(Dispatchers.IO) {
         // If this fails, so does whoever reads the parts.
         parts.close(runCatching { MultiStatus(parts::send).send(content) }.exceptionOrNull())
     }
     val start = StringBuilder()
     for (part in parts) {
-        start.append(part)
+        start.append(part ?: continue)
         if (start.length > LONG) return@coroutineScope respondLong(start.toString(), parts)
     }
     respondDocument(start.toString().toByteArray(), xmlContentType, HttpStatusCode.MultiStatus)
 }
 
-private suspend fun ApplicationCall.respondLong(start: String, rest: ReceiveChannel<String>) {
+private suspend fun ApplicationCall.respondLong(start: String, rest: ReceiveChannel<String?>) {
     val coding = negotiateCoding(xmlContentType)
     val body = WrittenContent(xmlContentType, HttpStatusCode.MultiStatus, coding) {
         write(start)
         for (part in rest) {
             // Ktor would wait for a mebibyte. If this is compressed, that is done already, and the encoder should not
             // have to start again for each part.
-            if (coding == null) flush()
-            write(part)
+            if (part == null || coding == null) flush()
+            if (part != null) write(part)
         }
     }
     respond(body)

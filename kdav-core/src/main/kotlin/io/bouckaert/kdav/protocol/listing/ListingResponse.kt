@@ -10,6 +10,7 @@ import io.bouckaert.kdav.protocol.exchange.contentLocation
 import io.bouckaert.kdav.protocol.http.respondInParts
 import io.bouckaert.kdav.protocol.resource.pageContentType
 import io.bouckaert.kdav.storage.Member
+import io.bouckaert.kdav.storage.Part
 import io.bouckaert.kdav.storage.Resource
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -89,7 +90,7 @@ private fun Exchange.listing(collection: Resource) =
     Listing(urls, user, target.path, collection, target.hasTrailingSlash, call.request.queryParameters)
 
 /** Writes the rows for each of the [parts] as soon as that is there. If the client is slow, this waits for it. */
-private suspend fun AnswerBody.writeRows(listing: Listing, parts: Flow<List<Member>>, known: LongArray?) {
+private suspend fun AnswerBody.writeRows(listing: Listing, parts: Flow<Part<Member>>, known: LongArray?) {
     val rows = ListingRows(known)
     val unsent = StringBuilder()
     suspend fun send() {
@@ -98,10 +99,10 @@ private suspend fun AnswerBody.writeRows(listing: Listing, parts: Flow<List<Memb
         unsent.clear()
     }
     listing.parentRow?.let { rows.add(it, unsent) }
-    parts.collect { members ->
+    parts.collect { part ->
         // What the user may do is looked up in here, so it can wait for the file system.
-        for (row in listing.rows(members)) rows.add(row, unsent)
-        send()
+        for (row in listing.rows(part.items)) rows.add(row, unsent)
+        if (!part.isLast) send()
     }
     rows.finish(unsent, versions)
     send()

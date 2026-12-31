@@ -20,7 +20,7 @@ import io.bouckaert.kdav.protocol.response.respondMultiStatus
 import io.ktor.http.HttpHeaders
 import io.ktor.server.response.header
 
-/** Reports the properties of a resource, and of what is in it. */
+/** Reports the properties of a resource, and of what is in it, while the store still looks for the rest of that. */
 internal object PropfindMethod : DavMethod {
     override val name = PROPFIND
 
@@ -30,19 +30,22 @@ internal object PropfindMethod : DavMethod {
         val depth = call.depth(default = Int.MAX_VALUE)
         val resource = findReadable()
         val request = parsePropfind(call.receiveXml())
-        // Listed before the response starts, so that a failure can still set the status.
-        val members = resources.membersWithin(resource, depth)
-        contentLocation(resource.isCollection)
-
-        val style = answerStyle()
-        val excludesRoot = depth > 0 && call.preferences.excludesRoot
-        call.preferencesApplied(MINIMAL.takeIf { style.omitsMissing }, DEPTH_NOROOT.takeIf { excludesRoot })
-        call.respondMultiStatus {
-            suspend fun report(found: Described) = write {
-                answer(found, style) { properties(request, found, omitMissing = style.omitsMissing) }
+        // If the collection cannot be read, this fails before the response starts, so that it can still set the status.
+        resources.membersInParts(resource, depth) { members ->
+            contentLocation(resource.isCollection)
+            val style = answerStyle()
+            val excludesRoot = depth > 0 && call.preferences.excludesRoot
+            call.preferencesApplied(MINIMAL.takeIf { style.omitsMissing }, DEPTH_NOROOT.takeIf { excludesRoot })
+            call.respondMultiStatus {
+                suspend fun report(found: Described) = write {
+                    answer(found, style) { properties(request, found, omitMissing = style.omitsMissing) }
+                }
+                if (!excludesRoot) report(resource)
+                members.collect { part ->
+                    resources.walk(part.items, recurse = depth > 1) { report(it) }
+                    if (!part.isLast) flush()
+                }
             }
-            if (!excludesRoot) report(resource)
-            resources.walk(members, recurse = depth > 1) { report(it) }
         }
     }
 }

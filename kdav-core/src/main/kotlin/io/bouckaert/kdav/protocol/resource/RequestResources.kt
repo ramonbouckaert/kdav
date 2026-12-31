@@ -9,11 +9,17 @@ import io.bouckaert.kdav.protocol.failure.DavException
 import io.bouckaert.kdav.protocol.property.Described
 import io.bouckaert.kdav.protocol.property.LiveProperties
 import io.bouckaert.kdav.protocol.url.Urls
+import io.bouckaert.kdav.storage.Member
+import io.bouckaert.kdav.storage.Part
 import io.bouckaert.kdav.storage.Resource
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
 import io.bouckaert.kdav.storage.StoreException.Reason
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 /** What a request by [user] can find: the resources in [store], and [principals]. */
 internal class RequestResources(
@@ -41,7 +47,22 @@ internal class RequestResources(
 
     override suspend fun members(collection: Described): List<Described> =
         if (collection is PrincipalResource) principals.members(collection)
-        else store.members(collection.path).map { describe(collection.path / it.name, it.resource) }
+        else described(collection, store.members(collection.path))
+
+    private fun described(collection: Described, members: List<Member>): List<LocatedResource> =
+        members.map { describe(collection.path / it.name, it.resource) }
+
+    override suspend fun membersInParts(
+        resource: Described,
+        depth: Int,
+        use: suspend (parts: Flow<Part<Described>>) -> Unit,
+    ) = when {
+        !resource.isCollection || depth == 0 -> use(emptyFlow())
+        resource is PrincipalResource -> use(flowOf(Part(members(resource), isLast = true)))
+        else -> store.membersInParts(resource.path) { parts ->
+            use(parts.map { Part(described(resource, it.items), it.isLast) })
+        }
+    }
 
     override suspend fun walk(members: List<Described>, recurse: Boolean, visit: suspend (Described) -> Unit) {
         // An explicit stack, because the tree can be deeper than the call stack allows.

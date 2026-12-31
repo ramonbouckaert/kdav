@@ -139,7 +139,7 @@ class NameSpellingTest {
         }
         assertEquals(403, transfer("MOVE", stored, "$other/c").status.value)
         assertEquals(403, transfer("MOVE", stored, "$other/c/d").status.value)
-        assertEquals(listOf("a", "b"), members(stored).map { it.removePrefix("/") })
+        assertEquals(setOf("a", "b"), members(stored).map { it.removePrefix("/") }.toSet())
     }
 
     @Test

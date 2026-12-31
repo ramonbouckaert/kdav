@@ -3,6 +3,8 @@ package io.bouckaert.kdav.storage.engine.resource
 import io.bouckaert.kdav.SlowListing
 import io.bouckaert.kdav.changedStore
 import io.bouckaert.kdav.lockRequest
+import io.bouckaert.kdav.storage.Placement
+import io.bouckaert.kdav.storage.Position
 import io.bouckaert.kdav.storage.ResourcePath
 import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.StoreException
@@ -11,9 +13,11 @@ import io.bouckaert.kdav.storage.filesystem.Entry
 import io.bouckaert.kdav.storage.filesystem.FileSystem
 import io.bouckaert.kdav.storeTest
 import io.bouckaert.kdav.testFileSystem
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.withTimeout
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
@@ -25,6 +29,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class FileResourceReaderTest {
     @Test
@@ -36,21 +42,52 @@ class FileResourceReaderTest {
         store.lock(ResourcePath(emptyList()), lockRequest()) {}
         store.membersInParts(ResourcePath(emptyList())) { flow ->
             val parts = flow.toList()
-            assertTrue(parts.size >= 3 && parts.all { it.size in 1..500 }, "${parts.map { it.size }}")
+            val sizes = parts.map { it.items.size }
+            assertTrue(sizes.size >= 3 && sizes.dropLast(1).all { it in 1..500 }, "$sizes")
+            assertEquals(List(parts.size - 1) { false } + true, parts.map { it.isLast })
+            val found = parts.flatMap { it.items }
             val members = store.members(ResourcePath(emptyList()))
-            assertEquals(members.map { it.name }, parts.flatten().map { it.name }.sorted())
+            assertEquals(members.map { it.name }, found.map { it.name }.sorted())
             assertEquals(1101, members.size)
-            assertTrue(parts.flatten().all { it.resource.locks.size == 1 }) // the one of the collection
+            assertTrue(found.all { it.resource.locks.size == 1 }) // the one of the collection
+        }
+    }
+
+    @Test
+    fun `an ordered collection comes in one part`() = storeTest {
+        val names = (1..600).map { "$it" }
+        store.createCollection(path("c"), orderingType = "urn:any")
+        for (name in names) directory.resolve("c/$name").createFile()
+        store.reorder(path("c"), names.map { Placement(it, Position.First) }) { it.orderingType }
+        store.membersInParts(path("c")) { parts ->
+            val part = parts.toList().single()
+            assertTrue(part.isLast)
+            assertEquals(names.reversed(), part.items.map { it.name })
+        }
+    }
+
+    /** If a client is slow, all that is in a large folder would be in memory. */
+    @Test
+    fun `only a little more is read than somebody has taken`() = storeTest {
+        repeat(2500) { directory.resolve("$it").createFile() }
+        val disk = SlowListing()
+        changedStore(directory, disk).membersInParts(ResourcePath(emptyList())) { parts ->
+            parts.first {
+                withTimeout(10.seconds) { while (disk.asked.get() <= it.items.size) delay(5.milliseconds) }
+                delay(200.milliseconds)
+                assertTrue(disk.asked.get() <= 1500, "${disk.asked}")
+                true
+            }
         }
     }
 
     @Test
     fun `a directory does not stay open if nobody needs the rest of it`() = storeTest {
         repeat(600) { directory.resolve("$it").createFile() }
-        val disk = SlowListing(count = 500)
+        val disk = SlowListing()
         val store = changedStore(directory, disk)
         // On a slow computer, there are fewer in the first part.
-        store.membersInParts(ResourcePath(emptyList())) { assertTrue(it.first().size in 1..500) }
+        store.membersInParts(ResourcePath(emptyList())) { assertTrue(it.first().items.size in 1..500) }
         assertEquals(0, disk.open.get())
         assertFailsWith<IllegalStateException> {
             store.membersInParts(ResourcePath(emptyList())) { parts -> parts.collect { error("the client is gone") } }
