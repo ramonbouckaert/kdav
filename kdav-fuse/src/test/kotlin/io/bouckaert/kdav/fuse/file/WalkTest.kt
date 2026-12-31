@@ -3,6 +3,8 @@ package io.bouckaert.kdav.fuse.file
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class WalkTest {
     private var now = 0L
@@ -51,6 +53,25 @@ class WalkTest {
         next(21)
         repeat(3) { for (name in 20..21) assertEquals(emptyList(), next(name)) }
         assertEquals((23..30).toList(), next(22))
+    }
+
+    /** Only then can it need what is next to the folder that it has gone into. */
+    @Test
+    fun `it is known for a second what follows after a folder`() {
+        walk.start()
+        next(10)
+        assertEquals(listOf("11", "12"), walk.after("10"))
+        assertEquals(null, walk.after("11"))
+        assertFalse(walk.goDeep("11"))
+        assertTrue(walk.goDeep("10"))
+        next(11)
+        assertTrue(walk.isDeep, "it does the same in the next one")
+        now += Duration.ofSeconds(1).toNanos()
+        assertEquals(null, walk.after("11"))
+        next(12, 1500)
+        assertEquals(null, walk.after("12"), "it is slow")
+        walk.start()
+        assertFalse(walk.isDeep)
     }
 
     @Test

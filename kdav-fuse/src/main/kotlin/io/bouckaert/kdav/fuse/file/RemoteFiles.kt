@@ -37,7 +37,7 @@ internal class RemoteFiles(
     fun attributes(path: String): Attributes {
         settle(path)
         return kernel.tell(path) {
-            if (path == "/") quotaAhead.askAhead()
+            if (path == "/") quotaAhead.askAhead(folders.askWay())
             folders.find(path)
         }
     }

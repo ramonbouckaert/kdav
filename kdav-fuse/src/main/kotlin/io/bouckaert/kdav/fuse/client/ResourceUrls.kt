@@ -24,8 +24,25 @@ internal class ResourceUrls(root: URI) {
         val inHref = names(href.replace(origin, ""))
         // Only counted, because on some datasets the server finds a folder by more than one name.
         if (inHref.size != names.size + names(path).size + 1) return null
-        val name = decode(inHref.last())
-        return name.takeUnless { it == "." || it == ".." || '/' in it || '\u0000' in it || it.isTooLong }
+        return decode(inHref.last()).takeIf { it.isPossible }
+    }
+
+    /**
+     * The path of what the server calls [href], if that is something above the one at [path]. Only the number of names
+     * matters here too.
+     */
+    fun ancestorAt(path: String, href: String): String? {
+        val count = names(href.replace(origin, "")).size - names.size
+        val inPath = names(path)
+        return if (count in inPath.indices) "/" + inPath.take(count).joinToString("/") else null
+    }
+
+    /** The path of what the server calls [href], or null if there cannot be such a path. */
+    fun pathOf(href: String): String? {
+        val inHref = names(href.replace(origin, "")).map(::decode)
+        val inRoot = inHref.drop(names.size)
+        if (inHref.take(names.size) != names || !inRoot.all { it.isPossible }) return null
+        return "/" + inRoot.joinToString("/")
     }
 
     /** Whether [href], which the server says about the folder at [path], is that folder itself. */
@@ -67,7 +84,10 @@ internal class ResourceUrls(root: URI) {
 
         /** How many bytes Linux allows in a name. */
         const val MAX_NAME = 255
-        val String.isTooLong get() = toByteArray().size > MAX_NAME
+
+        /** Whether a file can have this name, which cannot lead anywhere else then. */
+        val String.isPossible
+            get() = this != "." && this != ".." && '/' !in this && '\u0000' !in this && toByteArray().size <= MAX_NAME
 
         fun names(path: String): List<String> = path.split('/').filter { it.isNotEmpty() }
 

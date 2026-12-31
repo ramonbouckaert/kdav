@@ -17,10 +17,14 @@ internal class Listing(
     val path: String = "/",
     /** What [KernelView.change] was before the server was asked for this. */
     val change: Long = 0,
+    /** Whether we have also asked for the lists of all folders in this one. */
+    val isDeep: Boolean = false,
+    /** When the server was asked, unless that is now. */
+    asked: Long? = null,
     private val now: () -> Long = System::nanoTime,
 ) : AutoCloseable {
     /** When the server was asked. */
-    val time = now()
+    val time = asked ?: now()
     private val lock = ReentrantLock()
 
     /** That something has changed in here. */
@@ -66,6 +70,9 @@ internal class Listing(
     var duration = 0L
         private set
 
+    /** How long it has taken until something came. For a small list, that is nearly all. */
+    val delay: Long get() = lock.withLock { (start ?: last) - time }
+
     /** How many files there are by now. */
     @Volatile
     var count = 0
@@ -91,22 +98,40 @@ internal class Listing(
     fun fill(read: (found: (name: String, attributes: Attributes) -> Unit) -> Unit) {
         val failure = try {
             read(::add)
-            addDots()
             null
         } catch (e: Throwable) { // whatever it is, because programs would wait forever
             e
         }
-        lock.withLock {
-            if (failure == null) last = now()
-            if (start == null) start = last
-            hasEnded = true
-            duration = last - time - pause
-            this.failure = failure
-            news.signalAll()
-        }
+        end(failure)
     }
 
-    private fun add(name: String, attributes: Attributes) = lock.withLock {
+    /** Nothing more comes. If there is a [failure], something is missing. Only the first call counts. */
+    fun end(failure: Throwable? = null): Unit = lock.withLock {
+        if (hasEnded) return
+        if (failure == null) {
+            addDots()
+            last = now()
+        }
+        if (start == null) start = last
+        hasEnded = true
+        duration = last - time - pause
+        this.failure = failure
+        news.signalAll()
+    }
+
+    /**
+     * The server has not sent this with another list, for which nobody should get an error. So this ends only if no
+     * program waits for it, and otherwise returns false. Then it has to be asked for alone.
+     */
+    fun giveUp(): Boolean = lock.withLock {
+        if (!hasEnded && (readers > 0 || questions > 0)) return false
+        isClosed = true
+        end(CancellationException("The server has left out $path"))
+        true
+    }
+
+    /** Adds what the server says about something in the folder, or about that itself if the [name] is empty. */
+    fun add(name: String, attributes: Attributes) = lock.withLock {
         awaitInterest()
         last = now()
         if (start == null) start = last

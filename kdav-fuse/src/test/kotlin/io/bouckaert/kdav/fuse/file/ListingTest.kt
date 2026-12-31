@@ -468,4 +468,24 @@ class ListingTest {
         names += listOf("", "")
         waiting.forEach { it.join() }
     }
+
+    /** The server can leave out a list that comes with another one. Then it is asked for alone, if anybody needs it. */
+    @Test
+    fun `a list is only given up if nobody waits for it`() {
+        val read = Listing().apply { open() }
+        val asked = Listing()
+        val question = thread { asked.await("a", patience = 0) }
+        awaitUntil { question.state == Thread.State.TIMED_WAITING }
+        for (listing in listOf(read, asked)) assertFalse(listing.giveUp())
+        read.fill { found -> found("a", Attributes()) }
+        asked.fill { found -> found("a", Attributes()) }
+        question.join()
+        assertTrue(read.isComplete && asked.isComplete)
+        assertTrue(read.giveUp(), "it is there")
+        assertTrue(read.isComplete)
+        val other = Listing()
+        assertTrue(other.giveUp())
+        assertFalse(other.isComplete)
+        assertFalse(other.open())
+    }
 }

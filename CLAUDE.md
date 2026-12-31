@@ -263,7 +263,7 @@ Rules that are easy to break:
   - `QuotaAhead` for how much room there is, together with the first folder, for as long as programs need that.
   - `Folders` for lists. After a second, the kernel asks again for all folders on the way to a file, one by one, so this
     asks for all of them up to the last one that was used (`askFor`). If a program goes from one folder to the next, it
-    also asks for those that follow (`askAfter`).
+    also asks for those that follow (`guess`), and for all that is in them if the program goes there too (`goesDeep`).
   - `Start` for a file's attributes and its first bytes, when a program opens it. `FilesAhead` does that for the files
     that follow, if a program opens one after the other.
   - `ReadAhead` for the next part of a file. The kernel sends two reads at the same time, so they arrive in any order.
@@ -272,6 +272,12 @@ Rules that are easy to break:
   programs go through a folder: GNOME Files starts with the last folder in it, to count what is in each.
 
   If several threads ask for the same file at the same time, `KernelView` sends one request for all of them.
+- If the server can do that (`hasLists`), all lists that are needed at the same time are one request (`Folders.Answer`).
+  The first one is what somebody waits for, so what else comes with it must never hold it up. The `Way` comes before it:
+  the folders in which it is, and how much room there is. The server leaves out what does not fit. Whoever waits for
+  that must not get an error, so it gets a request of its own (`Listing.giveUp`). In a deep answer, the lists of folders
+  are on their way as soon as the list around them has arrived (`expectListOf`), or programs would ask for them again.
+  Older servers get a request for each list, as `FoldersTest` shows.
 - This must not become a cache, because others can change files at any time. Answers are used within a second at most
   (`EarlyAnswer`), and lists until two seconds after all of them has arrived, which only `Listing` decides. With the
   second of the kernel, that is three. After that, only the names in a list are still used, to guess what follows.

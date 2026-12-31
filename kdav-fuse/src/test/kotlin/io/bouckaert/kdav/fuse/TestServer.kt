@@ -14,6 +14,7 @@ import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.zfs.ZfsStore
 import io.bouckaert.kdav.testRoot
 import io.bouckaert.kdav.webDav
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
@@ -24,6 +25,7 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.uri
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.flow.Flow
@@ -36,11 +38,16 @@ import java.time.InstantSource
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertTrue
 
-/** Calls [beforeMore] after each part of a folder but the last. */
-private class SlowStore(private val store: ResourceStore, private val beforeMore: () -> Unit) : ResourceStore by store {
-    override fun actingAs(user: User) = SlowStore(store.actingAs(user), beforeMore)
+/** Calls [beforeList] before it looks what is in a folder, and [beforeMore] after each part of that but the last. */
+private class SlowStore(
+    private val store: ResourceStore,
+    private val beforeList: () -> Unit,
+    private val beforeMore: () -> Unit,
+) : ResourceStore by store {
+    override fun actingAs(user: User) = SlowStore(store.actingAs(user), beforeList, beforeMore)
 
-    override suspend fun membersInParts(path: ResourcePath, use: suspend (parts: Flow<Part<Member>>) -> Unit) =
+    override suspend fun membersInParts(path: ResourcePath, use: suspend (parts: Flow<Part<Member>>) -> Unit) {
+        beforeList()
         store.membersInParts(path) { parts ->
             use(
                 parts.transform { part ->
@@ -49,12 +56,15 @@ private class SlowStore(private val store: ResourceStore, private val beforeMore
                 },
             )
         }
+    }
 }
 
 /** A real server for an empty [directory]. The tests change that behind its back, like other computers would. */
 internal class TestServer(
     authentication: Authentication? = null,
     onCall: (ApplicationCall) -> Unit = {},
+    /** What the server says in the `DAV` header, if not the truth. An older one does not know everything. */
+    private val features: String? = null,
     engine: NettyApplicationEngine.Configuration.() -> Unit = { connector { host = "127.0.0.1"; port = 0 } },
 ) : AutoCloseable {
     val directory: Path = Files.createTempDirectory(testRoot, "fuse-")
@@ -70,6 +80,10 @@ internal class TestServer(
     @Volatile
     var beforeMore: () -> Unit = {}
 
+    /** Called before the server looks what is in a folder, also if that is one of several in an answer. */
+    @Volatile
+    var beforeList: () -> Unit = {}
+
     private val server = embeddedServer(
         Netty,
         configure = {
@@ -83,12 +97,16 @@ internal class TestServer(
             requests += request
             onCall(call)
             val status = intercept(request)
-            if (status != null) {
+            if (features != null && call.request.httpMethod == HttpMethod.Options) {
+                call.response.header("DAV", features)
+                call.respond(HttpStatusCode.OK)
+                finish()
+            } else if (status != null) {
                 call.respond(HttpStatusCode.fromValue(status))
                 finish()
             }
         }
-        val store = SlowStore(ZfsStore(directory)) { beforeMore() }
+        val store = SlowStore(ZfsStore(directory), { beforeList() }, { beforeMore() })
         routing { if (authentication == null) webDav(store) else webDav(store, authentication) }
     }.start()
 
@@ -136,6 +154,9 @@ internal class TestServer(
     companion object {
         /** Tests hold back several requests at once, each on a thread. Ktor has only a few on a small computer. */
         private const val THREADS = 16
+
+        /** What a server says that has all but the lists of several folders in one answer. */
+        const val WITHOUT_LISTS = "1, 2, 3, sabredav-partialupdate, <https://bouckaert.io/kdav/modified>"
 
         fun authentication(clock: InstantSource = InstantSource.system()) =
             Authentication(listOf(Account(User("alice"), PasswordHash.of("alice", "secret"))), clock = clock)

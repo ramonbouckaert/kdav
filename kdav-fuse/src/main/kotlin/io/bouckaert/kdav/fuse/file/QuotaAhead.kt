@@ -8,16 +8,17 @@ import java.util.concurrent.ExecutionException
 /**
  * Knows how much room there is. The kernel never remembers that, and some programs want to know it for every folder
  * that they open, several times. Before that, the kernel asks for the first folder. So this asks for both at the same
- * time, for as long as programs need it.
+ * time, for as long as programs need it. If we ask for a [Way], the answer is in there.
  */
 internal class QuotaAhead(
     private val client: WebDavClient,
     private val kernel: KernelView,
     private val now: () -> Long = System::nanoTime,
 ) {
-    private inner class Question {
-        private val change = kernel.change
-        private val answer = EarlyAnswer(now, client::startQuota)
+    private inner class Question(
+        private val answer: EarlyAnswer<Quota?> = EarlyAnswer(now, client::startQuota),
+        private val change: Long = kernel.change,
+    ) {
         var isUsed = false
         val isCurrent get() = kernel.change == change && answer.isCurrent
 
@@ -36,14 +37,14 @@ internal class QuotaAhead(
     /** Whether a program wanted to know this soon after that, the last time. */
     private var isNeeded = false
 
-    /** The kernel asks for the first folder. */
+    /** The kernel asks for the first folder, for which we have asked with this [way] if that is not null. */
     @Synchronized
-    fun askAhead() {
+    fun askAhead(way: Way? = null) {
         asked = now()
         val last = question
         if (last?.isCurrent == true) return
         if (last?.isUsed == false) isNeeded = false
-        question = if (isNeeded) Question() else null
+        question = if (way != null) Question(way.quota, way.change) else if (isNeeded) Question() else null
     }
 
     /** Null if the server does not say. */

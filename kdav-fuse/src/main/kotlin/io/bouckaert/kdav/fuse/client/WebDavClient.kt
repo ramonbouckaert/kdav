@@ -38,6 +38,11 @@ internal class WebDavClient(
     @Volatile
     private var hasExactTimes = false
 
+    /** Whether the server knows [ANCESTORS] and [LISTS]. */
+    @Volatile
+    var hasLists = false
+        private set
+
     /**
      * Finds out what the server can do, which is how files get compressed from then on. Returns whether it can change a
      * part of a file. kdav always can, and there is no other way to write one.
@@ -47,6 +52,7 @@ internal class WebDavClient(
         codings.learn(headers)
         val classes = headers.list("DAV")
         hasExactTimes = EXACT_TIMES in classes
+        hasLists = MORE_LISTS in classes
         return PARTIAL_UPDATE in classes
     }
 
@@ -68,6 +74,60 @@ internal class WebDavClient(
             val name = if (urls.isAt(path, href)) "" else urls.nameIn(path, href)
             if (name != null) found(name, attributes(pathIn(path, name), properties))
         }
+
+    /**
+     * Like [list], but also tells the [receiver] what is on the way to the folder, how much room there is, and what is
+     * in [more] folders. Only a server that [hasLists] can do that.
+     */
+    fun lists(path: String, more: MoreLists?, receiver: ListsReceiver) {
+        var hasEnded = false
+        val request = propfindRequest(path, depth = 1, properties(), ancestors(path) + more?.element().orEmpty())
+        read(request.setHeader("Accept-Encoding", codings.accepted)) { answer ->
+            readLists(
+                answer,
+                found = { href, properties -> receive(path, href, properties, receiver) },
+                end = {
+                    hasEnded = true
+                    receiver.end()
+                },
+                list = { content -> receive(content, receiver) },
+            )
+        }
+        // This is an older server than the one that was there at the start.
+        if (more != null && !hasEnded) hasLists = false
+    }
+
+    private fun ancestors(path: String): String =
+        if (path == "/") "" else ANCESTORS.element("<prop xmlns=\"DAV:\">${properties()}$QUOTA</prop>")
+
+    private fun MoreLists.element(): String {
+        val hrefs = folders.joinToString("") { "<href xmlns=\"DAV:\">${urls.of(it, isFolder = true).rawPath}</href>" }
+        val depth = if (isDeep) "infinity" else "1"
+        return LISTS.element(hrefs, " files=\"$maxFiles\" depth=\"$depth\"")
+    }
+
+    private fun receive(path: String, href: String, properties: Properties, receiver: ListsReceiver) {
+        val ancestor = urls.ancestorAt(path, href)
+        if (ancestor != null) {
+            return receiver.ancestor(ancestor, attributes(ancestor, properties), quotaIn(properties))
+        }
+        val name = if (urls.isAt(path, href)) "" else urls.nameIn(path, href) ?: return
+        receiver.found(name, attributes(pathIn(path, name), properties))
+    }
+
+    /**
+     * The server says about the folder itself first, and then about what is in it. If anything is not as it should be,
+     * this does not count, because something would be missing.
+     */
+    private fun receive(content: List<Pair<String, Properties>>, receiver: ListsReceiver) {
+        val (href, folder) = content.firstOrNull() ?: return
+        val path = urls.pathOf(href) ?: return
+        val members = content.drop(1).mapNotNull { (href, properties) ->
+            urls.nameIn(path, href)?.let { it to attributes(pathIn(path, it), properties) }
+        }
+        if (!folder.isFolder || members.size < content.size - 1) return
+        receiver.list(path, listOf("" to attributes(path, folder)) + members)
+    }
 
     /** Null if the server does not say. */
     fun quota(): Quota? = quotaIn(propfind("/", QUOTA))
@@ -291,8 +351,9 @@ internal class WebDavClient(
         send(request)
     }
 
-    private fun propfindRequest(path: String, depth: Int, properties: String): HttpRequest.Builder {
-        val body = "<propfind xmlns=\"DAV:\"><prop>$properties</prop></propfind>"
+    /** Asks for these [properties], and for [more] that only kdav knows. */
+    private fun propfindRequest(path: String, depth: Int, properties: String, more: String = ""): HttpRequest.Builder {
+        val body = "<propfind xmlns=\"DAV:\"><prop>$properties</prop>$more</propfind>"
         // Before the first answer, nobody knows whether something else is a folder.
         return xmlRequest("PROPFIND", path, body, isFolder = depth > 0 || path == "/")
             .header("Depth", "$depth")
@@ -319,10 +380,15 @@ internal class WebDavClient(
         val request = propfindRequest(path, depth, properties)
         // For a folder with many files, this is by far the most that is sent. For one file, it is next to nothing.
         if (depth > 0) request.setHeader("Accept-Encoding", codings.accepted)
+        read(request) { readProperties(it, found) }
+    }
+
+    /** Has [read] read the answer to a [request] while it arrives. */
+    private fun read(request: HttpRequest.Builder, read: (InputStream) -> Unit) {
         val response = http.send(request, stream(), isRepeatable = true)
         response.body().use {
             response.check()
-            readProperties(it, found)
+            read(it)
         }
     }
 
@@ -421,6 +487,9 @@ internal class WebDavClient(
         /** By this name, a server says that it knows [MODIFIED]. */
         const val EXACT_TIMES = "<https://bouckaert.io/kdav/modified>"
 
+        /** By this one, it says that it knows [ANCESTORS] and [LISTS]. */
+        const val MORE_LISTS = "<https://bouckaert.io/kdav/lists>"
+
         /** The header that is the same as [MODIFIED]. */
         const val EXACT_TIME = "X-KDAV-Mtime"
 
@@ -436,6 +505,7 @@ internal class WebDavClient(
 
         fun QName.element() = "<$localPart xmlns=\"$namespaceURI\"/>"
 
-        fun QName.element(text: String) = "<$localPart xmlns=\"$namespaceURI\">$text</$localPart>"
+        fun QName.element(content: String, attributes: String = "") =
+            "<$localPart xmlns=\"$namespaceURI\"$attributes>$content</$localPart>"
     }
 }

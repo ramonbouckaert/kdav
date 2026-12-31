@@ -22,7 +22,10 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-/** The kernel asks for one thing after the other, and not each of these questions may be a round trip. */
+/**
+ * The kernel asks for one thing after the other, and not each of these questions may be a round trip. This server does
+ * not know how to send more than one list in an answer, for which there is [MoreListsTest].
+ */
 class FoldersTest {
     @Volatile
     private var now = 0L
@@ -33,7 +36,7 @@ class FoldersTest {
     /** How long that takes, in milliseconds. */
     private var listTime = 1L
     private var findTime = 1L
-    private val server = TestServer(onCall = ::receive)
+    private val server = TestServer(onCall = ::receive, features = TestServer.WITHOUT_LISTS)
     private val client = server.client()
     private val kernel = KernelView { now }
     private val folders = Folders(client, kernel) { now }
@@ -180,7 +183,7 @@ class FoldersTest {
     fun `a large folder is listed only if programs have waited long enough for single answers`() {
         createLarge(300)
         val requests = asked { repeat(50) { assertTrue(has("/d/a$it")) } }
-        assertEquals(listOf("FIND /d/a0", "FIND /d/a1", "FIND /d/a2", "LIST /d/"), requests)
+        assertEquals(listOf("FIND /d/a0", "FIND /d/a1", "LIST /d/"), requests)
         // As long as it goes on, the next lists are worth it at once.
         val next = asked {
             repeat(100) {
@@ -216,13 +219,24 @@ class FoldersTest {
         assertEquals(listOf("LIST /d/"), asked { assertTrue(has("/d/a0")) }, "now it is known to be quick")
     }
 
+    /** Somebody has taken the computer to another place. Lists would seem to be slow, although all answers are. */
+    @Test
+    fun `it is noticed soon if everything takes longer`() {
+        create("/a/", "/a/file")
+        repeat(20) { has("/a/file"); pass(3000) }
+        findTime = 60
+        listTime = 60
+        repeat(2) { has("/a/file"); pass(3000) }
+        assertEquals(listOf("LIST /a/"), asked { has("/a/file") })
+    }
+
     /** Without that, `ls -l` would never end in such a folder. It can take so long only because the disk is busy. */
     @Test
     fun `even a list that takes longer than anything is right can be worth it`() {
         createLarge(3000)
         val requests = asked { repeat(100) { assertTrue(has("/d/a$it")) } }
         assertEquals(1, requests.count { it == "LIST /d/" })
-        assertEquals(34, requests.count { it.startsWith("FIND") })
+        assertEquals(32, requests.count { it.startsWith("FIND") })
     }
 
     /** The list has these names only with a small letter, so the server has to say each time what there is. */

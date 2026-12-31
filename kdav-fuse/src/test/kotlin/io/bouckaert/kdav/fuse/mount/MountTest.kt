@@ -19,7 +19,6 @@ import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
 import java.time.Duration
 import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -286,17 +285,9 @@ abstract class MountTest(codings: List<Coding>) {
         directory.resolve("a/b/c/d").createDirectories().resolve("file").writeText("hello")
         assertEquals("hello", shellInNoTime("cat a/b/c/d/file"))
         forgetAll()
-        val folders = listOf("/a/", "/a/b/", "/a/b/c/", "/a/b/c/d/").map { "PROPFIND $it" }
-        val asked = CountDownLatch(folders.size)
-        val missing = ConcurrentHashMap.newKeySet<String>().apply { addAll(folders) }
-        server.intercept = {
-            if (missing.remove(it)) asked.countDown()
-            check(asked.await(10, TimeUnit.SECONDS)) { "Only the others were asked for at the same time: $missing" }
-            null
-        }
         // The kernel still has the content.
         val requests = server.requestsOf { assertEquals("hello", shellInNoTime("cat a/b/c/d/file")) }
-        assertEquals(folders, requests.filter { it != "PROPFIND /" }.sorted())
+        assertEquals(listOf("PROPFIND /a/b/c/d/"), requests)
     }
 
     /**
@@ -320,8 +311,8 @@ abstract class MountTest(codings: List<Coding>) {
         for (path in listOf("d/2", "d/2/9", "d/3")) {
             val requests = requestsOf(path)
             assertTrue(requests.none { "Trash" in it }, "$requests")
-            // These are the folders on the way, those in there, and a few that it could have needed.
-            assertTrue(requests.size <= if (path == "d/2/9") 10 else 16, "$path: $requests")
+            // For the folders on the way, what is in there, and a few that it could have needed.
+            assertTrue(requests.size <= if (path == "d/2/9") 5 else 8, "$path: $requests")
         }
     }
 
