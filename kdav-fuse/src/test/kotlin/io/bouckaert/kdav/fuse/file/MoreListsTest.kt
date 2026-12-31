@@ -148,8 +148,9 @@ class MoreListsTest {
             Thread.sleep(10) // slower than the program
         }
         asked { assertEquals(5 + 25 * 2, readAll("/d")) }
-        // There are 56 folders, and those with a number are first listed without what is in them.
-        assertTrue(lists.get() < 80, "$lists")
+        // There are 56 folders, and those with a number are first listed without what is in them. How many more there are
+        // depends on the order, but it would be more than 90 if everything was sent once more.
+        assertTrue(lists.get() < 90, "$lists")
     }
 
     /** Like `git status`, which has a list of its own. */
