@@ -22,6 +22,7 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
@@ -58,7 +59,11 @@ abstract class MountTest(codings: List<Coding>) {
     /** How much our clock is ahead of the real one. With this, no test has to wait until lists are too old. */
     @Volatile
     private var ahead = 0L
-    private val now = { System.nanoTime() + ahead }
+
+    /** What our clock says while it nearly stands still. It must still show what came first. */
+    @Volatile
+    private var still: AtomicLong? = null
+    private val now = { still?.incrementAndGet() ?: (System.nanoTime() + ahead) }
 
     /** What other computers change in here is not in our lists, so those are too old whenever a test uses this. */
     private val directory: Path get() = server.directory.also { forgetLists() }
@@ -77,8 +82,22 @@ abstract class MountTest(codings: List<Coding>) {
 
     private fun shell(script: String) = folder.shell(script)
 
+    /**
+     * Like [shell], but for our clock this takes nearly no time. If this computer is busy, some lists take long, and
+     * then it can be right to ask for a file alone.
+     */
+    private fun shellInNoTime(script: String): String {
+        still = AtomicLong(now())
+        return try {
+            shell(script)
+        } finally {
+            still = null
+        }
+    }
+
     /** Lists are too old after this, but not what the kernel knows. */
     private fun forgetLists() {
+        server.awaitLists()
         ahead += Duration.ofSeconds(2).toNanos()
     }
 
@@ -265,7 +284,7 @@ abstract class MountTest(codings: List<Coding>) {
     @Test
     fun `a program that uses a file again waits for the folders only once`() {
         directory.resolve("a/b/c/d").createDirectories().resolve("file").writeText("hello")
-        assertEquals("hello", shell("cat a/b/c/d/file"))
+        assertEquals("hello", shellInNoTime("cat a/b/c/d/file"))
         forgetAll()
         val folders = listOf("/a/", "/a/b/", "/a/b/c/", "/a/b/c/d/").map { "PROPFIND $it" }
         val asked = CountDownLatch(folders.size)
@@ -276,7 +295,7 @@ abstract class MountTest(codings: List<Coding>) {
             null
         }
         // The kernel still has the content.
-        val requests = server.requestsOf { assertEquals("hello", shell("cat a/b/c/d/file")) }
+        val requests = server.requestsOf { assertEquals("hello", shellInNoTime("cat a/b/c/d/file")) }
         assertEquals(folders, requests.filter { it != "PROPFIND /" }.sorted())
     }
 
@@ -312,7 +331,7 @@ abstract class MountTest(codings: List<Coding>) {
         // Each time, the kernel has forgotten everything.
         fun requestsOf(script: String): List<String> {
             forgetAll()
-            return server.requestsOf { assertEquals("", shell("cd d; $script")) }.filter { it !in folders }
+            return server.requestsOf { assertEquals("", shellInNoTime("cd d; $script")) }.filter { it !in folders }
         }
         directory.resolve("d").createDirectory().resolve("a").writeText("a")
         assertEquals(listOf("MOVE /d/a"), requestsOf("mv a b"))

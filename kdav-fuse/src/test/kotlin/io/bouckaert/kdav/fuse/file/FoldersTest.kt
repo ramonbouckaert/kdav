@@ -46,7 +46,7 @@ class FoldersTest {
 
     /** Lets so many [milliseconds] pass, but not while a list is still on its way. */
     private fun pass(milliseconds: Long) {
-        awaitUntil { Thread.getAllStackTraces().keys.none { it.name == "list" } }
+        server.awaitLists()
         now += Duration.ofMillis(milliseconds).toNanos()
     }
 

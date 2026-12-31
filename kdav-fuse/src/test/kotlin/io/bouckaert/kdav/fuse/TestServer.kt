@@ -70,7 +70,14 @@ internal class TestServer(
     @Volatile
     var beforeMore: () -> Unit = {}
 
-    private val server = embeddedServer(Netty, configure = engine) {
+    private val server = embeddedServer(
+        Netty,
+        configure = {
+            workerGroupSize = THREADS
+            callGroupSize = THREADS
+            engine()
+        },
+    ) {
         intercept(ApplicationCallPipeline.Setup) {
             val request = "${call.request.httpMethod.value} ${call.request.uri}"
             requests += request
@@ -106,6 +113,9 @@ internal class TestServer(
         return requests.toList()
     }
 
+    /** Waits until no list is on its way anymore. One that is does not show what a test changes in the [directory]. */
+    fun awaitLists() = awaitUntil { Thread.getAllStackTraces().keys.none { it.name == "list" } }
+
     /** Runs [action] once, when the next request arrives that starts with [request]. */
     fun beforeNext(request: String, action: () -> Unit) {
         var isDone = false
@@ -124,6 +134,9 @@ internal class TestServer(
     }
 
     companion object {
+        /** Tests hold back several requests at once, each on a thread. Ktor has only a few on a small computer. */
+        private const val THREADS = 16
+
         fun authentication(clock: InstantSource = InstantSource.system()) =
             Authentication(listOf(Account(User("alice"), PasswordHash.of("alice", "secret"))), clock = clock)
     }

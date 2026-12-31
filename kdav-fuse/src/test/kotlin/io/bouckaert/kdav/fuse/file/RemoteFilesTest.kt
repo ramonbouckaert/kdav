@@ -64,6 +64,12 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         server.close()
     }
 
+    /** Lets so many [milliseconds] pass. A list that is still on its way would seem to take that long. */
+    private fun pass(milliseconds: Long) {
+        server.awaitLists()
+        now += Duration.ofMillis(milliseconds).toNanos()
+    }
+
     /** Looks at the file first, like the kernel does if that was more than a second ago. */
     private fun open(
         path: String,
@@ -76,7 +82,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
     }
 
     private fun look(path: String): Attributes {
-        now += Duration.ofSeconds(2).toNanos()
+        pass(2000)
         return files.attributes(path)
     }
 
