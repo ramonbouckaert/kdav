@@ -13,10 +13,16 @@ import io.ktor.http.withCharset
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respond
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 private val xmlContentType = ContentType.Application.Xml.withCharset(Charsets.UTF_8)
 
@@ -29,33 +35,60 @@ private const val LONG = 32 * 1024
 
 /**
  * Answers with a `DAV:multistatus`, for which [content] can wait for the file system. A long one is sent while that
- * writes it. Any other is sent when it is finished, because then the answer says how long it is. Otherwise, its end is
- * sent separately, and proxies can hold that back for as long as a round trip or two. Clients ask for one thing after
- * the other, so they would wait for that each time.
+ * writes it, and so is one that has a [flush][MultiStatus.flush] some time before its end. Any other is sent when it is
+ * finished, because then the answer says how long it is. Otherwise, its end is sent separately, and proxies can hold
+ * that back for as long as a round trip or two. Clients ask for one thing after the other, so they would wait for that
+ * each time.
  */
 internal suspend fun ApplicationCall.respondMultiStatus(content: suspend MultiStatus.() -> Unit) = coroutineScope {
-    val parts = Channel<String?>()
+    val parts = Channel<MultiStatus.Part>()
     launch(Dispatchers.IO) {
         // If this fails, so does whoever reads the parts.
         parts.close(runCatching { MultiStatus(parts::send).send(content) }.exceptionOrNull())
     }
     val start = StringBuilder()
-    for (part in parts) {
-        start.append(part ?: continue)
-        if (start.length > LONG) return@coroutineScope respondLong(start.toString(), parts)
+    /** When the client should have all that is there. */
+    var end: TimeMark? = null
+    while (start.length <= LONG) {
+        val next = parts.receiveUntil(end) ?: break
+        if (next.isClosed) {
+            next.exceptionOrNull()?.let { throw it }
+            return@coroutineScope respondDocument(
+                start.toString().toByteArray(), xmlContentType, HttpStatusCode.MultiStatus,
+            )
+        }
+        val part = next.getOrThrow()
+        start.append(part.text)
+        if (end == null) end = part.limit?.let { TimeSource.Monotonic.markNow() + it }
     }
-    respondDocument(start.toString().toByteArray(), xmlContentType, HttpStatusCode.MultiStatus)
+    respondLong(start.toString(), mustFlush = end != null, parts)
 }
 
-private suspend fun ApplicationCall.respondLong(start: String, rest: ReceiveChannel<String?>) {
+/** What comes next, or null if there is nothing before the [end]. That does not get lost. Without an end, it waits. */
+@OptIn(ExperimentalCoroutinesApi::class) // for onTimeout
+private suspend fun <T> ReceiveChannel<T>.receiveUntil(end: TimeMark?): ChannelResult<T>? = when {
+    end == null -> receiveCatching()
+    end.hasPassedNow() -> null
+    else -> select {
+        onReceiveCatching { it }
+        onTimeout(-end.elapsedNow()) { null }
+    }
+}
+
+private suspend fun ApplicationCall.respondLong(
+    start: String,
+    mustFlush: Boolean,
+    rest: ReceiveChannel<MultiStatus.Part>,
+) {
     val coding = negotiateCoding(xmlContentType)
     val body = WrittenContent(xmlContentType, HttpStatusCode.MultiStatus, coding) {
         write(start)
+        if (mustFlush) flush()
         for (part in rest) {
+            write(part.text)
             // Ktor would wait for a mebibyte. If this is compressed, that is done already, and the encoder should not
             // have to start again for each part.
-            if (part == null || coding == null) flush()
-            if (part != null) write(part)
+            if (part.limit != null || coding == null) flush()
         }
     }
     respond(body)

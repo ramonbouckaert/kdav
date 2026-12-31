@@ -23,8 +23,12 @@ internal object ComplianceClasses {
      */
     private const val EXACT_TIMES = "<https://bouckaert.io/kdav/modified>"
 
+    /** That a PROPFIND can ask for ancestors, and for the lists of several collections. */
+    private const val MORE_LISTS = "<https://bouckaert.io/kdav/lists>"
+
     /** RFC 4918 section 18, RFC 5689 section 3.1 and RFC 4437 section 16. */
-    private const val IN_STORE = "1, 2, 3, extended-mkcol, $EVERYWHERE, redirectrefs, $PARTIAL_UPDATE, $EXACT_TIMES"
+    private const val IN_STORE =
+        "1, 2, 3, extended-mkcol, $EVERYWHERE, redirectrefs, $PARTIAL_UPDATE, $EXACT_TIMES, $MORE_LISTS"
 
     /** RFC 3648 section 10 allows this only for collections, and where there could be one. */
     private const val ORDERED_COLLECTIONS = "ordered-collections"

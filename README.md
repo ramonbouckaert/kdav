@@ -83,6 +83,29 @@ these requests. Both are in seconds since 1970, and can have a fraction like `17
 already when `PROPPATCH` sets it without a fraction, the rest of it stays. If a request has both headers, `X-KDAV-Mtime`
 counts.
 
+Programs go through folders one by one, and WebDAV has a request for each of them, or one for everything beneath a
+folder, however much that is. So kdav has another extension of its own: if `<https://bouckaert.io/kdav/lists>` is in the
+`DAV` header, a `PROPFIND` can ask for more folders in the same request. Servers that do not know this ignore it.
+
+```xml
+<propfind xmlns="DAV:" xmlns:k="tag:bouckaert.io,2026:kdav">
+  <prop><resourcetype/><getetag/></prop>
+  <k:ancestors><prop><quota-available-bytes/></prop></k:ancestors>
+  <k:lists files="1000" depth="1"><href>/photos/2025/</href><href>/photos/2026/</href></k:lists>
+</propfind>
+```
+
+- With `ancestors`, the answer begins with all collections above the one of the request, from the root on. Those that
+  the user may not see are missing. If there is a `prop` in it, that is what the client wants to know about them, and
+  otherwise the same as about everything else.
+- With `lists`, and only with `Depth: 1`, there is an element `lists` at the end of the answer, with a `list` for each
+  of these folders. That has a `response` for the folder and one for each of its members. With `depth="infinity"`, it
+  also has the lists of all folders beneath the one of the request, and beneath those with an `href`. The order is that
+  in which programs go through folders: each one is followed by those that are in it.
+- All of these lists together have at most as many responses as `files` says, and never more than 10,000. A list is always complete: if one does not
+  fit, it is missing, like all after it. If a folder cannot be listed, only its own list is missing.
+- The server sends what it has while it looks for the rest. As soon as `lists` begins, the first list is complete.
+
 ## Configuration
 
 `kdav-server` reads the file given as its argument, or `config.json` in the current directory:

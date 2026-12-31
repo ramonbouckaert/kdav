@@ -83,6 +83,11 @@ they have about each part at once (`flush`). They do not do that after the last 
 it. Files are in no order, except in an ordered collection (RFC 3648), which is a single part. The store reads the next
 part while the last one is sent, because the two would take much longer in turns.
 
+A PROPFIND can also ask for the folders above its own and for the lists of others (README, `ListsRequest`).
+`MemberLists` writes these after the first list. A client takes each for complete, so whatever does not fit or cannot
+be read has to be left out as a whole. `respondMultiStatus` waits a moment before it sends the start of an answer,
+because more may come, but not for longer than a `flush` allows.
+
 `protocol.compression` decides how an answer is compressed (`negotiateCoding`) and does it (`WrittenContent`,
 `AnswerBody`). `receiveBody` undoes it for requests, so nothing else may read a body. Rules that are easy to break:
 
