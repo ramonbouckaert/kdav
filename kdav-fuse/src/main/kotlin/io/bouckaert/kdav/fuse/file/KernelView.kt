@@ -30,6 +30,9 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         /** Whether they are what we have made of the file ourselves. */
         var isOurs = false
 
+        /** When we have last changed the file, also if the server has said something since. */
+        var changed: Long? = null
+
         /** When the kernel was last told to look for the file again, because it was about to open another version. */
         var refused: Long? = null
 
@@ -177,7 +180,7 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
 
     /** Whether we have changed the file at [path] less than a second ago, so that this is its date too. */
     @Synchronized
-    fun isJustChanged(path: String): Boolean = known[path]?.takeIf { it.isYounger(KEPT) }?.isOurs == true
+    fun isJustChanged(path: String): Boolean = known[path]?.changed?.let { now() - it < KEPT } == true
 
     /** Whether there is a folder at [path]. Unlike [known], this is also there if we have just changed a file. */
     @Synchronized
@@ -281,6 +284,7 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         val entry = known.getOrPut(path, ::Known)
         entry.set(attributes?.let { Found(it, now()) })
         entry.isOurs = true
+        entry.changed = now()
     }
 
     /** We have moved or deleted what is at [path], and everything in it. */

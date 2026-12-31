@@ -122,6 +122,25 @@ class KernelViewTest {
         assertNull(view.isFolder("/a"))
     }
 
+    /** To set its date, a program can first open it, and then the server is asked. */
+    @Test
+    fun `a file that we have changed is new for a second, whatever the server says about it`() {
+        assertFalse(view.isJustChanged("/a"))
+        view.tell("/a", find(old))
+        assertFalse(view.isJustChanged("/a"))
+        view.changed("/a", new)
+        pass(Duration.ofMillis(100))
+        view.tell("/a", find(new))
+        pass(Duration.ofMillis(100))
+        view.checkOpened("/a") { find(new)() }
+        assertTrue(view.isJustChanged("/a"))
+        pass(Duration.ofMillis(800))
+        assertFalse(view.isJustChanged("/a"))
+        view.changed("/a", old)
+        view.gone("/a")
+        assertFalse(view.isJustChanged("/a"))
+    }
+
     @Test
     fun `the kernel looks again if it has the wrong size or time`() {
         assertStale { view.requireTold("/a") }
