@@ -156,6 +156,59 @@ class AuthenticationTest {
         }
     }
 
+    /**
+     * Some programs, like PhotoSync, give up if the first offer is not Basic, even if that is among the others. So a
+     * user can say which program they use, and that is offered only what they can log in with.
+     */
+    @Test
+    fun `a program is offered only what its users can log in with`() {
+        fun account(name: String, method: LoginMethod, userAgent: String? = null, hasMd5: Boolean = true): Account {
+            val hash = PasswordHash.of(name, "x")
+            val password = if (hasMd5) hash else PasswordHash(hash.sha256, md5 = null)
+            return Account(User(name), password, setOf(method), userAgent?.toRegex())
+        }
+
+        suspend fun WebDavTestScope.offers(userAgent: String, authorization: String? = null): List<String> {
+            val response = send("PROPFIND", "/") {
+                headers["User-Agent"] = userAgent
+                if (authorization != null) headers["Authorization"] = authorization
+            }
+            assertEquals(401, response.status.value)
+            return response.headers.getAll("WWW-Authenticate").orEmpty()
+                .map { Regex("algorithm=([^,]+)").find(it)?.groupValues?.get(1) ?: it.substringBefore(' ') }
+        }
+
+        val all = listOf("SHA-256", "MD5", "Basic")
+        val accounts = listOf(
+            alice,
+            account("bob", LoginMethod.Basic, "Photos?/.*"),
+            account("carol", LoginMethod.Digest, "Photos/.*|Player", hasMd5 = false),
+        )
+        val bob = "Basic " + Base64.getEncoder().encodeToString("bob:x".toByteArray())
+        webDavTest(authentication = Authentication(accounts, isSecure = true)) {
+            assertEquals(listOf("Basic"), offers("Photo/1.0 (phone)"))
+            assertEquals(listOf("Basic"), offers("Photo/1.0", "Basic !")) // also after a wrong password
+            assertEquals(listOf("SHA-256"), offers("Player"))
+            assertEquals(listOf("SHA-256", "Basic"), offers("Photos/2"), "It has two users")
+            for (other in listOf("Firefox", "photo/1.0", "My Photo/1.0", "Player 2", "")) {
+                assertEquals(all, offers(other), other)
+            }
+            assertEquals(listOf("Basic"), offers("Photo/" + "x".repeat(5000)))
+
+            // It changes only the offers. Everybody can log in as before, with any program.
+            for (program in listOf("Photo/1.0", "Player", "Firefox")) {
+                val challenge = digest.challenge(request(null))
+                val login = digest.authorization(challenge, "PROPFIND", "/")
+                assertEquals(207, status("PROPFIND", "/", "User-Agent" to program, "Authorization" to login))
+                assertEquals(207, status("PROPFIND", "/", "User-Agent" to program, "Authorization" to bob))
+            }
+            val alice = "Basic " + Base64.getEncoder().encodeToString("alice:s\u00e9cret".toByteArray())
+            assertEquals(401, status("PROPFIND", "/", "User-Agent" to "Photo/1.0", "Authorization" to alice))
+        }
+        // Basic is not secure here, so there would be no offer at all.
+        webDavTest(authentication = Authentication(accounts)) { assertEquals(all - "Basic", offers("Photo/1.0")) }
+    }
+
     @Test
     fun `the count of a request must be a number from 1`() = test {
         val challenge = digest.challenge(request(null))

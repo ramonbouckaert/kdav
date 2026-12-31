@@ -158,16 +158,21 @@ class PhotoSyncTest {
     }
 
     /**
-     * The log shows a first request without a password. How the app logs in is a guess.
+     * The log shows a first request without a password, and the app logs in after the answer to that.
      *
-     * The test uses Basic over a connection that counts as secure. The answer to the first request must offer it.
+     * In December 2026, it could not log in to a kdav that offered Digest before Basic, but it could as soon as there
+     * was only Basic. So with other users who have Digest, the one for PhotoSync needs [Account.userAgent]. What the
+     * app sends in that header is a guess.
      */
     @Test
     fun `log in`() {
-        val methods = setOf(LoginMethod.Digest, LoginMethod.Basic)
-        val accounts = listOf(Account(User("alice"), PasswordHash.of("alice", "s é"), methods))
+        val accounts = listOf(
+            Account(User("bob"), PasswordHash.of("bob", "x"), setOf(LoginMethod.Digest)),
+            Account(User("alice"), PasswordHash.of("alice", "s é"), setOf(LoginMethod.Basic), Regex("PhotoSync.*")),
+        )
         clientTest(authentication = Authentication(accounts, isSecure = true)) {
-            assertContains(expect(401, "OPTIONS /").all("WWW-Authenticate").joinToString(), "Basic")
+            val offers = expect(401, "OPTIONS /", "User-Agent: PhotoSync/1.0").all("WWW-Authenticate")
+            assertEquals(listOf("Basic"), offers.map { it.substringBefore(' ') })
             val basic = "Basic ${Base64.getEncoder().encodeToString("alice:s é".toByteArray())}"
             expect(200, "OPTIONS /", "Authorization: $basic")
             expect(201, "PUT /a.jpg", "Authorization: $basic", "X-OC-Mtime: 1700000000", body = "photo")

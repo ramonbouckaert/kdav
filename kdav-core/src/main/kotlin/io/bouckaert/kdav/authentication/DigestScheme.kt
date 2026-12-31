@@ -10,14 +10,15 @@ import java.time.InstantSource
 /** RFC 7616. The client proves that it knows the password without sending it. */
 internal class DigestScheme(accounts: Collection<Account>, clock: InstantSource) : AuthenticationScheme {
     private val accounts = accounts.filter { LoginMethod.Digest in it.methods }.associateBy { it.user.name }
-    private val algorithms =
-        DigestAlgorithm.entries.filter { this.accounts.values.any { account -> account.password[it] != null } }
     private val nonces = Nonces(clock)
 
-    override fun challenges(isStale: Boolean): List<String> = algorithms.map { algorithm ->
+    override fun challenges(accounts: Collection<Account>, isStale: Boolean): List<String> {
+        val passwords = accounts.filter { LoginMethod.Digest in it.methods }.map { it.password }
         val stale = if (isStale) ", stale=true" else ""
-        "$NAME realm=\"$REALM\", qop=\"auth\", nonce=\"${nonces.create()}\", " +
-            "algorithm=${algorithm.label}, charset=UTF-8$stale"
+        return DigestAlgorithm.entries.filter { passwords.any { password -> password[it] != null } }.map { algorithm ->
+            "$NAME realm=\"$REALM\", qop=\"auth\", nonce=\"${nonces.create()}\", " +
+                "algorithm=${algorithm.label}, charset=UTF-8$stale"
+        }
     }
 
     override fun check(request: ApplicationRequest, credentials: HttpAuthHeader): Login? {

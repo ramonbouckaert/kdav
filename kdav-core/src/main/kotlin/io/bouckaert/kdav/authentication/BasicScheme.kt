@@ -14,8 +14,10 @@ import java.util.Base64
 internal class BasicScheme(accounts: Collection<Account>, private val isSecure: Boolean) : AuthenticationScheme {
     private val accounts = accounts.filter { LoginMethod.Basic in it.methods }.associateBy { it.user.name }
 
-    override fun challenges(isStale: Boolean): List<String> =
-        if (isSecure && accounts.isNotEmpty()) listOf("$NAME realm=\"$REALM\", charset=\"UTF-8\"") else emptyList()
+    override fun challenges(accounts: Collection<Account>, isStale: Boolean): List<String> {
+        val isOffered = isSecure && accounts.any { LoginMethod.Basic in it.methods }
+        return if (isOffered) listOf("$NAME realm=\"$REALM\", charset=\"UTF-8\"") else emptyList()
+    }
 
     override fun check(request: ApplicationRequest, credentials: HttpAuthHeader): Login? {
         if (credentials !is HttpAuthHeader.Single) return null

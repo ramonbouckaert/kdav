@@ -99,12 +99,15 @@ internal class UserConfig(
     val authentication: Set<MethodName> = setOf(MethodName.Digest),
     /** Null if the user may do everything that their Linux user can. */
     val allow: List<RuleConfig>? = null,
+    /** A regular expression for the programs that are offered only the [authentication] of this user. */
+    val userAgent: String? = null,
 ) {
     fun account(): Account {
         require(authentication.isNotEmpty()) { "\"authentication\" is empty" }
         val user = User(name, SystemUser.find(linuxUser), allow?.map { it.rule() })
         val methods = authentication.mapTo(mutableSetOf()) { it.method }
-        return Account(user, PasswordHash(password.sha256, password.md5), methods)
+        val programs = userAgent?.let { parseRegex("userAgent", it) }
+        return Account(user, PasswordHash(password.sha256, password.md5), methods, programs)
     }
 }
 
@@ -117,16 +120,18 @@ internal class RuleConfig(val actions: Set<ActionName>, val paths: String? = nul
     }
 
     private fun pathPattern(text: String): Regex {
-        val pattern = try {
-            Regex(text, RegexOption.DOT_MATCHES_ALL) // names can have line breaks in them
-        } catch (e: PatternSyntaxException) {
-            throw IllegalArgumentException("\"paths\" is not a regular expression: ${e.description}", e)
-        }
+        val pattern = parseRegex("paths", text, RegexOption.DOT_MATCHES_ALL) // names can have line breaks in them
         // If it does not match this, nor could with more after it, it would allow nothing at all.
         val isPossible = pattern.toPattern().matcher("/").run { matches() || hitEnd() }
         require(isPossible) { "\"paths\" matches nothing, because every path starts with a slash" }
         return pattern
     }
+}
+
+private fun parseRegex(setting: String, text: String, vararg options: RegexOption): Regex = try {
+    Regex(text, options.toSet())
+} catch (e: PatternSyntaxException) {
+    throw IllegalArgumentException("\"$setting\" is not a regular expression: ${e.description}", e)
 }
 
 @Serializable

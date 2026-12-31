@@ -47,7 +47,7 @@ class ConfigTest {
     @Test
     fun `a user has a Linux user, authentication methods and restrictions`() {
         val rules = """{ "actions": ["read"], "paths": "/|/a\\.b/.*" }, { "actions": ["write", "write-acl"] }"""
-        val more = """, "authentication": ["basic", "digest"], "allow": [$rules]"""
+        val more = """, "authentication": ["basic", "digest"], "allow": [$rules], "userAgent": "App/.*""""
         val content = users(
             """{ "name": "alice", "linuxUser": "$self", $password }""",
             """{ "name": "bob", "linuxUser": "root", $password $more }""",
@@ -58,9 +58,11 @@ class ConfigTest {
         assertEquals(SystemUser.find(self).id, alice.user.systemUser!!.id)
         assertEquals(setOf(LoginMethod.Digest), alice.methods)
         assertNull(alice.user.allowed)
+        assertNull(alice.userAgent)
         assertEquals(hash.sha256, alice.password.sha256)
         assertEquals(0, bob.user.systemUser!!.id)
         assertEquals(LoginMethod.entries.toSet(), bob.methods)
+        assertEquals("App/.*", bob.userAgent!!.pattern)
         val (read, write) = bob.user.allowed!!
         assertEquals(setOf(Privilege.ReadContent, Privilege.ReadProperties), read.privileges)
         val paths = listOf("/", "/a.b/", "/a.b/x\ny", "/a", "/a-b/", "/c/a.b/").filter { read.paths!!.matches(it) }
@@ -119,6 +121,8 @@ class ConfigTest {
                 "\"paths\" is not a regular expression: Unclosed group",
             users(user(more = """, "allow": [{ "actions": ["read"], "paths": "photos/.*" }]""")) to
                 "every path starts with a slash",
+            users(user(more = """, "userAgent": "(a"""")) to
+                "\"userAgent\" is not a regular expression: Unclosed group",
             // Older versions had these. If they were ignored, the user could do everything.
             users(user(more = """, "deny": ["write"]""")) to "'deny'",
             users(user(more = """, "paths": "/"""")) to "'paths'",
