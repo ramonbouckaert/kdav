@@ -56,19 +56,14 @@ public class Authentication(
         return null
     }
 
-    /** The ways to log in for whoever uses the program [userAgent], or all if nobody has said that they use it. */
+    /** The ways to log in with the program [userAgent]. If some users have named it, these are only theirs. */
     private fun challenges(userAgent: String?, isStale: Boolean): List<String> {
         fun offers(accounts: Collection<Account>) = schemes.flatMap { it.challenges(accounts, isStale) }
 
-        // Anybody can send this, and an expression can take very long for a text that is made for that.
-        val program = userAgent?.take(MAX_USER_AGENT)
-        val itsUsers = accounts.filter { program != null && it.userAgent?.matches(program) == true }
-        // It can be empty if these users have only Basic and that is not secure. A 401 must offer something.
-        return offers(itsUsers).ifEmpty { offers(accounts) }
-    }
-
-    private companion object {
-        /** How many characters of a `User-Agent` count. */
-        const val MAX_USER_AGENT = 1000
+        val (withProgram, withAny) = accounts.partition { it.userAgent != null }
+        // A 401 must offer something, even if nobody can log in with this program.
+        return offers(withProgram.filter { it.allowsProgram(userAgent) })
+            .ifEmpty { offers(withAny) }
+            .ifEmpty { offers(accounts) }
     }
 }

@@ -2,6 +2,7 @@ package io.bouckaert.kdav.authentication
 
 import io.bouckaert.kdav.Account
 import io.bouckaert.kdav.LoginMethod
+import io.ktor.http.HttpHeaders
 import io.ktor.http.auth.HttpAuthHeader
 import io.ktor.server.request.ApplicationRequest
 import io.ktor.server.request.httpMethod
@@ -41,6 +42,7 @@ internal class DigestScheme(accounts: Collection<Account>, clock: InstantSource)
             return Login.Refused
         }
         val account = accounts[credentials.parameter("username")]
+            ?.takeIf { it.allowsProgram(request.headers[HttpHeaders.UserAgent]) }
         val password = account?.password?.get(algorithm)
         val target = algorithm.hash("${request.httpMethod.value}:$uri")
         // Done even if there is no such user, because otherwise the time taken would show it.

@@ -171,11 +171,12 @@ class PhotoSyncTest {
             Account(User("alice"), PasswordHash.of("alice", "s é"), setOf(LoginMethod.Basic), Regex("PhotoSync.*")),
         )
         clientTest(authentication = Authentication(accounts, isSecure = true)) {
-            val offers = expect(401, "OPTIONS /", "User-Agent: PhotoSync/1.0").all("WWW-Authenticate")
+            val program = "User-Agent: PhotoSync/1.0"
+            val offers = expect(401, "OPTIONS /", program).all("WWW-Authenticate")
             assertEquals(listOf("Basic"), offers.map { it.substringBefore(' ') })
             val basic = "Basic ${Base64.getEncoder().encodeToString("alice:s é".toByteArray())}"
-            expect(200, "OPTIONS /", "Authorization: $basic")
-            expect(201, "PUT /a.jpg", "Authorization: $basic", "X-OC-Mtime: 1700000000", body = "photo")
+            expect(200, "OPTIONS /", program, "Authorization: $basic")
+            expect(201, "PUT /a.jpg", program, "Authorization: $basic", "X-OC-Mtime: 1700000000", body = "photo")
         }
     }
 }

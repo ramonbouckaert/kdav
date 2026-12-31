@@ -99,7 +99,7 @@ internal class UserConfig(
     val authentication: Set<MethodName> = setOf(MethodName.Digest),
     /** Null if the user may do everything that their Linux user can. */
     val allow: List<RuleConfig>? = null,
-    /** A regular expression for the programs that are offered only the [authentication] of this user. */
+    /** A regular expression for the only programs that this user can log in with, or null for any. */
     val userAgent: String? = null,
 ) {
     fun account(): Account {

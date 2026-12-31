@@ -152,7 +152,7 @@ Each user has:
 | `linuxUser` | | The Linux user whose file permissions they have, and who will own the files they create |
 | `password` | | Run `kdav-server password <name>` to make this. Leave out `MD5` to refuse older clients that support nothing better |
 | `authentication` | `["digest"]` | How they can log in: `digest`, `basic` or both. `basic` sends the password itself, so it needs `behindHttpsProxy` |
-| `userAgent` | none | The program that this user logs in with, as a regular expression for its `User-Agent`. See [below](#programs-that-cannot-log-in) |
+| `userAgent` | any | The only program that this user can log in with, as a regular expression for its `User-Agent`. See [below](#programs-that-cannot-log-in) |
 | `allow` | everything | A list of [what they may do, and where](#limiting-what-users-can-do), as far as their Linux user can do it too |
 
 Users can give each other access to their files and folders, with a WebDAV client that supports RFC 3744. Everyone who
@@ -171,7 +171,7 @@ kdav reads it, and looks up the Linux users and their groups, only when it start
 Before somebody logs in, kdav does not know who it will be, so it offers all methods that any of the users has. Most
 programs choose the best one that they know, and that fails if this user has only `basic`. Others, like PhotoSync, give
 up if `digest` is offered too. If a user has `userAgent`, programs that it matches are offered only what is in the
-`authentication` of that user:
+`authentication` of that user, and the user cannot log in with any other program:
 
 ```json
 {
@@ -186,8 +186,11 @@ up if `digest` is offered too. If a user has `userAgent`, programs that it match
 - The expression has to match all of the `User-Agent`, and capital letters count. What a program sends is usually in the
   log of the proxy. Only the first 1000 characters count.
 - If it matches for several users, their methods are offered together.
-- This changes only what is offered. Users can still log in with any program, but only with their own methods, so others
-  may not get in with this one.
+- With another program, the user gets the same answer as for a wrong password. That includes browsers. Other programs are
+  not offered what only this user has in `authentication`, unless all users have `userAgent`.
+- Users without `userAgent` can log in with any program, but only with their own methods. So with a program that is
+  offered only `basic`, those who have only `digest` cannot log in.
+- A program can send any `User-Agent` that it wants, so this does not stop somebody who knows the password.
 
 ### Limiting what users can do
 
