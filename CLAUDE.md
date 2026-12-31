@@ -254,15 +254,21 @@ Rules that are easy to break:
   and programs ask for one thing after the other, and these classes ask for what comes next at the same time:
   - `QuotaAhead` for how much room there is, together with the first folder, for as long as programs need that.
   - `Folders` for lists. After a second, the kernel asks again for all folders on the way to a file, one by one, so this
-    asks for all of them up to the last one that was used (`askFor`).
-  - `Start` for a file's attributes and its first bytes, when a program opens it.
+    asks for all of them up to the last one that was used (`askFor`). If a program goes from one folder to the next, it
+    also asks for those that follow (`askAfter`).
+  - `Start` for a file's attributes and its first bytes, when a program opens it. `FilesAhead` does that for the files
+    that follow, if a program opens one after the other.
   - `ReadAhead` for the next part of a file. The kernel sends two reads at the same time, so they arrive in any order.
+
+  `Walk` guesses what follows, and how much of it a program needs within a second. `Succession` has the orders in which
+  programs go through a folder: GNOME Files starts with the last folder in it, to count what is in each.
 
   If several threads ask for the same file at the same time, `KernelView` sends one request for all of them.
 - This must not become a cache, because others can change files at any time. Answers are used within a second at most
   (`EarlyAnswer`), and lists until two seconds after all of them has arrived, which only `Listing` decides. With the
-  second of the kernel, that is three. Neither may be used if we have changed something since (`KernelView.change`), or
-  if there is a newer answer (`KernelView.hasNews`). Whatever changes files asks the server itself.
+  second of the kernel, that is three. After that, only the names in a list are still used, to guess what follows.
+  Neither may be used if we have changed something since (`KernelView.change`), or if there is a newer answer
+  (`KernelView.hasNews`). Whatever changes files asks the server itself.
 - The kernel asks about each file again after a second, and at once if a program wants to know whether it may execute a
   file and may not. GNOME Files does that with every file. So `Folders.find` rather waits for the list of the whole
   folder, but nobody knows how many questions follow. That is why `Folder.saved` compares what single answers would take

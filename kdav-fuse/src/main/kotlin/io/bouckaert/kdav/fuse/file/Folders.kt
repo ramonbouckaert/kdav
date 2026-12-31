@@ -1,11 +1,13 @@
 package io.bouckaert.kdav.fuse.file
 
+import io.bouckaert.kdav.fuse.client.Attributes
 import io.bouckaert.kdav.fuse.client.Status
 import io.bouckaert.kdav.fuse.client.StatusException
 import io.bouckaert.kdav.fuse.client.WebDavClient
 import io.bouckaert.kdav.fuse.client.folderOf
 import io.bouckaert.kdav.fuse.client.isIn
 import io.bouckaert.kdav.fuse.client.nameOf
+import io.bouckaert.kdav.fuse.client.pathIn
 import java.time.Duration
 import java.util.concurrent.CancellationException
 import kotlin.concurrent.thread
@@ -15,8 +17,8 @@ import kotlin.math.pow
  * Knows what the server has said about folders, and asks for it.
  *
  * The kernel asks about one path after the other, and has to wait for a round trip each time. The list of a folder has
- * the answers for all that is in it. So this rather asks for lists, if that does not take much longer. Each [Listing]
- * decides how long it can be used.
+ * the answers for all that is in it. So this rather asks for lists, if that does not take much longer, and also for
+ * those that a program probably needs next. Each [Listing] decides how long it can be used.
  */
 internal class Folders(
     private val client: WebDavClient,
@@ -39,6 +41,12 @@ internal class Folders(
          * answers to all questions take, but without the time for which programs have waited for lists.
          */
         private var saved = 0L
+
+        /** How programs go through the files in it. They often use only one, and the others can be large. */
+        val files = Walk(first = 0, now)
+
+        /** How programs go through the folders in it. */
+        val folders = Walk(first = 2, now)
 
         /** A program wants to know something about one of the files. */
         fun use() {
@@ -107,16 +115,42 @@ internal class Folders(
     }
 
     /** What is in the folder at [path], for a program that reads it and then closes this. This does not wait for it. */
-    @Synchronized
     fun list(path: String): Listing {
-        folderAt(path).used = now()
-        return ask(path, isRead = true)
+        val listing = synchronized(this) {
+            folderAt(path).used = now()
+            ask(path, isRead = true)
+        }
+        askAfter(path)
+        return listing
+    }
+
+    /** A program uses the folder at [path]. If it goes from one to the next, this asks for those that it needs soon. */
+    private fun askAfter(path: String) {
+        if (path == "/") return // there are no others next to it
+        for (next in next(path, Folder::folders, Listing::folders).keys) ask(next)
+    }
+
+    /**
+     * The files that a program may open soon if it opens the one at [path] now, by their paths. This has the attributes
+     * of the last list, however old that is.
+     */
+    fun filesAfter(path: String): Map<String, Attributes> = next(path, Folder::files, Listing::files)
+
+    private fun next(path: String, walk: Folder.() -> Walk, order: Listing.() -> Succession): Map<String, Attributes> {
+        val parent = folderOf(path)
+        val (folder, listing) = synchronized(this) { folders[parent]?.let { it to it.listing } } ?: return emptyMap()
+        // Finding out the order can take a while for a large folder, so nobody else waits for that.
+        val names = folder.walk().next(nameOf(path), listing?.takeIf { it.isComplete }?.order())
+        return names.mapNotNull { name -> listing?.lastOf(name)?.let { pathIn(parent, name) to it } }.toMap()
     }
 
     /** What there is at [path]. Fails if the server does not say that. */
     fun find(path: String): Found {
         // The kernel asks for the first folder on the way to any other, so that does not mean anything.
-        if (path != "/") synchronized(this) { folderAt(folderOf(path)).use() }
+        if (path != "/") {
+            synchronized(this) { folderAt(folderOf(path)).use() }
+            askAfter(folderOf(path))
+        }
         return placesOf(path).firstNotNullOfOrNull { it.find() } ?: run {
             // Another list would not say more than a new one, even if that is still on its way.
             if (placesOf(path).none { it.listing.isNew }) askFor(path)
@@ -208,14 +242,25 @@ internal class Folders(
     fun await(folder: String) =
         synchronized(this) { arriving.filter { it.path.isIn(folder) } }.forEach { it.awaitEnd() }
 
-    /** Forgets lists that are too old. */
+    /**
+     * Forgets lists that are too old. For a while, some of them are still needed to know what comes next, but not if
+     * they are large.
+     */
     @Synchronized
     fun forgetOld() {
-        for (folder in folders.values) folder.listing = folder.listing?.takeIf { it.isNew || it.isCurrent }
+        var room = MAX_FILES
+        for (folder in folders.sequencedValues().reversed()) {
+            val listing = folder.listing?.takeUnless { it.isNew || it.isCurrent } ?: continue
+            if (listing.count <= room && now() - listing.time < REMEMBERED) room -= listing.count
+            else folder.listing = null
+        }
     }
 
     private companion object {
         const val MAX_FOLDERS = 256
+
+        /** In all lists that are too old. */
+        const val MAX_FILES = 20_000
 
         /** After this, a program is not likely to go on where it was. */
         val REMEMBERED = Duration.ofMinutes(10).toNanos()

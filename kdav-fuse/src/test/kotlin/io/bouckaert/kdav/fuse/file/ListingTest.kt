@@ -268,6 +268,8 @@ class ListingTest {
             assertEquals(Duration.ofMillis(5).toNanos(), found.time, "when the server was asked")
         }
         assertNull(assertNotNull(listing.find("other")).attributes, "there is no such file")
+        assertEquals(files.first().second, listing.lastOf("folder"))
+        assertNull(listing.lastOf("other"))
     }
 
     /** Some datasets find a file by several names. The server then says only the one that is stored. */
@@ -276,6 +278,7 @@ class ListingTest {
         val listing = listing(listOf("ÄÖ ﬁ ß" to Attributes(), "a" to Attributes()))
         for (name in listOf("A\u0308Ö ﬁ ß", "äö ﬁ ß", "ÄÖ FI ß", "ÄÖ ﬁ SS", "A")) {
             assertNull(listing.find(name), name)
+            assertNull(listing.lastOf(name), name)
         }
         assertNotNull(listing.find("ÄÖ ﬁ ß")?.attributes)
     }
@@ -325,6 +328,7 @@ class ListingTest {
         pass(1)
         assertEquals(emptyList(), known())
         assertFalse(listing.isCurrent)
+        assertNotNull(listing.lastOf("b"), "to guess what a program needs next, old ones are good enough")
     }
 
     /** Otherwise it would stop just before the end when a program has found most files, and would then be lost. */

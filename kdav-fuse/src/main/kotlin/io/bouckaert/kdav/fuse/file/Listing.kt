@@ -71,6 +71,19 @@ internal class Listing(
     var count = 0
         private set
 
+    /** In which order programs may use the files in here, and the folders. Only for a list that [isComplete]. */
+    val files by lazy { successionOf { it.isFile } }
+    val folders by lazy { successionOf { it.isFolder } }
+
+    private fun successionOf(isIncluded: (Attributes) -> Boolean): Succession {
+        val names = mutableListOf<String>()
+        forEachFrom(0) { entry ->
+            if (entry.name !in DOTS && isIncluded(entry.attributes)) names += entry.name
+            true
+        }
+        return Succession(names)
+    }
+
     /**
      * Adds everything that [read] finds, until it returns or fails. The folder itself has an empty name. After [MANY]
      * files, this waits until somebody wants more, and fails if that takes too long.
@@ -188,6 +201,10 @@ internal class Listing(
             else -> null
         }
     }
+
+    /** The attributes of the file with this [name], however old they are, or null if it is not here. */
+    fun lastOf(name: String): Attributes? =
+        lock.withLock { entries.like(name)?.takeIf { it.name == name }?.attributes }
 
     /** Whether nothing is missing. */
     val isComplete: Boolean get() = lock.withLock { hasEnded && failure == null }

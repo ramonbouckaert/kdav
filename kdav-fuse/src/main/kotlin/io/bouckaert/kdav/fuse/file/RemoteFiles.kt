@@ -22,6 +22,7 @@ internal class RemoteFiles(
 ) : AutoCloseable {
     private val quotaAhead = QuotaAhead(client, kernel, now)
     private val folders = Folders(client, kernel, now)
+    private val filesAhead = FilesAhead(client, kernel, folders, now)
 
     /** Files by their paths. */
     private val open = HashMap<String, OpenFile>()
@@ -75,9 +76,12 @@ internal class RemoteFiles(
         settle(path)
         val change = kernel.change
         if (!isAppending) kernel.requireTold(path)
-        var start: Start? = null
+        var ahead = if (isWritable) null else filesAhead.open(path)
+        var start = ahead
         val opened = kernel.checkOpened(path, needsSize = !isAppending) { told ->
-            start = if (told == null) null else startFor(path, told, isWritable)
+            start = if (told == null) null else ahead ?: startFor(path, told, isWritable)
+            // If this is asked again, that answer was too old.
+            ahead = null
             val attributes = start?.await()?.attributes?.copy(isExecutable = told?.isExecutable == true)
             if (attributes == null) folders.find(path) else Found(attributes, now())
         }
@@ -320,6 +324,7 @@ internal class RemoteFiles(
         synchronized(starts) {
             starts.removeIf { start -> (!start.isCurrent).also { isOld -> if (isOld) start.forget() } }
         }
+        filesAhead.forgetOld()
         folders.forgetOld()
         synchronized(open) { open.values.flatMap { it.handles } }.forEach { it.forgetOld() }
         return blocks.forgetUnneeded()

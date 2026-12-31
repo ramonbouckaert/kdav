@@ -302,6 +302,8 @@ the computer to see the files too, which `/etc/fuse.conf` has to allow. `man mou
   programs on the same computer.
 - Programs get the first files of a large folder while the rest is still on its way. If the connection is lost then, or
   if somebody else moves the folder, they get an error, because the list would not be complete.
+- If a program goes through the files or folders of a folder one after the other, it asks for the next ones before the
+  program needs them, because each question to a server that is far away takes a while.
 - While a program reads a file, it gets only one version of it. If somebody else changes the file in the meantime, the
   program gets the error “Stale file handle”, unless the file has only become longer.
 - If the connection is lost, programs wait for up to a minute, and then get an error. If something that a program has

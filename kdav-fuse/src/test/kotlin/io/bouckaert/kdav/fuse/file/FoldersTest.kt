@@ -224,6 +224,49 @@ class FoldersTest {
         assertTrue(now - start < Duration.ofMillis(300 * 40).toNanos() * 5 / 2, "$requests")
     }
 
+    // What a program needs next
+
+    /** In the order in which the server lists them, which is not that of the alphabet. */
+    private fun createFolders(count: Int): List<String> {
+        create(*Array(count) { "/$it/" })
+        return read("/")
+    }
+
+    @Test
+    fun `a program that goes through folders finds the next ones there`() {
+        val names = createFolders(20)
+        assertEquals((0..2).map { "LIST /${names[it]}/" }.sorted(), asked(3) { read("/${names[0]}") })
+        pass(100)
+        assertEquals((3..9).map { "LIST /${names[it]}/" }.sorted(), asked(7) { read("/${names[1]}") })
+        pass(100)
+        assertEquals(listOf("LIST /${names[10]}/"), asked(1) { read("/${names[2]}") })
+        // It goes somewhere else, which is not next to the last one in any order.
+        val order = Succession(names)
+        val other = names.drop(11).first { order.after(names[2], it) == null && order.startingWith(it).none() }
+        assertEquals(listOf("LIST /$other/"), asked(1) { read("/$other") })
+    }
+
+    /** `git status` has a list of its own, and only looks at each file. */
+    @Test
+    fun `a program can also go through folders without listing them`() {
+        create("/a/", "/b/", "/c/", "/d/", "/a/x", "/b/x", "/c/x", "/d/x")
+        read("/")
+        val requests = asked(4) { for (folder in "ab") assertTrue(has("/$folder/x")) }
+        assertEquals("abcd".map { "LIST /$it/" }, requests)
+        assertEquals(emptyList(), asked { for (folder in "cd") assertTrue(has("/$folder/x")) })
+    }
+
+    /** The list would be too old when the program gets there. */
+    @Test
+    fun `a slow program gets nothing ahead`() {
+        val names = createFolders(5)
+        read("/${names[0]}")
+        pass(1500)
+        assertEquals(listOf("LIST /${names[1]}/"), asked(1) { read("/${names[1]}") })
+        Thread.sleep(100)
+        assertEquals(1, requests.size)
+    }
+
     // What changes
 
     @Test
@@ -267,5 +310,26 @@ class FoldersTest {
         second.allEntries()
         pass(1000)
         assertNotSame(second, folders.list("/d"))
+    }
+
+    // What is remembered
+
+    @Test
+    fun `only the last lists are kept for a while, and only if they are small`() {
+        val names = createFolders(5)
+        fun isKnown(): Boolean {
+            // The first two that are next to each other show whether the order is still known.
+            asked { read("/${names[0]}") }
+            pass(500)
+            read("/${names[1]}")
+            Thread.sleep(100)
+            return "LIST /${names[2]}/" in requests
+        }
+        pass(60_000)
+        folders.forgetOld()
+        assertTrue(isKnown())
+        pass(600_000)
+        folders.forgetOld()
+        assertFalse(isKnown())
     }
 }
