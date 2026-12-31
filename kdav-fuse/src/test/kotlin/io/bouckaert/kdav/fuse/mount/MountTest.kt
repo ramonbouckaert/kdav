@@ -388,6 +388,25 @@ abstract class MountTest(codings: List<Coding>) {
         assertEquals("one, two, three", shell("cat a"))
     }
 
+    /**
+     * GNOME Files makes thumbnails in a sandbox, in which only that one file is mounted. The kernel then opens it
+     * without its name, like here, and cannot look for it again.
+     */
+    @Test
+    fun `a file can be opened without its name`() {
+        repeat(1500) { directory.resolve("$it").writeText("$it") }
+        val script = """
+            |import os, sys
+            |def text(place):
+            |    with open(f'/proc/self/fd/{place}') as file: return file.read()
+            |places = {name: os.open(name, os.O_PATH) for name in os.listdir() if int(name) % 50 == 0}
+            |assert len(places) == 30 and all(text(place) == name for name, place in places.items())
+            |with open(sys.argv[1] + '/0', 'w') as file: file.write('another one')
+            |assert text(places['0']) == 'another one'
+        """.trimMargin()
+        assertEquals("", shell("ls -l > /dev/null; python3 -c \"$script\" $directory"))
+    }
+
     @Test
     fun `several programs can add to a file`() {
         directory.resolve("log").writeText("0\n")

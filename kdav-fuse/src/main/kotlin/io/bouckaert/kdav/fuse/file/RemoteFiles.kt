@@ -67,22 +67,29 @@ internal class RemoteFiles(
         kernel.toldInList(pathIn(folder, entry.name), Found(entry.attributes, listing.time), listing.change)
     }
 
-    /** Opens a file, and deletes what is in it if [clears]. */
-    fun open(path: String, isWritable: Boolean, isAppending: Boolean = false, clears: Boolean = false): Handle {
+    /** Opens a file for the thread [caller], and deletes what is in it if [clears]. */
+    fun open(
+        path: String,
+        isWritable: Boolean,
+        isAppending: Boolean = false,
+        clears: Boolean = false,
+        caller: Int = KernelView.UNKNOWN,
+    ): Handle {
         if (clears) {
             val handle = add(path, attributes = null, kernel.change, isWritable, isDirect = isAppending)
             return handle.also { orClose(it) { it.file.resize(0) } }
         }
         settle(path)
         val change = kernel.change
-        if (!isAppending) kernel.requireTold(path)
+        if (!isAppending) kernel.requireTold(path, caller)
         var ahead = if (isWritable) null else filesAhead.open(path)
         var start = ahead
-        val opened = kernel.checkOpened(path, needsSize = !isAppending) { told ->
-            start = if (told == null) null else ahead ?: startFor(path, told, isWritable)
+        val opened = kernel.checkOpened(path, needsSize = !isAppending, caller) { told ->
+            start = ahead ?: told?.let { startFor(path, it, isWritable) }
             // If this is asked again, that answer was too old.
             ahead = null
-            val attributes = start?.await()?.attributes?.copy(isExecutable = told?.isExecutable == true)
+            // That does not say whether the file can be executed.
+            val attributes = told?.let { start?.await()?.attributes?.copy(isExecutable = it.isExecutable) }
             when {
                 attributes != null -> Found(attributes, now())
                 isWritable || told == null || !told.isFile || kernel.hasAll(path, told) -> folders.find(path)

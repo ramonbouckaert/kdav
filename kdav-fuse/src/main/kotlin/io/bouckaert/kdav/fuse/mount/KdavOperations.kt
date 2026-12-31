@@ -26,6 +26,8 @@ internal class KdavOperations(
     private val files: RemoteFiles,
     private val identity: Identity,
     private val log: Log,
+    /** Says which thread the kernel is asking for. */
+    private val caller: () -> Int,
 ) : FuseOperations {
     private val handles = Table<Handle>()
     private val listings = Table<OpenFolder>()
@@ -116,7 +118,7 @@ internal class KdavOperations(
     override fun open(path: String, fi: FileInfo) = answer(path) {
         val flags = fi.flags
         val isAppending = flags has O_APPEND
-        fi.set(files.open(path, isWritable = flags.canWrite, isAppending, clears = flags has O_TRUNC))
+        fi.set(files.open(path, isWritable = flags.canWrite, isAppending, clears = flags has O_TRUNC, caller()))
     }
 
     override fun create(path: String, mode: Int, fi: FileInfo) = answer(path) {

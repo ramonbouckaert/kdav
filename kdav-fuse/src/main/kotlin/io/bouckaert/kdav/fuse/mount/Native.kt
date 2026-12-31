@@ -4,8 +4,11 @@ import org.cryptomator.jfuse.api.FileInfo
 import org.cryptomator.jfuse.api.Fuse
 import org.cryptomator.jfuse.api.Stat
 import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.reflect.Field
@@ -20,6 +23,7 @@ private const val WRITE_PAGE = 1
 private const val DIRECT_IO = 2
 private const val KEEP_CACHE = 4
 private const val STAT_BLOCKS = 64L
+private const val CONTEXT_THREAD = 16L
 
 /** In bytes, whatever the file system uses. */
 private const val STAT_BLOCK = 512
@@ -65,6 +69,19 @@ internal fun findLibfuse(names: List<String> = listOf("libfuse3.so.4", "libfuse3
     if (names.none(::load)) return null
     val files = Path.of("/proc/self/maps").readLines().map { "/" + it.substringAfter('/', "") }
     return files.first { it.substringAfterLast('/').startsWith("libfuse3.so") }
+}
+
+/**
+ * Returns what says for which thread the kernel is asking, while we answer that. It is 0 if that is in a container of
+ * which we know nothing.
+ */
+internal fun findCaller(libfuse: String): () -> Int {
+    val function = SymbolLookup.libraryLookup(Path.of(libfuse), Arena.global()).find("fuse_get_context").orElseThrow()
+    val context = Linker.nativeLinker().downcallHandle(function, FunctionDescriptor.of(ADDRESS))
+    return {
+        val memory = context.invoke() as MemorySegment
+        memory.reinterpret(CONTEXT_THREAD + JAVA_INT.byteSize()).get(JAVA_INT, CONTEXT_THREAD)
+    }
 }
 
 private fun load(library: String): Boolean = try {

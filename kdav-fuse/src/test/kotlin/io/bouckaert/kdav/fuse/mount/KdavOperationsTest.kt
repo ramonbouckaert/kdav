@@ -25,6 +25,7 @@ class KdavOperationsTest {
     private val errno = Fuse.builder().errno()
     private val operations = KdavOperations(
         errno, RemoteFiles(WebDavClient(server.url)), Identity(uid = 5, gid = 6, umask = 0), Log(PrintStream(output)),
+        caller = { 0 },
     )
 
     @AfterTest

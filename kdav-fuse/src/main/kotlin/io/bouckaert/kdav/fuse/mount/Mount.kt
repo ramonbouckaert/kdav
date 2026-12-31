@@ -11,8 +11,9 @@ internal class Mount(
     private val identity: Identity = Identity.current(),
 ) : AutoCloseable {
     private val fuse: Fuse = Fuse.builder().run {
-        setLibraryPath(findLibfuse() ?: throw FuseMountFailedException("libfuse 3 is not installed"))
-        build(KdavOperations(errno(), files, identity, Log()))
+        val libfuse = findLibfuse() ?: throw FuseMountFailedException("libfuse 3 is not installed")
+        setLibraryPath(libfuse)
+        build(KdavOperations(errno(), files, identity, Log(), findCaller(libfuse)))
     }
 
     /** Starts to show them in [folder], as the file system [name] with more [options] of libfuse. */

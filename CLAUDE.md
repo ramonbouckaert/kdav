@@ -235,7 +235,9 @@ Rules that are easy to break:
 - If a file is not what the kernel knows when a program opens it, that is `Failure.Stale`: the kernel looks for it again
   and opens it, but only once, and then the program gets the error. So the second time, the file is opened without what
   the kernel knows (`Handle.isDirect`). That needs a look in between (`KernelView.refuseOnce`), because a file that has
-  been replaced is first opened by the name to which libfuse has moved it.
+  been replaced is first opened by the name to which libfuse has moved it. The kernel cannot look if a program opens a
+  file without its name (`/proc/self/fd/5`, or mounted alone in a sandbox, as for thumbnails in GNOME Files). So it is
+  also opened if the same thread asks twice (`findCaller`).
 - If a read is refused because there is another version, we may just be making that, and the answer is not here yet. So
   `Handle.read` first waits for the `OpenFile`, and keeps it until the program has got something. A `Handle` that is
   added after a change has missed that (`OpenFile.add`).

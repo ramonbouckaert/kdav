@@ -174,6 +174,26 @@ class KernelViewTest {
         repeat(3) { assertStale { view.requireTold("/.fuse_hidden1") } }
     }
 
+    /** Without its name, the kernel cannot look for it again. It only opens it again at once, for the same thread. */
+    @Test
+    fun `a file that is opened without its name is refused only once`() {
+        for (first in listOf(1, 2)) assertStale { view.requireTold("/a", first) }
+        for (second in listOf(1, 2)) {
+            view.requireTold("/a", second)
+            val opened = view.checkOpened("/a", caller = second) { told -> find(old).also { assertNull(told) }() }
+            assertEquals(old to false, opened.attributes to opened.isTold)
+        }
+        assertStale { view.requireTold("/a", 3) }
+        pass(Duration.ofSeconds(3))
+        repeat(2) { assertStale { view.requireTold("/a", KernelView.UNKNOWN) } }
+        assertStale { view.requireTold("/a", 1) }
+        // The kernel knows an older version.
+        view.tell("/b", find(old))
+        pass(Duration.ofMillis(100))
+        assertStale { view.checkOpened("/b", caller = 1) { find(new)() } }
+        assertFalse(view.checkOpened("/b", caller = 1) { find(new)() }.isTold)
+    }
+
     /** To replace an open file, libfuse moves it away first. */
     @Test
     fun `the kernel looks again if a file has gone`() {

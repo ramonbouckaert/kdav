@@ -33,6 +33,9 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         /** When the kernel was last told to look for the file again, because it was about to open another version. */
         var refused: Long? = null
 
+        /** The threads to which that was said. */
+        val refusedTo = HashSet<Int>()
+
         /** Whether it has done that. */
         var isSoughtAgain = false
         var cached: String? = null
@@ -192,11 +195,12 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
 
     /**
      * The kernel opens the file at [path], for which it uses the size that it knows. If we do not know which one that
-     * is, this has it look for the file again. If we have changed the file, it is certainly another one.
+     * is, this has it look for the file again. If we have changed the file, it is certainly another one. The thread
+     * that opens it is the [caller], if that is not [UNKNOWN].
      */
     @Synchronized
-    fun requireTold(path: String) {
-        if (known[path]?.takeIf { it.isTold }?.attributes == null) refuseOnce(path)
+    fun requireTold(path: String, caller: Int = UNKNOWN) {
+        if (known[path]?.takeIf { it.isTold }?.attributes == null) refuseOnce(path, caller)
     }
 
     /**
@@ -208,17 +212,22 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
      * the file, it is opened nevertheless. For a program that only adds something to the file, the size does not
      * matter, so without [needsSize] this is no reason to fail.
      */
-    fun checkOpened(path: String, needsSize: Boolean = true, find: (told: Attributes?) -> Found): Opened {
+    fun checkOpened(
+        path: String,
+        needsSize: Boolean = true,
+        caller: Int = UNKNOWN,
+        find: (told: Attributes?) -> Found,
+    ): Opened {
         val told = synchronized(this) { known[path]?.takeIf { it.isTold }?.attributes }
         val attributes = try {
             find(path) { find(told) }
         } catch (e: StatusException) {
             // To replace an open file, libfuse first moves it away. The kernel waits until the new one is there.
-            if (e.status == Status.NOT_FOUND) refuse(path)
+            if (e.status == Status.NOT_FOUND) refuse(path, caller)
             throw e
         }
         val isTold = told != null && told.size == attributes.size && told.modified == attributes.modified
-        if (isTold) setTold(path, attributes) else if (needsSize) refuseOnce(path)
+        if (isTold) setTold(path, attributes) else if (needsSize) refuseOnce(path, caller)
         return Opened(attributes, isTold)
     }
 
@@ -226,17 +235,24 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
      * Has the kernel look for the file at [path] again, unless it has just done that, for this program or another one.
      * It has not if it opens a file that has been replaced: it gets that with the name to which libfuse has moved it,
      * and then has to look for the first name.
+     *
+     * But it never looks if a program opens a file without its name, such as `/proc/self/fd/5`, or one that is mounted
+     * alone, as in the sandbox where GNOME Files makes thumbnails. Then it only tries again at once, for the same
+     * [caller], and that really wants this file.
      */
     @Synchronized
-    private fun refuseOnce(path: String) {
+    private fun refuseOnce(path: String, caller: Int) {
         val entry = known[path]
-        val refused = entry?.refused
-        if (refused == null || !entry.isSoughtAgain || now() - refused >= REFUSED) refuse(path)
+        if (entry?.isRefused != true || !entry.isSoughtAgain && caller !in entry.refusedTo) refuse(path, caller)
     }
 
+    private val Known.isRefused: Boolean get() = refused?.let { now() - it < REFUSED } == true
+
     @Synchronized
-    private fun refuse(path: String): Nothing {
+    private fun refuse(path: String, caller: Int): Nothing {
         val entry = known.getOrPut(path, ::Known)
+        if (!entry.isRefused) entry.refusedTo.clear()
+        if (caller != UNKNOWN) entry.refusedTo += caller
         entry.refused = now()
         entry.isSoughtAgain = false
         throw FileException(Failure.Stale)
@@ -302,20 +318,22 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
         return entry != null && attributes.size in 1..entry.count
     }
 
-    private companion object {
-        const val MAX_FILES = 4096
-        const val TRIES = 2
+    companion object {
+        /** Stands for a thread that Linux does not tell us, because it is in a container. */
+        const val UNKNOWN = 0
+        private const val MAX_FILES = 4096
+        private const val TRIES = 2
 
         /** For how long the answer to one question is that to the next one too, because one program asks both. */
-        val RECENT = Duration.ofMillis(20).toNanos()
+        private val RECENT = Duration.ofMillis(20).toNanos()
 
         /** For how long the kernel gets what we have made of a file, before the server is asked. */
-        val OURS = Duration.ofMillis(500).toNanos()
+        private val OURS = Duration.ofMillis(500).toNanos()
 
         /** How long it can take until the kernel has looked for a file again and opens it. */
-        val REFUSED = Duration.ofSeconds(3).toNanos()
+        private val REFUSED = Duration.ofSeconds(3).toNanos()
 
         /** For how long the kernel does not ask again. */
-        val KEPT = Duration.ofSeconds(1).toNanos()
+        private val KEPT = Duration.ofSeconds(1).toNanos()
     }
 }
