@@ -246,12 +246,6 @@ class KernelViewTest {
         assertEquals(false, view.isFolder("/a"))
         assertTrue(view.hasSize("/a", 5))
         assertEquals(old, view.checkOpened("/a") { old.also { _ -> assertEquals(listed, it) } }.attributes)
-        // The answer to that question has more, and must not be lost.
-        view.tell("/a", find(old))
-        view.toldInList("/a", listed, view.change)
-        assertEquals(old, view.find("/a", find(new)))
-        pass(Duration.ofMillis(20))
-        view.toldInList("/a", listed, view.change)
         view.toldInList("/a", listed, view.change)
         assertEquals(new, view.find("/a", find(new)))
         // The list can be older than what we have done since.
@@ -259,6 +253,25 @@ class KernelViewTest {
         view.changed("/a", new)
         view.toldInList("/a", listed, before)
         assertEquals(new, view.known("/a"))
+    }
+
+    /** With an older list, the file would go back to how it was, and the kernel would cut it off there. */
+    @Test
+    fun `a list has nothing new about files that we know something newer about`() {
+        fun isKnown(path: String, action: () -> Unit): Boolean {
+            pass(Duration.ofMillis(1))
+            val change = view.change
+            val time = now
+            pass(Duration.ofMillis(1))
+            action()
+            return view.hasNews(path, change, time)
+        }
+        assertFalse(isKnown("/a") { })
+        assertTrue(isKnown("/a") { view.tell("/a", find(old)) })
+        assertFalse(isKnown("/a") { view.tell("/b", find(old)) }, "that was before the list")
+        assertTrue(isKnown("/a") { view.changed("/a") })
+        assertTrue(isKnown("/d/a") { view.gone("/d") })
+        assertFalse(isKnown("/a") { view.toldInList("/a", old, view.change) }, "another list can be as old")
     }
 
     @Test

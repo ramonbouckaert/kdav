@@ -80,6 +80,14 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     fun hasChanged(path: String, change: Long): Boolean = forgotten > change ||
         generateSequence(path, ::folderOf).takeWhile { it != "/" }.any { (known[it]?.change ?: 0) > change }
 
+    /**
+     * Whether we know anything about what is at [path] that can be newer than a list for which we asked at that
+     * [change] and [time]: a change of our own, or an answer about this file alone.
+     */
+    @Synchronized
+    fun hasNews(path: String, change: Long, time: Long): Boolean =
+        hasChanged(path, change) || known[path]?.let { !it.isFromList && it.time >= time } == true
+
     /** The attributes of what is at [path], which [find] asks for unless that was done for the same system call. */
     fun find(path: String, find: () -> Attributes): Attributes = find(path, RECENT, find)
 
@@ -169,8 +177,7 @@ internal class KernelView(private val now: () -> Long = System::nanoTime) {
     @Synchronized
     fun toldInList(path: String, attributes: Attributes, change: Long) {
         val entry = known.getOrPut(path, ::Known)
-        // The answer to a question about the file itself has more, and is as good for as long as it is used.
-        if (entry.change > change || entry.isTold && !entry.isFromList && entry.isYounger(RECENT)) return
+        if (entry.change > change) return
         entry.set(attributes)
         entry.isTold = true
         entry.isFromList = true

@@ -168,13 +168,7 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
         assertEquals("HELLO world", reader.read(0, 20))
         assertEquals("HELLO world", writer.read(0, 20))
         writer.write("!", 11)
-        val sizes = buildMap {
-            files.list("/").forEachFrom(0) { name, attributes, _ ->
-                put(name, attributes.size)
-                true
-            }
-        }
-        assertEquals(12, sizes["a"])
+        assertEquals(12, files.list("/").allEntries().last { it.name == "a" }.attributes.size)
         files.close(reader)
         files.close(writer)
     }
@@ -849,9 +843,8 @@ abstract class RemoteFilesTest(codings: List<Coding>) {
     private fun list(path: String = "/") {
         now += Duration.ofSeconds(2).toNanos()
         val listing = files.list(path)
-        listing.forEachFrom(0) { name, attributes, _ ->
-            files.toldInList(path, listing, name, attributes)
-            true
+        for (entry in listing.allEntries()) if (files.isCurrent(path, listing, entry)) {
+            files.toldInList(path, listing, entry)
         }
     }
 

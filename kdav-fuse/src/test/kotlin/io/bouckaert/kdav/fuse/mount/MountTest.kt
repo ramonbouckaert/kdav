@@ -9,6 +9,7 @@ import java.io.RandomAccessFile
 import java.io.SyncFailedException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -16,6 +17,8 @@ import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.fileSize
@@ -176,6 +179,34 @@ abstract class MountTest(codings: List<Coding>) {
         directory.resolve("d").createDirectory()
         assertEquals((names + "d").toSet(), folder.listDirectoryEntries().map { it.name }.toSet())
         assertEquals(". ..", shell("ls -a -U | grep '^\\.' | sort | tr '\\n' ' '"))
+    }
+
+    @Test
+    fun `a program gets the first names of a large folder while the rest is on its way`() {
+        val names = (1..1200).map { "file $it" }
+        for (name in names) directory.resolve(name).createFile()
+        val goesOn = CountDownLatch(1)
+        var hasWaited = false
+        server.beforeMore = { hasWaited = !goesOn.await(20, TimeUnit.SECONDS) || hasWaited }
+        Files.newDirectoryStream(folder).use { list ->
+            val files = list.iterator()
+            val first = files.next().name
+            goesOn.countDown()
+            assertEquals(names.toSet(), files.asSequence().map { it.name }.toSet() + first)
+        }
+        assertFalse(hasWaited, "there was nothing before the end")
+    }
+
+    @Test
+    fun `a program is told if the rest of a large folder is lost`() {
+        repeat(1200) { directory.resolve("file $it").createFile() }
+        server.beforeMore = { error("The disk is gone") }
+        val found = mutableListOf<Path>()
+        Files.newDirectoryStream(folder).use { list ->
+            assertFailsWith<DirectoryIteratorException> { list.forEach(found::add) }
+        }
+        assertTrue(found.size in 1..<1200, "${found.size}")
+        assertContains(shell("ls"), "Input/output error")
     }
 
     @Test

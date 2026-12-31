@@ -8,10 +8,12 @@ import io.bouckaert.kdav.fuse.client.Attributes
  */
 fun main() {
     val listing = Listing()
-    repeat(400_000) {
-        listing.add("a file with a name of 32 " + "$it".padStart(7, '0'), Attributes(size = it.toLong()))
+    listing.fill { found ->
+        repeat(400_000) {
+            found("a file with a name of 32 " + "$it".padStart(7, '0'), Attributes(size = it.toLong()))
+        }
     }
     var sum = 0L
-    listing.forEachFrom(0) { _, attributes, _ -> true.also { sum += attributes.size } }
-    println("${listing.count} files with $sum bytes")
+    listing.forEachFrom(0) { entry -> true.also { sum += entry.attributes.size } }
+    println("${listing.count - 2} files with $sum bytes")
 }

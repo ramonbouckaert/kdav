@@ -202,7 +202,7 @@ those, or anything that happens for each request. The packages know only those b
 - `client` is WebDAV with Java's `HttpClient`, which has HTTP/3. `WebDavClient` has a method for each kind of request,
   and the rest of the package is what that needs.
 - `file` is what makes a file system of it. `RemoteFiles` has the operations, `OpenFile` is a file that programs have
-  open, and `Handle` is one of these programs.
+  open, and `Handle` is one of these programs. `Folders` asks for lists, and programs read a `Listing` while it arrives.
 - `mount` is FUSE. `KdavOperations` translates between the kernel and `RemoteFiles`, and `Native` has what jFUSE lacks,
   by reflection and offsets into the structures of libfuse. Check these after every update of jFUSE.
 - `sleep` knows none of these. `SleepWatch` hears from logind when the computer goes to sleep, through libsystemd and
@@ -273,6 +273,14 @@ Rules that are easy to break:
   again.
 - For a folder, the kernel must get all attributes with the names. If it has to ask for each file, `ls -l` takes minutes
   in a large folder. Tests count requests for this (`TestServer.requestsOf`).
+- The kernel can want the next part of a list long after that has arrived, and then the attributes in it can be older
+  than what it knows. A file would look cut off with them. So `RemoteFiles.isCurrent` decides whether it gets them,
+  which is never more than two seconds later. With only the name, the kernel goes on with what it knows, or asks.
+- Each `Listing` has a thread of its own that reads it, so that a slow program does not hold up the connection. If the
+  rest is lost, programs get an error after the last file that has arrived, never just the end: they would delete the
+  others from a copy. Until the server has said that there is such a folder, nothing is in the list, not even `.`.
+- The server cannot go on with a list if the folder is moved. So a move first waits for those that programs here are
+  reading (`Folders.await`).
 
 ## Tests
 

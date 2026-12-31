@@ -7,6 +7,10 @@ import io.bouckaert.kdav.User
 import io.bouckaert.kdav.awaitUntil
 import io.bouckaert.kdav.compression.Coding
 import io.bouckaert.kdav.fuse.client.WebDavClient
+import io.bouckaert.kdav.storage.Member
+import io.bouckaert.kdav.storage.Part
+import io.bouckaert.kdav.storage.ResourcePath
+import io.bouckaert.kdav.storage.ResourceStore
 import io.bouckaert.kdav.storage.zfs.ZfsStore
 import io.bouckaert.kdav.testRoot
 import io.bouckaert.kdav.webDav
@@ -22,6 +26,8 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.request.uri
 import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.runBlocking
 import java.net.URI
 import java.nio.file.Files
@@ -29,6 +35,21 @@ import java.nio.file.Path
 import java.time.InstantSource
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertTrue
+
+/** Calls [beforeMore] after each part of a folder but the last. */
+private class SlowStore(private val store: ResourceStore, private val beforeMore: () -> Unit) : ResourceStore by store {
+    override fun actingAs(user: User) = SlowStore(store.actingAs(user), beforeMore)
+
+    override suspend fun membersInParts(path: ResourcePath, use: suspend (parts: Flow<Part<Member>>) -> Unit) =
+        store.membersInParts(path) { parts ->
+            use(
+                parts.transform { part ->
+                    emit(part)
+                    if (!part.isLast) beforeMore()
+                },
+            )
+        }
+}
 
 /** A real server for an empty [directory]. The tests change that behind its back, like other computers would. */
 internal class TestServer(
@@ -45,6 +66,10 @@ internal class TestServer(
     @Volatile
     var intercept: (request: String) -> Int? = { null }
 
+    /** Called when the server has sent some of the files in a large folder, before it goes on with the next ones. */
+    @Volatile
+    var beforeMore: () -> Unit = {}
+
     private val server = embeddedServer(Netty, configure = engine) {
         intercept(ApplicationCallPipeline.Setup) {
             val request = "${call.request.httpMethod.value} ${call.request.uri}"
@@ -56,7 +81,7 @@ internal class TestServer(
                 finish()
             }
         }
-        val store = ZfsStore(directory)
+        val store = SlowStore(ZfsStore(directory)) { beforeMore() }
         routing { if (authentication == null) webDav(store) else webDav(store, authentication) }
     }.start()
 

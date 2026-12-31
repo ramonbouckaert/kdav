@@ -32,7 +32,12 @@ internal class KdavOperations(
 
     /** A folder that a program has open. What is in it is asked for when the program reads it from the start. */
     private class OpenFolder {
-        var listing = Listing()
+        /** There is only one at a time, because each can be large. */
+        var listing: Listing? = null
+            set(next) {
+                field?.close()
+                field = next
+            }
     }
 
     override fun errno() = errno
@@ -158,24 +163,22 @@ internal class KdavOperations(
 
     override fun readdir(path: String, filler: DirFiller, offset: Long, fi: FileInfo, flags: Int) = answer(path) {
         val folder = listings[fi.fh]
-        if (offset == 0L) {
-            folder.listing = Listing() // or there would be two, and each can be large
-            folder.listing = files.list(path)
-        }
+        if (offset == 0L) folder.listing = files.list(path)
+        val listing = folder.listing ?: return@answer
         // Only then does the kernel want to know more than names, and gets all that `ls -l` needs without asking again.
         val wantsAttributes = flags has FuseOperations.FUSE_READDIR_PLUS
-        folder.listing.forEachFrom(offset) { name, attributes, next ->
+        listing.forEachFrom(offset) { entry ->
             // Without them, it goes on with what it knows about the file, or asks.
-            val getsAttributes = wantsAttributes && files.isCurrent(path, folder.listing, name)
+            val getsAttributes = wantsAttributes && files.isCurrent(path, listing, entry)
             val plus = if (getsAttributes) DirFiller.FUSE_FILL_DIR_PLUS else 0
-            (filler.fill(name, { it.set(attributes) }, next, plus) == 0).also { isTaken ->
-                if (isTaken && getsAttributes) files.toldInList(path, folder.listing, name, attributes)
+            (filler.fill(entry.name, { it.set(entry.attributes) }, entry.next, plus) == 0).also { isTaken ->
+                if (isTaken && getsAttributes) files.toldInList(path, listing, entry)
             }
         }
     }
 
     override fun releasedir(path: String?, fi: FileInfo): Int {
-        listings.remove(fi.fh)
+        listings.remove(fi.fh).listing = null
         return 0
     }
 

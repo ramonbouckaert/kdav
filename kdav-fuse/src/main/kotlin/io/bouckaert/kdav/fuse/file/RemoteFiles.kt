@@ -21,6 +21,7 @@ internal class RemoteFiles(
     private val now: () -> Long = System::nanoTime,
 ) : AutoCloseable {
     private val quotaAhead = QuotaAhead(client, kernel, now)
+    private val folders = Folders(client, now)
 
     /** Files by their paths. */
     private val open = HashMap<String, OpenFile>()
@@ -40,30 +41,29 @@ internal class RemoteFiles(
         }
     }
 
+    /** What is in the folder at [path]. This does not wait for it. Whoever has the list has to close it. */
     fun list(path: String): Listing {
         settleIn(path)
-        return Listing(kernel.change).also {
-            it.addDots()
-            client.list(path, it::add)
-        }
+        return folders.list(path, kernel.change)
     }
 
     /**
-     * Whether the [listing] of a [folder] has what we know last about the file with this [name]. It has not if a
-     * program has changed the file since, even if that is not sent yet: then the file would look cut off.
+     * Whether the kernel may have the attributes of this [entry] in the [listing] of a [folder]. They can be older than
+     * what it knows, because programs read a list while it arrives, or later. Then the file would go back to how it was
+     * before, and look cut off if a program has written to it, even if that has not been sent yet.
      */
-    fun isCurrent(folder: String, listing: Listing, name: String): Boolean {
-        val path = pathIn(folder, name)
+    fun isCurrent(folder: String, listing: Listing, entry: Listing.Entry): Boolean {
+        val path = pathIn(folder, entry.name)
         // When it is sent, there is a change before there is nothing unsent, so this order misses nothing.
         val hasUnsent = synchronized(open) { open[path] }?.hasUnsent == true
-        return !hasUnsent && !kernel.hasChanged(path, listing.change)
+        return entry.isRecent && !hasUnsent && !kernel.hasNews(path, listing.change, listing.time)
     }
 
-    /** The kernel has got the [attributes] of the file with this [name] from the [listing] of a [folder]. */
-    fun toldInList(folder: String, listing: Listing, name: String, attributes: Attributes) {
+    /** The kernel has got the attributes of this [entry] from the [listing] of a [folder]. */
+    fun toldInList(folder: String, listing: Listing, entry: Listing.Entry) {
         // More than that would only take the place of files that are used.
-        if (listing.count > MAX_REMEMBERED || name == "." || name == "..") return
-        kernel.toldInList(pathIn(folder, name), attributes, listing.change)
+        if (listing.count > MAX_REMEMBERED || entry.name == "." || entry.name == "..") return
+        kernel.toldInList(pathIn(folder, entry.name), entry.attributes, listing.change)
     }
 
     /** Opens a file, and deletes what is in it if [clears]. */
@@ -226,6 +226,7 @@ internal class RemoteFiles(
     fun move(from: String, to: String, keepsOther: Boolean = false) {
         settleIn(from)
         settle(to)
+        folders.await(from)
         val isFolder = kernel.isFolder(from) ?: kernel.find(from) { client.find(from) }.isFolder
         val moved = synchronized(open) { open.values.filter { it.path.isIn(from) } }
         whileUnused(moved.sortedBy { it.path }) { move(from, to, isFolder, keepsOther) }
@@ -336,7 +337,7 @@ internal class RemoteFiles(
         /** Of [keepSmall], in seconds. */
         const val PERIOD = 10L
 
-        /** How many files a folder can have if the kernel's attributes of them are remembered. */
+        /** For how many files of a folder it is remembered what the kernel knows about them. */
         const val MAX_REMEMBERED = 1000
     }
 }
